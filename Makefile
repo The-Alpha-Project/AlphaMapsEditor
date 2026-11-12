@@ -23,14 +23,14 @@ NODE_RUN := docker run --rm -u $(HOST_UID):$(HOST_GID) -e HOME=/tmp -v "$(CURDIR
 GLTF_SAMPLES := build/gltf-samples
 
 .DEFAULT_GOAL := help
-.PHONY: help check env build build-nocache up down restart logs status shell \
+.PHONY: help deps check env build build-nocache up down restart logs status shell \
         db-init db-migrate extract test lint validate-gltf clean-cache
 
 help:
 	@echo "Available commands:"
 	@echo ""
 	@echo "=== Build & Setup ==="
-	@echo "  make check          - Verify required dependencies on this machine"
+	@echo "  make deps           - Verify required dependencies on this machine"
 	@echo "  make build          - Build all images (nginx, app, extractor)"
 	@echo "  make build-nocache  - Build all images without cache"
 	@echo ""
@@ -51,6 +51,7 @@ help:
 	@echo "  make clean-cache    - Delete everything in cache/"
 	@echo ""
 	@echo "=== Development ==="
+	@echo "  make check          - Everything below in order: deps, test, lint, validate-gltf"
 	@echo "  make test           - Run pytest"
 	@echo "  make lint           - Run ruff and mypy (must be clean)"
 	@echo "  make validate-gltf  - Run glTF-Validator on sample GLBs and every GLB in cache/"
@@ -63,7 +64,14 @@ env:
 		exit 1; \
 	fi
 
-check:
+# Run before committing: stops at the first failing part.
+check: deps
+	$(MAKE) test
+	$(MAKE) lint
+	$(MAKE) validate-gltf
+	@echo "check: test, lint and glTF validation passed"
+
+deps:
 	@echo "Checking required dependencies..."
 	@if ! command -v docker >/dev/null 2>&1; then \
 		echo "Error: docker is not installed."; exit 1; \

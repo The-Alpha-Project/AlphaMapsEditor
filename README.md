@@ -9,7 +9,7 @@ Bakgrund och arkitektur: [docs/](docs/).
 
 ```bash
 cp .env.example .env     # fyll i MariaDB och WOW_DATA_PATH
-make check
+make deps               # docker, compose och curl finns
 make build
 make up                  # http://127.0.0.1:$HTTP_PORT
 make extract             # bakar speldatan till cache/ (steg 2)
