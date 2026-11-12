@@ -75,3 +75,23 @@ def test_mdx_models(game_data: GameData, tmp_path: Path) -> None:
         material for material in plaque["materials"] if material.get("extras", {}).get("blend") == "add"
     ]
     assert additive and all(material["alphaMode"] == "BLEND" for material in additive)
+
+
+def test_wmo_liquid_node(game_data: GameData, tmp_path: Path) -> None:
+    moonwell = "World\\wmo\\Kalimdor\\Buildings\\NightElfMoonWell\\NightElfMoonWell.wmo"
+    result = models.run(game_data, tmp_path, OPTIONS, names=[moonwell])
+    document, _ = decode_glb((tmp_path / result.path / model_relative(moonwell)).read_bytes())
+    liquids = [node for node in document["nodes"] if node.get("extras", {}).get("liquid")]
+    assert [node["extras"]["liquid"] for node in liquids] == ["water"]
+    material = document["materials"][document["meshes"][liquids[0]["mesh"]]["primitives"][0]["material"]]
+    assert material["alphaMode"] == "BLEND" and material["extras"]["liquid"] == "water"
+
+
+def test_wmo_lighting_extras(game_data: GameData, tmp_path: Path) -> None:
+    """Interior = no exterior flag 0x08; the scene carries MOHD's ambient colour for the client."""
+    result = models.run(game_data, tmp_path, OPTIONS, names=[INN])
+    document, _ = decode_glb((tmp_path / result.path / model_relative(INN)).read_bytes())
+    assert len(document["scenes"][0]["extras"]["ambient"]) == 4
+    groups = [node["extras"] for node in document["nodes"] if "baked_light" in node.get("extras", {})]
+    assert any(extras["interior"] and extras["baked_light"] for extras in groups)
+    assert all(not extras["baked_light"] for extras in groups if not extras["interior"])

@@ -181,7 +181,16 @@ Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren �
 
 Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar filerna utan att komprimera i farten. PNG är redan komprimerat, och gzip eller brotli vinner bara ungefär 1 % på det. Brotli körs med kvalitet 11 upp till 256 KB och kvalitet 9 över det: för en terrängmesh på 1,1 MB tar kvalitet 11 2,5 s (341 KB) och kvalitet 9 0,05 s (421 KB).
 
-**Modellerna i cache.** `cache/models/v<n>/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) ligger i scenens `extras`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`, som klienten kan välja att använda.
+**Modellerna i cache.** `cache/models/v<n>/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) och WMO:ns ambientfärg ligger i scenens `extras`. En grupp med vätska får en barnnod `liquid` med platta celler och ett enkelt material per typ (vatten, magma, slem), med typen i `extras.liquid`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`.
+
+**WMO-ljus i steg 3 (beslut).** Interiörgrupper (utan exteriörflaggan 0x08; 0.5.3 använder inte 0x2000) ritas som textur × (MOCV × 2 + ambient):
+
+- **Ambient** är WMO:ns egen färg (`MOHD`, i scenens `extras.ambient`) gånger live-inställningen `render.wmo_interior_ambient` (standard 1,0).
+- **Exteriörer** använder aldrig MOCV, som alltid är noll där.
+- **Interiörgrupper utan inbakat ljus** (`extras.baked_light` falsk, 204 grupper) ritas med bara textur och ambient.
+- **Arbetsljus:** live-inställningen `render.work_light` (av som standard) ritar interiörer med bara textur, för arbete i mörka rum.
+
+MOCV är verkligt inbakat ljus: 2 575 av 3 061 interiörgrupper har varierande ljus och 1 699 har ljusa fläckar kring ljuskällor (till exempel eldstaden i Goldshire Inn).
 
 **MDX i cache.** Varje MDX blir en GLB med en nod per geoset och en primitiv per materiallager. Utbytbara texturer (varelsehud, hår, karaktärshud) får ingen textur i GLB:n utan `extras.replaceable` med sitt id; klienten fyller i dem från uppslagsdatan. Geoset med animerad synlighet markeras `alpha_animated` i nodens `extras`; inget geoset i 0.5.3 är statiskt dolt.
 
@@ -306,7 +315,7 @@ Varje delsteg ska ge något som går att köra och se.
       - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`) (klart).
       - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning (klart).
       - 6d. WMO-minimaps från klientens tiles för alla 181 WMO som har några: RazorfenDowns och byggnaderna i världen (klart). De tio instanser som saknar tiles: se Framtida steg.
-      - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b.
+      - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b (klart).
 
       En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
    7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).

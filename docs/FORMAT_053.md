@@ -193,7 +193,12 @@ Verifierat i steg 2.6b på alla 492 filer (491 går att läsa på 5 s):
 - **Material:** blandningsläge 0 (ogenomskinligt) 5 899, 1 (alfatest) 269, 2 (alfablandning) 4. **Inga additiva material.** Flaggor: 0x04 (dubbelsidigt) 178, 0x01 (oskuggat) 73, 0x40/0x80 (klämd textur) 200, 0x10 (nattglöd) 105, 0x20 (fönster) 51.
 - **`OilPlatform.wmo` är trasig:** efter `MOMO` (10 572 byte) kommer skräp i stället för `MOGP`.
 - En textur som `MOMT` nämner saknas: `DUNGEONS\TEXTURES\LAVA\BURNINGSTEPPSLAVA02.BLP`.
-- Ljuskartorna (`MOLV`, `MOLM`, `MOLD`), BSP (`MOBN`, `MOBR`), portaler och WMO-vätska (`MLIQ`, 135 grupper) sparas oavkodade i `libs/wmo`.
+- Ljuskartorna (`MOLV`, `MOLM`, `MOLD`), BSP (`MOBN`, `MOBR`) och portaler sparas oavkodade i `libs/wmo`.
+- **Interiör och exteriör:** 0.5.3 använder inte interiörflaggan 0x2000; en grupp är exteriör med flaggan 0x08 (791 grupper) och annars interiör (3 061). Interiörernas `MOCV` är verkligt inbakat ljus: 2 575 grupper har varierande ljus (standardavvikelse över 8) och 1 699 ljusa fläckar kring ljuskällor; 204 är helt nollställda. Alfa är i snitt 234.
+- **WMO-vätska (`MLIQ`), verifierat i steg 2.6e:** 135 grupper i 27 WMO har flaggan 0x1000 och en `MLIQ`, alltid en vätskeyta per grupp.
+  - **Layout:** 30 byte huvud (antal punkter x, y; antal celler x, y; hörn, 3 float; material, u16), sedan (celler x + 1) · (celler y + 1) punkter om 8 byte (4 byte flöde, sedan höjden som float) och en byte per cell (låg nibble 15 = ingen vätska, annars typen). Oanvända punkter har höjden 0.
+  - **Rutnätet är vridet mot WMO:ns axlar:** cell (rad r, kolumn q) börjar vid x = hörn x − r · 4,1667 och y = hörn y + q · 4,1667. Med den layouten har 63 % av vätskecellerna ett golv i sin grupp under sig, mot 4 % om x går uppåt. Stormwinds kanaler fyller exakt kanalerna mellan gångbanorna.
+  - **Typ:** klientens regel (`CMapObj::RenderLiquid`, reverserad i alpha-cores extractor) läser första cellen med vätska i första raden. Nibble 0, 4 och 8 är vatten (interiört utan gruppflaggorna 0x08 och 0x40), 3 slem och 2, 6 och 7 magma. Fördelning: vatten exteriört 32, vatten interiört 48, slem 34 (Undercity) och magma 21. De vanligaste är Undercity (34 grupper), Stormwind (23), Blackfathom (17) och Ironforge (17).
 
 ### Placeringar (MDDF och MODF)
 

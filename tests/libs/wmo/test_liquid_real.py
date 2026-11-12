@@ -1,0 +1,69 @@
+#!/usr/bin/env python3.15
+# -*- coding: utf-8 -*-
+"""WMO liquid (MLIQ): layout, type and the turned grid, on real 0.5.3 WMOs."""
+
+import numpy as np
+
+from libs.mpq.game_data import GameData
+from libs.wmo.liquid import UNIT, WATER, WmoLiquid, parse_liquid
+from libs.wmo.wmo import read_wmo
+
+STORMWIND = "World\\wmo\\Azeroth\\Buildings\\Stormwind\\Stormwind.wmo"
+MOONWELL = "World\\wmo\\Kalimdor\\Buildings\\NightElfMoonWell\\NightElfMoonWell.wmo"
+
+
+def test_moonwell(game_data: GameData) -> None:
+    wmo = read_wmo(game_data.read(MOONWELL))
+    liquid = parse_liquid(wmo.groups[0])
+    assert liquid is not None and liquid.kind == WATER and not liquid.interior
+    positions, triangles = liquid.surface()
+    assert len(triangles) == 2 * int(liquid.drawn.sum())
+    corners = positions[triangles].astype(np.float64)
+    up = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])[:, 2]
+    assert (up > 0).all()  # counter-clockwise from above
+
+
+def test_grid_runs_down_x_and_up_y(game_data: GameData) -> None:
+    """Stormwind's canals: with x running down from the corner, the canal floor lies under the water."""
+    wmo = read_wmo(game_data.read(STORMWIND))
+    beneath = {True: 0, False: 0}
+    cells = 0
+    for group in wmo.groups:
+        liquid = parse_liquid(group)
+        if liquid is None:
+            continue
+        floors = _floors(
+            group.positions.astype(np.float64)[group.indices.reshape(-1, 3)], group.normals, group.indices
+        )
+        for row, column in zip(*np.nonzero(liquid.drawn), strict=True):
+            cells += 1
+            for down in (True, False):
+                x = liquid.corner[0] + (-1 if down else 1) * (row + 0.5) * UNIT
+                y = liquid.corner[1] + (column + 0.5) * UNIT
+                beneath[down] += _floor_below(floors, x, y, _surface(liquid, row, column))
+    assert cells > 1000 and beneath[True] > 0.5 * cells and beneath[False] < 0.1 * cells
+
+
+def _floors(triangles: np.ndarray, normals: np.ndarray, indices: np.ndarray) -> np.ndarray:
+    up = normals[indices.reshape(-1, 3)][:, :, 2].mean(axis=1) > 0.3
+    return np.asarray(triangles[up])
+
+
+def _surface(liquid: WmoLiquid, row: int, column: int) -> float:
+    return float(liquid.heights[row : row + 2, column : column + 2].mean())
+
+
+def _floor_below(triangles: np.ndarray, x: float, y: float, surface: float) -> bool:
+    """Whether an up-facing triangle covers (x, y) below the liquid's surface."""
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    v0, v1, v2 = c[:, :2] - a[:, :2], b[:, :2] - a[:, :2], np.array([x, y]) - a[:, :2]
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    denominator = d00 * d11 - d01 * d01
+    valid = np.abs(denominator) > 1e-9
+    safe = np.where(valid, denominator, 1.0)
+    u = (d11 * d20 - d01 * d21) / safe
+    v = (d00 * d21 - d01 * d20) / safe
+    inside = valid & (u >= 0) & (v >= 0) & (u + v <= 1)
+    z = a[:, 2] + u * (c[:, 2] - a[:, 2]) + v * (b[:, 2] - a[:, 2])
+    return bool((inside & (z < surface + 0.2)).any())

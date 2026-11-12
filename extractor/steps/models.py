@@ -42,7 +42,7 @@ from libs.wdt.chunks import WdtError
 from libs.wmo.wmo import read_wmo
 
 STEP = "models"
-VERSION = 2  # 2: GEOA read in the 0.5.3 order (geoset id second)
+VERSION = 3  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ)
 BATCH = 4
 INDEX = "index.json"
 
