@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="sv">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,15 +18,15 @@
   <script type="module" src="main.js"></script>
 </head>
 <body>
-  <canvas id="view" aria-label="3D-vy"></canvas>
+  <canvas id="view" aria-label="3D view"></canvas>
 
   <header class="top">
     <h1>AlphaMapsEdit</h1>
-    <span id="connection" class="pill pill-waiting">ansluter…</span>
-    <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="false">Status och inställningar</button>
+    <span id="connection" class="pill pill-waiting">connecting…</span>
+    <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="false">Status and settings</button>
   </header>
 
-  <div id="minimap" class="minimap" aria-label="Minimap (M: fullbild, Esc: tillbaka)"></div>
+  <div id="minimap" class="minimap" aria-label="Minimap (M: full screen, Esc: back)"></div>
   <pre id="stats" class="stats" hidden></pre>
   <p id="view-message" class="view-message" hidden></p>
 
@@ -38,8 +38,8 @@
     </section>
 
     <section aria-labelledby="settings-heading">
-      <h2 id="settings-heading">Inställningar <span id="settings-version" class="muted"></span></h2>
-      <p class="muted">Live-inställningar slår igenom direkt i alla öppna flikar. Övriga kräver <code>make restart</code>.</p>
+      <h2 id="settings-heading">Settings <span id="settings-version" class="muted"></span></h2>
+      <p class="muted">Live settings apply at once in every open tab. The others need <code>make restart</code>.</p>
       <p id="settings-message" class="muted"></p>
       <div id="settings-groups"></div>
     </section>

@@ -14,16 +14,18 @@ export class StatsBox {
     this.gpuTimer = gpuTimer;
     this.memory = memory;
     this.loader = loader;
-    this.streamer = null;
+    this.sources = null;   // {terrain, wmo, uploader, residency, textures}
     this.frames = 0;
     this.frameTime = 0;         // ms between frames, summed over the refresh period
     this.cpuTime = 0;           // ms spent inside frame(), summed
+    this.renderTime = 0;        // of which in renderer.render (three.js: culling, sorting, draw calls)
+    this.worstFrame = 0;        // longest interval in the period
     this.periodStart = performance.now();
     this.snapshot = {};
   }
 
-  setStreamer(streamer) {
-    this.streamer = streamer;
+  setSources(sources) {
+    this.sources = sources;
   }
 
   setVisible(visible) {
@@ -31,10 +33,12 @@ export class StatsBox {
   }
 
   // After each rendered frame: interval since the last frame and the frame's own CPU time.
-  frame(intervalMs, cpuMs) {
+  frame(intervalMs, cpuMs, renderMs) {
     this.frames += 1;
     this.frameTime += intervalMs;
     this.cpuTime += cpuMs;
+    this.renderTime += renderMs;
+    this.worstFrame = Math.max(this.worstFrame, intervalMs);
     const now = performance.now();
     if (now - this.periodStart < REFRESH_MS) return;
     this.refresh(now - this.periodStart);
@@ -42,15 +46,21 @@ export class StatsBox {
     this.frames = 0;
     this.frameTime = 0;
     this.cpuTime = 0;
+    this.renderTime = 0;
+    this.worstFrame = 0;
   }
 
   refresh(periodMs) {
     const render = this.renderer.info.render;
-    const streaming = this.streamer === null ? null : this.streamer.stats();
+    const sources = this.sources;
+    const streaming = sources === null ? null : sources.terrain.stats();
+    const wmo = sources === null ? null : sources.wmo.stats();
     this.snapshot = {
       fps: (this.frames * 1000) / periodMs,
       frameMs: this.frames ? this.frameTime / this.frames : 0,
       cpuMs: this.frames ? this.cpuTime / this.frames : 0,
+      renderCpuMs: this.frames ? this.renderTime / this.frames : 0,
+      worstFrameMs: this.worstFrame,
       gpuMs: this.gpuTimer.take(),   // null without EXT_disjoint_timer_query_webgl2
       drawCalls: render.calls,
       triangles: render.triangles,
@@ -59,6 +69,11 @@ export class StatsBox {
       workers: this.loader.size,
       workerJobs: this.loader.inFlight,
       streaming,
+      wmo,
+      uploads: sources === null ? 0 : sources.uploader.queued,
+      released: sources === null ? 0 : sources.residency.released,
+      modelTextures: sources === null ? 0 : sources.textures.count,
+      budgetMb: sources === null ? 0 : sources.residency.budgetBytes / MB,
     };
     window.alphaMapsStats = this.snapshot;
     if (!this.element.hidden) this.element.textContent = this.format(this.snapshot);
@@ -66,21 +81,25 @@ export class StatsBox {
 
   format(s) {
     const lines = [
-      `FPS        ${s.fps.toFixed(0)}`,
-      `Frametid   ${s.frameMs.toFixed(1)} ms (CPU ${s.cpuMs.toFixed(1)} ms)`,
-      `GPU-tid    ${s.gpuMs === null ? (this.gpuTimer.available ? '…' : 'saknas') : `${s.gpuMs.toFixed(2)} ms`}`,
-      `Ritanrop   ${s.drawCalls}`,
-      `Trianglar  ${s.triangles.toLocaleString('sv-SE')}`,
-      `GPU-minne  ${s.gpuMemoryMb.toFixed(0)} MB`,
+      `FPS         ${s.fps.toFixed(0)}`,
+      `Frame time  ${s.frameMs.toFixed(1)} ms, longest ${s.worstFrameMs.toFixed(1)} ms`,
+      `CPU         ${s.cpuMs.toFixed(2)} ms (rendering ${s.renderCpuMs.toFixed(2)} ms)`,
+      `GPU time    ${s.gpuMs === null ? (this.gpuTimer.available ? '…' : 'not available') : `${s.gpuMs.toFixed(2)} ms`}`,
+      `Draw calls  ${s.drawCalls}`,
+      `Triangles   ${s.triangles.toLocaleString('en-US')}`,
+      `GPU memory  ${s.gpuMemoryMb.toFixed(0)} of ${s.budgetMb.toFixed(0)} MB (released ${s.released})`,
     ];
-    for (const [name, mb] of Object.entries(s.gpuByCategory)) lines.push(`  ${name.padEnd(17)}${mb.toFixed(1)} MB`);
+    for (const [name, mb] of Object.entries(s.gpuByCategory)) lines.push(`  ${name.padEnd(18)}${mb.toFixed(1)} MB`);
     if (s.streaming !== null) {
       const t = s.streaming;
       lines.push(
-        `Laddkö     fin ${t.fineQueued}+${t.fineActive} · WDL ${t.farQueued}+${t.farActive}`
+        `Load queue  fine ${t.fineQueued}+${t.fineActive} · WDL ${t.farQueued}+${t.farActive}`
           + ` · tex ${t.texturesQueued}+${t.texturesActive} · GPU ${t.attachWaiting}`,
-        `Tiles      fin ${t.fineAttached} · WDL ${t.farAttached} · texturlager ${t.textureLayers}`,
-        `Workers    ${s.workers} (${s.workerJobs} jobb)${t.failed ? ` · fel ${t.failed}` : ''}`,
+        `Tiles       fine ${t.fineAttached} · WDL ${t.farAttached} · texture layers ${t.textureLayers}`,
+        `WMO         ${s.wmo.models} models · ${s.wmo.shown}/${s.wmo.placements} shown · queue ${s.wmo.queued}+${s.wmo.active}`
+          + ` · building ${s.wmo.building}`,
+        `Uploads     ${s.uploads} meshes · model textures ${s.modelTextures}`,
+        `Workers     ${s.workers} (${s.workerJobs} jobs)${t.failed + s.wmo.failed ? ` · failed ${t.failed + s.wmo.failed}` : ''}`,
       );
     }
     return lines.join('\n');

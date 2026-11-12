@@ -8,6 +8,7 @@ Every WMO (step 2.6b) and every MDX (2.6c). MODN and MDNM sometimes name
 an MDX as .mdl; the GLB path is the same (extractor/models/paths.py).
 
     <path in lower case>.glb     e.g. world/wmo/azeroth/buildings/goldshireinn/goldshireinn.glb
+    <path>.lightmaps/<group>_<n>.png   a WMO's light maps (extractor/models/wmo.py), next to its GLB
     index.json                   every model written: path -> kind, source name and warnings
 
 One GLB per model, not per display: per-display texture swaps happen in the
@@ -22,10 +23,14 @@ textures and doodad models are warnings, kept per model in index.json so
 that every run reports all of them, not only those of rebuilt models.
 """
 
+import io
 import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
+from PIL import Image
 
 from extractor.models.mdx import build_mdx_glb
 from extractor.models.paths import Links, model_relative, texture_uri
@@ -42,7 +47,8 @@ from libs.wdt.chunks import WdtError
 from libs.wmo.wmo import read_wmo
 
 STEP = "models"
-VERSION = 3  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ)
+VERSION = 5  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
+# 5: WMO batch indices from their range's vertex start
 BATCH = 4
 INDEX = "index.json"
 
@@ -52,6 +58,7 @@ class ModelTask:
     name: str
     output: str  # absolute path of the GLB
     textures_dir: str  # e.g. "textures/v1": decided once here, so every GLB of a run agrees
+    png_level: int
 
 
 Outcome = tuple[str, int, str | None, str, list[str]]  # name, bytes, skip reason, source sha256, warnings
@@ -67,7 +74,10 @@ def run(
     started = time.perf_counter()
     output_dir = cache_dir / STEP / f"v{VERSION}"
     result = StepResult(step=STEP, version=VERSION, path=f"{STEP}/v{VERSION}")
-    params: dict[str, object] = {"textures_version": textures.VERSION}
+    params: dict[str, object] = {
+        "textures_version": textures.VERSION,
+        "png_level": options.png_compress_level,
+    }
     textures_dir = f"{textures.STEP}/v{textures.VERSION}"
     state = StepState.load(output_dir / STATE_FILE, STEP, VERSION, params)
     models = select_models(game.names() if names is None else names)
@@ -86,7 +96,9 @@ def run(
         if known is not None:
             result.skipped.append(SkippedSource(name, known))
         else:
-            tasks.append(ModelTask(name, str(output_dir / relative), textures_dir))
+            tasks.append(
+                ModelTask(name, str(output_dir / relative), textures_dir, options.png_compress_level)
+            )
 
     for name, size, reason, digest, warnings in run_pool(
         _bake_model, tasks, options.workers, game.data_dir, "models", BATCH
@@ -160,13 +172,21 @@ def _bake_model(task: ModelTask) -> Outcome:
         texture_exists=game.exists,
         model_exists=game.exists,
     )
+    output = Path(task.output)
+    lightmaps: dict[str, np.ndarray] = {}
     try:
         if task.name.lower().endswith(".wmo"):
-            glb, warnings = build_wmo_glb(read_wmo(data), links)
+            glb, warnings, lightmaps = build_wmo_glb(read_wmo(data), links, output.stem + ".lightmaps")
         else:
             glb, warnings = build_mdx_glb(read_mdx(data), links)
     except (WdtError, MdxError) as error:
         return task.name, 0, str(error), content_digest(data), []
-    write_served(Path(task.output), glb)
+    size = len(glb)
+    for name, pixels in lightmaps.items():
+        buffer = io.BytesIO()
+        Image.fromarray(pixels).save(buffer, "PNG", compress_level=task.png_level)
+        write_served(output.parent / name, buffer.getvalue())
+        size += buffer.tell()
+    write_served(output, glb)
     general = [warning.split(": ", 1)[-1] for warning in warnings]  # drop "material 3:" so counts add up
-    return task.name, len(glb), None, "", general
+    return task.name, size, None, "", general

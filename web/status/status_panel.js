@@ -2,19 +2,19 @@
 
 const CHECKS = [
   ['mariadb', 'MariaDB'],
-  ['settings_database', 'Inställningsdatabas'],
-  ['alpha_world', 'alpha-core: värld'],
+  ['settings_database', 'Settings database'],
+  ['alpha_world', 'alpha-core: world'],
   ['alpha_dbc', 'alpha-core: DBC'],
   ['cache', 'Cache'],
 ];
 
 const MODES = {
-  starting: ['startar', 'waiting'],
-  waiting_for_mariadb: ['väntar på MariaDB', 'waiting'],
-  settings_error: ['fel i inställningsdatabasen', 'error'],
-  waiting_for_alpha_core: ['väntar på alpha-core', 'waiting'],
-  needs_extract: ['cache saknas – kör make extract', 'waiting'],
-  ready: ['redo', 'ready'],
+  starting: ['starting', 'waiting'],
+  waiting_for_mariadb: ['waiting for MariaDB', 'waiting'],
+  settings_error: ['settings database error', 'error'],
+  waiting_for_alpha_core: ['waiting for alpha-core', 'waiting'],
+  needs_extract: ['cache missing: run make extract', 'waiting'],
+  ready: ['ready', 'ready'],
 };
 
 export class StatusPanel {
@@ -41,8 +41,8 @@ export class StatusPanel {
     this.mode.className = `mode mode-${modeClass}`;
 
     this.cards.replaceChildren(...CHECKS.map(([key, title]) => this.card(title, status[key])));
-    const time = status.checked_at ? new Date(status.checked_at * 1000).toLocaleTimeString('sv-SE') : '–';
-    this.checked.textContent = `Statusversion ${status.version} · ändrades ${time} · kontrolleras löpande`;
+    const time = status.checked_at ? new Date(status.checked_at * 1000).toLocaleTimeString('en-GB') : '–';
+    this.checked.textContent = `Status version ${status.version} · changed ${time} · checked continuously`;
   }
 
   card(title, check) {

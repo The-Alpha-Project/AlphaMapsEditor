@@ -185,14 +185,14 @@ Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar fi
 
 **Modellerna i cache.** `cache/models/v<n>/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) och WMO:ns ambientfärg ligger i scenens `extras`. En grupp med vätska får en barnnod `liquid` med platta celler och ett enkelt material per typ (vatten, magma, slem), med typen i `extras.liquid`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`.
 
-**WMO-ljus i steg 3 (beslut).** Interiörgrupper (utan exteriörflaggan 0x08; 0.5.3 använder inte 0x2000) ritas som textur × (MOCV × 2 + ambient):
+**WMO light (decided in step 3.3, replacing the 2.6e decision).** As the 0.5.3 client (`WorldClient/MapObjRender.cpp`):
 
-- **Ambient** är WMO:ns egen färg (`MOHD`, i scenens `extras.ambient`) gånger live-inställningen `render.wmo_interior_ambient` (standard 1,0).
-- **Exteriörer** använder aldrig MOCV, som alltid är noll där.
-- **Interiörgrupper utan inbakat ljus** (`extras.baked_light` falsk, 204 grupper) ritas med bara textur och ambient.
-- **Arbetsljus:** live-inställningen `render.work_light` (av som standard) ritar interiörer med bara textur, för arbete i mörka rum.
+- **Interior or exterior** is decided by `flags & 0x48`: a group with 0x08 or 0x40 is exterior, any other group is interior. *The 2.6e rule (interior = no 0x08) was wrong:* it made 197 exterior groups interior, among them 93 of Stormwind's 313. Fixed in models v4.
+- **Per batch, not per group.** The MOGP header holds two tables of four batch ranges (interior, exterior). An interior group draws its interior batches unlit and its exterior batches (125 groups have some: windows and the like) lit by the sun; an exterior group draws all its batches lit by the sun.
+- **Interior light is the light map** (MOLM/MOLD/MOLV, DXT1 256 x 256 per map, present in all 2 864 interior groups): texture x light map. This is the client's default; MOCV is used only by its vertex-light option, offered as the live setting `render.wmo_interior_light = vertex` (texture x MOCV x 2). `render.wmo_interior_ambient` adds the WMO's own ambient colour (MOHD) times the factor; the client adds none, so the default is now 0.
+- **Work light:** `render.work_light` (off by default) still draws interiors as plain texture.
+- **A batch's indices count from its range's vertex start** (`gxBatch.vertStart` in the header tables), as the client draws them. *Read from vertex 0 until models v5*, 4 225 of 56 604 batches took the vertices (and uv) of other batches: windows showed the roof's texture and Stormwind's streets and bridges were missing. Read correctly, every batch's triangles have the batch's own material in MOPY (0 mismatches over all WMOs; the earlier note that 3 964 batches differ from MOPY was this error).
 
-MOCV är verkligt inbakat ljus: 2 575 av 3 061 interiörgrupper har varierande ljus och 1 699 har ljusa fläckar kring ljuskällor (till exempel eldstaden i Goldshire Inn).
 
 **MDX i cache.** Varje MDX blir en GLB med en nod per geoset och en primitiv per materiallager. Utbytbara texturer (varelsehud, hår, karaktärshud) får ingen textur i GLB:n utan `extras.replaceable` med sitt id; klienten fyller i dem från uppslagsdatan. Geoset med animerad synlighet markeras `alpha_animated` i nodens `extras`; inget geoset i 0.5.3 är statiskt dolt.
 
@@ -346,12 +346,21 @@ Varje delsteg ska ge något som går att köra och se.
 3. **Steg 3 – 3D-världen**
    1. Terräng (fin och WDL), vätska, kamera och streaming med buffringsringarna i Goldshire; terrängshader med lager, alfakartor och skugga; ljus och dimma från `lights.lit` (klart).
    2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka (klart).
-   3. WMO-byggnader med vätska, MOCV för interiörer och arbetsljus.
+   3. WMO buildings with liquid, light maps for interiors (as the client) and the work light (done).
    4. MDX-doodads (träd, staket), instansierade per modell, dubbletter borttagna via `unique_id`.
    5. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
 
    Uppgifter när steg 3 är klart:
    - Statistikrutan (`render.stats_box`) är på under steg 3 och får standardvärdet av när steget är klart (en ny migrering ändrar `default_value`, och `value` om ingen ändrat den).
+
+### Speed before memory (guideline for step 3)
+
+Fast and without stalls always comes before low memory use:
+
+- Loaded tiles, models and textures are cached and not loaded again when the camera turns back.
+- Preload earlier and more, release late: nothing leaves the GPU until GPU memory passes `streaming.memory_budget_mb` (live, default 3 072 MB), and then what is farthest away and least recently used goes first (`web/streaming/residency.js`). Only loads that have not finished are dropped by distance.
+- New objects reach the GPU a slice per frame before they are shown (`web/renderer/gpu_uploader.js`), and decoding, merging and mip chains are made in the Web Workers.
+- Measure frame time and the longest frame while moving, not only standing still (the flight in `bench.sh`).
 
 ### Prestanda i steg 3
 
@@ -367,12 +376,28 @@ Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och 
 | 3.2 | start, arbetsläge | 0,83 ms (1 202 fps) | 0,75 ms | 0,61 ms | 43 | 314 478 | 109 MB |
 | 3.2 | mark, dimma | 0,87 ms (1 153 fps) | 0,71 ms | 0,64 ms | 14 | 408 024 | 108 MB |
 | 3.2 | mark, arbetsläge | 1,06 ms (944 fps) | 0,95 ms | 0,81 ms | 48 | 447 152 | 108 MB |
+| 3.3 | start, fog | 0.76 ms (1 312 fps) | 0.69 ms | 0.54 ms | 96 | 298 439 | 518 MB |
+| 3.3 | start, work mode | 1.21 ms (823 fps) | 1.12 ms | 0.84 ms | 458 | 387 158 | 518 MB |
+| 3.3 | ground, fog | 0.94 ms (1 071 fps) | 0.85 ms | 0.70 ms | 147 | 428 185 | 523 MB |
+| 3.3 | ground, work mode | 1.11 ms (903 fps) | 1.03 ms | 0.85 ms | 214 | 471 426 | 523 MB |
+| 3.3 | Stormwind gate, fog | 3.45 ms (291 fps) | 3.34 ms | 0.90 ms | 1 381 | 462 706 | 503 MB |
+
+From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a straight line at 150 yards/s, 160 yards up, from Duskwood's edge over Goldshire into Stormwind, starting outside Stormwind's preload radius, so the city loads during the flight. Reported: median, 99th percentile and worst frame.
+
+| Step | Flight | Median | p99 | Worst | Frames > 33 ms |
+| --- | --- | --- | --- | --- | --- |
+| 3.3, first version | 2.1 km, fog | 0.7 ms | 7.4 ms | 59 ms | 1-3 |
+| 3.3, done | 2.1 km, fog | 0.6 ms | 6.3-7.3 ms | 17-71 ms | 0-1 (one first-draw stall in about half of the runs) |
+
+The GPU memory column now includes model textures (300 MB with Stormwind) and the terrain texture array allocated once for every terrain texture (128 MB).
 
 Minimappen (3.2) ritas av webbläsaren utanför WebGL och syns därför inte i GPU-tiden; bildtiden visar att den inte kostar något mätbart.
 
 ## Kända risker
 
-- **Stora WMO kan ge hack när de laddas i steg 3.** Stormwinds GLB är 54 MB (median 231 KB). Mät laddtiden i steg 3; dela vid behov upp sådana modeller per grupp, så att grupperna kan hämtas och läggas in var för sig. Inget görs innan mätningen.
+- **Large WMOs (measured in 3.3).** Stormwind's GLB is 48 MB with 336 nodes. Loading it no longer stalls: the worker merges its batches per material and sends one buffer (receiving it took 26-28 ms as one object per primitive, now under 3 ms), the template and each instance are built in slices within `streaming.attach_budget_ms`, and every shader variant is compiled and used once at start-up (a first use mid-flight cost 39 ms). Splitting it per group was not needed.
+- **Drawing Stormwind costs CPU.** Inside the gate: 1 381 draw calls and 3.3 ms of CPU in three.js per frame (GPU 0.9 ms). Groups outside the view, beyond `lod.wmo_render_radius` or beyond the fog are culled whole. Further options if needed: merge exterior batches per material across groups, or use the client's portals for interiors.
+- **One remaining stall.** In about half of the flights, one first draw of a new WMO mesh stalls 30-70 ms on the GPU side (no shader compile, no texture-array write at that moment). Not yet explained.
 
 ## Framtida steg
 

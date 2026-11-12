@@ -16,7 +16,7 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 | `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout, vätskeytor |
 | `lit/` | `lights.lit`: ljus, dimma och himmel över dygnet, med klientens interpolering |
 | `wdl/` | WDL: grov höjdkarta (`MARE`) och meshen med kjolar för terräng på långt håll |
-| `wmo/` | WMO v14: rot (`MOMO`) och grupper (`MOGP`); oavkodade chunkar sparas i `raw` |
+| `wmo/` | WMO v14: rot (`MOMO`) och grupper (`MOGP`, each batch with its vertex base from the header tables); light maps (`lightmaps.py`: MOLV, MOLD); oavkodade chunkar sparas i `raw` |
 | `mdx/` | MDX-modeller (VERS 1300): statisk geometri, material och texturer; alla chunkar sparas oavkodade för ben och animationer senare |
 | `gltf/` | GLB-skrivare (`builder.py`), behållaren (`glb.py`) och axelbytet spel → glTF (`axes.py`); valideras med `make validate-gltf` |
 

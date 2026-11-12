@@ -34,7 +34,7 @@ FALLBACK_INTERVAL_SECONDS = 5
 FALLBACK_WORLD_DATABASE = "alpha_world"
 FALLBACK_DBC_DATABASE = "alpha_dbc"
 
-SKIPPED_NO_MARIADB = CheckResult(WAITING, "Väntar på MariaDB")
+SKIPPED_NO_MARIADB = CheckResult(WAITING, "Waiting for MariaDB")
 
 
 class StatusMonitor:

@@ -23,7 +23,7 @@ MODE_WAITING_FOR_ALPHA_CORE = "waiting_for_alpha_core"
 MODE_NEEDS_EXTRACT = "needs_extract"
 MODE_READY = "ready"
 
-NOT_CHECKED = CheckResult(WAITING, "Inte kontrollerad än")
+NOT_CHECKED = CheckResult(WAITING, "Not checked yet")
 
 
 @dataclass(frozen=True)

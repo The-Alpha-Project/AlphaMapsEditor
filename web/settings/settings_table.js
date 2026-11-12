@@ -78,8 +78,8 @@ export class SettingsTable {
     else input.value = String(setting.value);
     row.classList.remove('invalid');
 
-    const flags = [setting.live ? 'live' : 'omstart'];
-    if (setting.pending_restart) flags.push('väntar på omstart');
+    const flags = [setting.live ? 'live' : 'restart'];
+    if (setting.pending_restart) flags.push('waiting for restart');
     row.querySelector('.flags').textContent = flags.join(' · ');
 
     if (flash) {

@@ -2,13 +2,14 @@
 # -*- coding: utf-8 -*-
 """A v14 WMO (libs/wmo) -> one GLB.
 
-    build_wmo_glb(wmo, links) -> (GLB bytes, warnings)
+    build_wmo_glb(wmo, links, lightmap_dir) -> (GLB bytes, warnings, light-map files)
 
 Layout of the GLB:
 
     scene root "wmo"
       one node per group (name from MOGN; extras: flags, exterior/interior)
-        one primitive per batch (MOBA): its material, its vertex range only
+        one primitive per batch (MOBA): its material, its vertex range only,
+        extras.light "interior" or "exterior" (below)
     scene extras:
       doodad_sets   [{name, start, count}]                    MODS
       doodads       [{model, exists, translation, rotation, scale, color}]   MODD
@@ -26,14 +27,22 @@ Materials (MOMT) translate as:
     anything else -> BLEND with extras.blend_mode (none occur in 0.5.3)
     flag 0x04 -> doubleSided, 0x01 -> unlit, 0x40 / 0x80 -> clamp s / t
 
-MOCV (baked light, BGRA) is not COLOR_0: exterior groups have all-zero
-colours, and three.js would multiply every texture by them. It is written
-as the custom attribute _MOCV (RGBA) for groups where it is not all zero.
-Decided for step 3 (docs/ARKITEKTUR.md): interior groups (extras.interior,
-i.e. no exterior flag 0x08) with extras.baked_light are drawn as
-texture x (MOCV x 2 + ambient), ambient being the scene's extras.ambient
-(MOHD, RGBA) times the live setting render.wmo_interior_ambient; the
-setting render.work_light draws plain texture. Exteriors never use MOCV.
+Light, as the 0.5.3 client (WorldClient/MapObjRender.cpp):
+
+    A group is exterior when its flags have 0x08 or 0x40 (`flags & 0x48`),
+    else interior. (Up to models v3 only 0x08 counted, which made 197
+    exterior groups interior, Stormwind among them.) An exterior group draws
+    its batches lit by the sun. An interior group draws its interior batches
+    (the first table of four batch ranges in the MOGP header) unlit, as
+    texture x light map, and its exterior batches (the second table, 125
+    groups have some: windows and the like) lit by the sun.
+
+    Interior batches carry the light-map uv (MOLV) as TEXCOORD_1 and
+    extras.lightmap, the PNG's path relative to the GLB (lightmap_dir/
+    <group>_<light map>.png, decoded from MOLD's DXT1). They also keep MOCV
+    as the custom attribute _MOCV (RGBA, not COLOR_0, which three.js would
+    multiply into everything): the client's vertex-light option draws
+    texture x MOCV instead, and the view offers that as a setting.
 """
 
 import numpy as np
@@ -52,6 +61,7 @@ from libs.gltf.builder import (
     Wrap,
 )
 from libs.wmo.group import WmoGroup
+from libs.wmo.lightmaps import GroupLightmaps, read_lightmaps
 from libs.wmo.liquid import MAGMA, SLIME, WmoLiquid, parse_liquid
 from libs.wmo.root import WmoMaterial
 from libs.wmo.wmo import Wmo
@@ -61,12 +71,18 @@ FLAG_UNLIT = 0x01
 FLAG_TWO_SIDED = 0x04
 FLAG_CLAMP_S = 0x40
 FLAG_CLAMP_T = 0x80
-GROUP_EXTERIOR = 0x08
+GROUP_EXTERIOR = 0x48  # the client: !(flags & 0x48) is an interior group
+BATCH_TABLES = 4  # four ranges per table: (vertex start, vertex count, batch start, batch count)
 MISSING_COLOR = (1.0, 0.0, 1.0, 1.0)
 
 
-def build_wmo_glb(wmo: Wmo, links: Links) -> tuple[bytes, list[str]]:
+def build_wmo_glb(
+    wmo: Wmo, links: Links, lightmap_dir: str
+) -> tuple[bytes, list[str], dict[str, np.ndarray]]:
+    """lightmap_dir: where the light-map PNGs go, relative to the GLB. Returns the GLB, warnings and
+    the light maps to write: relative path -> (256, 256, 3) uint8."""
     warnings: list[str] = []
+    files: dict[str, np.ndarray] = {}
     builder = GltfBuilder()
     materials = [
         _material(builder, index, material, links, warnings)
@@ -77,18 +93,26 @@ def build_wmo_glb(wmo: Wmo, links: Links) -> tuple[bytes, list[str]]:
     for index, group in enumerate(wmo.groups):
         info = wmo.root.groups[index]
         name = info.name or f"group {index}"
-        primitives = _primitives(builder, group, materials)
+        interior = not group.flags & GROUP_EXTERIOR
+        lightmaps = read_lightmaps(group) if interior else None
+        if interior and lightmaps is None:
+            warnings.append(f"group {index}: interior without light maps")
+        primitives = _primitives(builder, group, materials, interior, lightmaps, f"{lightmap_dir}/{index}")
+        if lightmaps is not None:
+            used = {batch.light_map for batch in group.batches}
+            for light_map in sorted(used):
+                files[f"{lightmap_dir}/{index}_{light_map}.png"] = lightmaps.images[light_map]
         extras: dict[str, object] = {
             "flags": group.flags,
-            "exterior": bool(group.flags & GROUP_EXTERIOR),
-            "interior": not group.flags & GROUP_EXTERIOR,  # 0.5.3 does not use the 0x2000 flag
+            "exterior": not interior,
+            "interior": interior,  # 0.5.3 does not use the 0x2000 flag
             "baked_light": bool(group.colors.any()),
         }
         mesh = builder.add_mesh(name, primitives) if primitives else None
         children = _liquid_nodes(builder, group, liquid_materials)
         nodes.append(builder.add_node(name, mesh=mesh, children=children, extras=extras))
     root = builder.add_node("wmo", children=tuple(nodes))
-    return builder.build([root], extras=_doodad_extras(wmo, links, warnings)), warnings
+    return builder.build([root], extras=_doodad_extras(wmo, links, warnings)), warnings, files
 
 
 LIQUID_COLORS = {
@@ -164,28 +188,37 @@ def _material(
     )
 
 
-def _primitives(builder: GltfBuilder, group: WmoGroup, materials: list[int]) -> list[Primitive]:
+def _primitives(
+    builder: GltfBuilder,
+    group: WmoGroup,
+    materials: list[int],
+    interior: bool,
+    lightmaps: GroupLightmaps | None,
+    lightmap_stem: str,
+) -> list[Primitive]:
     positions = to_gltf(group.positions.astype(np.float64)).astype(np.float32)
     normals = to_gltf(group.normals.astype(np.float64))
     baked = group.colors[:, [2, 1, 0, 3]]  # BGRA -> RGBA
-    has_light = bool(baked.any())
+    interior_batches = _interior_batches(group) if interior else set()
     primitives = []
-    for batch in group.batches:
+    for number, batch in enumerate(group.batches):
         if batch.count == 0:
             continue
         if batch.material >= len(materials):
             raise ValueError(f"batch material {batch.material} of {len(materials)}")
-        low, high = batch.min_vertex, batch.max_vertex + 1
-        indices = group.indices[batch.start : batch.start + batch.count].astype(np.int64) - low
+        # Indices count from the batch's vertex base (libs/wmo/group.py), as the client draws them.
+        low, high = batch.vertex_base + batch.min_vertex, batch.vertex_base + batch.max_vertex + 1
+        indices = group.indices[batch.start : batch.start + batch.count].astype(np.int64) - batch.min_vertex
         extra: dict[str, int] = {}
-        if has_light:
-            extra["_MOCV"] = builder.add_accessor(
-                np.ascontiguousarray(baked[low:high]),
-                Component.UNSIGNED_BYTE,
-                "VEC4",
-                Target.VERTICES,
-                normalized=True,
-            )
+        extras: dict[str, object] = {"light": "exterior"}
+        if number in interior_batches:
+            extras["light"] = "interior"
+            extra["_MOCV"] = _vertex_attribute(builder, baked[low:high], Component.UNSIGNED_BYTE, "VEC4")
+            if lightmaps is not None and batch.light_map < len(lightmaps.images):
+                extra["TEXCOORD_1"] = _vertex_attribute(
+                    builder, lightmaps.uv[low:high], Component.FLOAT, "VEC2"
+                )
+                extras["lightmap"] = f"{lightmap_stem}_{batch.light_map}.png"
         primitives.append(
             Primitive(
                 positions=positions[low:high],
@@ -194,9 +227,31 @@ def _primitives(builder: GltfBuilder, group: WmoGroup, materials: list[int]) -> 
                 normals=normals[low:high],
                 uv0=group.uv[low:high],
                 extra_attributes=extra,
+                extras=extras,
             )
         )
     return primitives
+
+
+def _interior_batches(group: WmoGroup) -> set[int]:
+    """Batch numbers in the header's first table of four ranges (the client's intBatch)."""
+    tables = group.batch_tables
+    interior: set[int] = set()
+    for item in range(BATCH_TABLES):
+        start, count = tables[item * 4 + 2], tables[item * 4 + 3]
+        interior.update(range(start, start + count))
+    exterior = sum(tables[16 + item * 4 + 3] for item in range(BATCH_TABLES))
+    if len(interior) + exterior != len(group.batches):
+        raise ValueError(f"batch tables cover {len(interior)} + {exterior} of {len(group.batches)} batches")
+    return interior
+
+
+def _vertex_attribute(builder: GltfBuilder, values: np.ndarray, component: Component, kind: str) -> int:
+    normalized = component == Component.UNSIGNED_BYTE
+    dtype = np.uint8 if normalized else "<f4"
+    return builder.add_accessor(
+        np.ascontiguousarray(values, dtype=dtype), component, kind, Target.VERTICES, normalized=normalized
+    )
 
 
 def _doodad_extras(wmo: Wmo, links: Links, warnings: list[str]) -> dict[str, object]:

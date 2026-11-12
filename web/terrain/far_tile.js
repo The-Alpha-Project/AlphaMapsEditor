@@ -65,6 +65,8 @@ export class FarTile {
     this.mesh.position.fromArray(data.translation);
     this.mesh.updateMatrix();
     this.mesh.matrixAutoUpdate = false;
+    this.mesh.updateMatrixWorld(true);
+    this.mesh.matrixWorldAutoUpdate = false;   // never moves: the scene's matrix walk skips it
     this.bytes = geometryBytes(geometry);
     if (this.map !== null) this.bytes += textureBytes(this.map.image.width, this.map.image.height);
     this.memory.add('far terrain', this.bytes);

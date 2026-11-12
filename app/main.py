@@ -45,7 +45,7 @@ def register_routes(flask_app: Flask, services: Services) -> None:
 def database_unavailable(error: Exception) -> tuple[Response, int]:
     """A query failed (e.g. MariaDB went away). The status page explains the rest."""
     log.warning("database error during request: %s", error)
-    return jsonify({"error": "Databasen svarar inte", "detail": str(error)}), 503
+    return jsonify({"error": "The database does not answer", "detail": str(error)}), 503
 
 
 def configure_logging() -> None:

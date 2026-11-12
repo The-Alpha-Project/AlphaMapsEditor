@@ -27,6 +27,10 @@ def test_tiles_global_and_rerun(game_data: GameData, tmp_path: Path) -> None:
     # A dungeon's global WMO sits at offset 0: its MODF position is (0, 0, 0), so the WMO's origin is the
     # world's origin, where Blackfathom's spawns are (x -852..-178), not at the map centre (17066).
     np.testing.assert_allclose(wmo["world"], [0.0, 0.0, 0.0], atol=1e-3)
+    # Its world box (MODF) holds the spawns' area and the origin it is placed at.
+    low, high = np.array(wmo["bounds"])
+    assert np.all(low < high)
+    assert low[0] < -852 and high[0] > -178
 
     kraul = json.loads((output / "razorfenkraulinstance/tiles.json").read_text())
     row, col = kraul["tiles"][0]

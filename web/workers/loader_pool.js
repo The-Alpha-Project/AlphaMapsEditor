@@ -12,6 +12,8 @@ export class LoaderPool {
     this.retiring = new Set();  // workers removed by resize, closed when idle
     this.pending = new Map();   // job id -> {resolve, reject, entry}
     this.nextId = 1;
+    this.slowestMessageMs = 0;  // longest time to receive one result on the main thread (unpacking event.data)
+    this.slowestJob = '';
     this.resize(size);
   }
 
@@ -27,7 +29,7 @@ export class LoaderPool {
     const wanted = Math.min(Math.max(1, Math.trunc(size)), MAX_WORKERS);
     while (this.workers.length < wanted) {
       const entry = { worker: new Worker(this.workerUrl, { type: 'module' }), inFlight: 0 };
-      entry.worker.addEventListener('message', (event) => this.settle(entry, event.data));
+      entry.worker.addEventListener('message', (event) => this.receive(entry, event));
       entry.worker.addEventListener('error', (event) => console.error('loader worker:', event.message));
       this.workers.push(entry);
     }
@@ -45,9 +47,21 @@ export class LoaderPool {
     this.nextId += 1;
     entry.inFlight += 1;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, entry });
+      this.pending.set(id, { resolve, reject, entry, job });
       entry.worker.postMessage({ id, job, args });
     });
+  }
+
+  // The browser unpacks a message when event.data is first read: that time is spent here.
+  receive(entry, event) {
+    const started = performance.now();
+    const message = event.data;
+    const spent = performance.now() - started;
+    if (spent > this.slowestMessageMs) {
+      this.slowestMessageMs = spent;
+      this.slowestJob = this.pending.has(message.id) ? this.pending.get(message.id).job : '';
+    }
+    this.settle(entry, message);
   }
 
   settle(entry, message) {

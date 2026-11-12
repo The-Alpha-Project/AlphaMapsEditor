@@ -20,6 +20,8 @@ Each placement:
     translation, rotation, scale    the node transform in glTF axes:
                   a model's GLB placed with it lines up with the terrain
     doodad_set, name_set            WMOs only
+    bounds        WMOs only: the world box MODF stores, [[min x, y, z], [max x, y, z]] in world
+                  coordinates, so the client can measure distance to a building before loading it
 
 The transform follows libs/wdt/placement.py, verified against the world
 bounding boxes stored in MODF. Incremental per map, like the liquid step.
@@ -31,6 +33,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 from extractor.maps import find_maps
 from extractor.models.paths import mdx_name, model_relative
 from extractor.options import ExtractOptions
@@ -40,11 +44,18 @@ from extractor.state import STATE_FILE, StepState, source_fingerprint
 from extractor.step import StepResult
 from libs.gltf.axes import quaternion_from_matrix, rotation_to_gltf, to_gltf
 from libs.mpq.game_data import GameData
-from libs.wdt.placement import GLOBAL_OFFSET, TILE_OFFSET, DoodadPlacement, WmoPlacement, placement_matrix
+from libs.wdt.placement import (
+    GLOBAL_OFFSET,
+    TILE_OFFSET,
+    DoodadPlacement,
+    WmoPlacement,
+    placement_matrix,
+    world_bounds,
+)
 from libs.wdt.wdt import WdtFile
 
 STEP = "placements"
-VERSION = 2  # 2: the global WMO of a dungeon sits at offset 0, not the map centre
+VERSION = 3  # 2: the global WMO of a dungeon sits at offset 0, not the map centre; 3: WMO bounds
 BATCH = 8
 INDEX = "tiles.json"
 GLOBAL = "global.json"
@@ -119,8 +130,17 @@ def wmo_entry(
     placement: WmoPlacement, exists: Callable[[str], bool], offset: float = TILE_OFFSET
 ) -> dict[str, object]:
     entry = _transform(placement, placement.model, exists, offset)
+    low, high = world_bounds(placement, offset)
     entry.update(
-        {"doodad_set": placement.doodad_set, "name_set": placement.name_set, "flags": placement.flags}
+        {
+            "doodad_set": placement.doodad_set,
+            "name_set": placement.name_set,
+            "flags": placement.flags,
+            "bounds": [
+                [round(float(value), 3) for value in np.minimum(low, high)],
+                [round(float(value), 3) for value in np.maximum(low, high)],
+            ],
+        }
     )
     return entry
 

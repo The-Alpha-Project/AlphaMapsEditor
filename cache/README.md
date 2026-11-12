@@ -22,11 +22,12 @@ cache/
 ├── minimap/v1/
 │   ├── maps.json                koordinatöversättning och varje kartas tiles
 │   └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
-├── models/v2/
+├── models/v5/
 │   ├── index.json               alla modeller: sökväg → typ, källnamn och varningar
-│   └── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
-├── placements/v2/
-│   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor)
+│   ├── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
+│   └── <sökväg>.lightmaps/      a WMO's light maps, <group>_<n>.png, next to its GLB
+├── placements/v3/
+│   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor); WMOs carry their world box
 ├── wmo_minimaps/v1/             index.json och <wmo-sökväg>/<grupp>.png, en bild per WMO-grupp
 ├── lights/v1/                   <karta>.json: ljus och dimma över dygnet, och maps.json
 ├── wdl/v1/                      <karta>/<rad>_<kol>.glb (terräng på långt håll) och tiles.json

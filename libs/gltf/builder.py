@@ -104,6 +104,7 @@ class Primitive:
     uv0: np.ndarray | None = None  # (n, 2) float, origin at the image's top left
     colors: np.ndarray | None = None  # (n, 4) uint8, RGBA
     extra_attributes: dict[str, int] = field(default_factory=dict)  # name -> accessor, e.g. JOINTS_0 later
+    extras: dict[str, object] = field(default_factory=dict)  # application data on the primitive
 
 
 class GltfBuilder:
@@ -234,12 +235,15 @@ class GltfBuilder:
         wide = count > 0xFFFF
         indices = np.ascontiguousarray(primitive.indices.ravel(), dtype="<u4" if wide else "<u2")
         component = Component.UNSIGNED_INT if wide else Component.UNSIGNED_SHORT
-        return {
+        entry: dict[str, object] = {
             "attributes": attributes,
             "indices": self.add_accessor(indices, component, "SCALAR", Target.INDICES),
             "material": primitive.material,
             "mode": 4,  # triangles
         }
+        if primitive.extras:
+            entry["extras"] = dict(primitive.extras)
+        return entry
 
     def add_accessor(
         self,

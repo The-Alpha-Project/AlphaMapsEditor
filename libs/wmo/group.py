@@ -18,15 +18,19 @@ and 8 bytes padding. Sub-chunks follow. Verified on all 0.5.3 WMOs:
     MOIN   uint16 indices into MOVT for the drawn triangles (not the collision ones)
     MOBA   24 bytes per batch: light map, material, bounding box (6 x int16),
            first index, index count, lowest and highest vertex, flags, padding.
-           The batch's material is what the client draws with; it differs
-           from MOPY's in 3 964 batches.
+           A batch's indices and lowest/highest vertex count from the vertex
+           start of its range in the header's batch tables (Batch.vertex_base),
+           as the client draws them (MapObjRender.cpp: vertexList +
+           gxBatch.vertStart). Read that way, every batch's triangles have the
+           batch's own material in MOPY. (Read from vertex 0, 3 964 batches
+           seemed to differ: windows got the uv of the roof they overlapped.)
 
 MOLV / MOLM / MOLD (light maps), MOLR, MODR, MOBN / MOBR (BSP), MLIQ
 (liquid) and anything else are kept unparsed in WmoGroup.raw.
 """
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -47,9 +51,10 @@ class Batch:
     bounds: tuple[int, int, int, int, int, int]
     start: int  # first index in WmoGroup.indices
     count: int  # number of indices
-    min_vertex: int
+    min_vertex: int  # relative to vertex_base, like the batch's indices
     max_vertex: int
     flags: int
+    vertex_base: int = 0  # vertex start of the batch's range in the header tables
 
 
 @dataclass(frozen=True)
@@ -62,7 +67,9 @@ class WmoGroup:
     portal_count: int
     fog_ids: tuple[int, int, int, int]
     liquid_type: int
-    batch_tables: tuple[int, ...]  # 2 x 4 x (vertex start, vertex count, batch start, batch count), raw
+    batch_tables: tuple[
+        int, ...
+    ]  # 2 x 4 x (vertex start, vertex count, batch start, batch count): interior, exterior
     group_id: int
     triangle_flags: np.ndarray  # (T,) uint8
     triangle_materials: np.ndarray  # (T,) uint8; 0xFF = collision only
@@ -106,7 +113,7 @@ def parse_group(data: bytes, mogp: Chunk) -> WmoGroup:
         uv=_per_vertex(data, chunks["MOTV"], "<f4", 2, vertex_count),
         colors=_per_vertex(data, chunks["MOCV"], np.uint8, 4, vertex_count),
         indices=_array(data, chunks["MOIN"], "<u2", 1).ravel(),
-        batches=_batches(data, chunks["MOBA"]),
+        batches=_with_vertex_bases(_batches(data, chunks["MOBA"]), header[16:48], mogp),
         raw={
             tag: data[chunk.data_offset : chunk.end] for tag, chunk in chunks.items() if tag not in REQUIRED
         },
@@ -141,6 +148,25 @@ def _batches(data: bytes, chunk: Chunk) -> tuple[Batch, ...]:
     return tuple(batches)
 
 
+BATCH_RANGES = 8  # two tables (interior, exterior) of four ranges
+
+
+def _with_vertex_bases(batches: tuple[Batch, ...], tables: tuple[int, ...], mogp: Chunk) -> tuple[Batch, ...]:
+    """Each batch with the vertex start of the table range that holds it."""
+    bases: list[int | None] = [None] * len(batches)
+    for item in range(BATCH_RANGES):
+        vertex_start, _vertex_count, batch_start, batch_count = tables[item * 4 : item * 4 + 4]
+        for number in range(batch_start, batch_start + batch_count):
+            if number >= len(batches) or bases[number] is not None:
+                raise WmoError(f"MOGP at {mogp.offset}: batch tables list batch {number} wrongly")
+            bases[number] = vertex_start
+    if any(base is None for base in bases):
+        raise WmoError(f"MOGP at {mogp.offset}: the batch tables leave batches out")
+    return tuple(
+        replace(batch, vertex_base=int(base or 0)) for batch, base in zip(batches, bases, strict=True)
+    )
+
+
 def _check_batches(group: WmoGroup, mogp: Chunk) -> None:
     for batch in group.batches:
         if batch.start + batch.count > len(group.indices) or batch.count % 3:
@@ -152,7 +178,8 @@ def _check_batches(group: WmoGroup, mogp: Chunk) -> None:
             raise WmoError(
                 f"MOGP at {mogp.offset}: batch uses vertices outside {batch.min_vertex}..{batch.max_vertex}"
             )
-        if batch.max_vertex >= len(group.positions):
+        if batch.vertex_base + batch.max_vertex >= len(group.positions):
             raise WmoError(
-                f"MOGP at {mogp.offset}: batch vertex {batch.max_vertex} of {len(group.positions)}"
+                f"MOGP at {mogp.offset}: batch vertex {batch.vertex_base}+{batch.max_vertex}"
+                f" of {len(group.positions)}"
             )

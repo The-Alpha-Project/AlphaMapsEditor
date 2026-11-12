@@ -10,12 +10,19 @@
 //                                                  of layers 1-3 in R G B, shadow map in A) and liquid
 //                                                  surfaces (libs/terrain: mesh.py, layout.py, liquid.py)
 //   layout   {url}                                 layout.bin: texture and atlas uv for every tile
-//   texture  {url, size}                           RGBA pixels, resized to size x size
+//   texture  {url, size}                           RGBA pixels with their mip chain (size, size/2 ... 1)
 //   wdl      {url}                                 far tile GLB (extractor/steps/wdl.py) and its minimap
 //   image    {url}                                 an ImageBitmap for display (minimap tiles)
+//   texture2d {url}                                a model texture as RGBA mip levels at its own size
+//   model    {url}                                 a model GLB (extractor/models), merged for drawing: per node,
+//                                                  the primitives that share a material become one mesh; all
+//                                                  arrays in one buffer, described by an Int32Array table and
+//                                                  a JSON string (see loadModel)
 //
 // Positions and normals are turned from world axes (x north, y west, z up)
 // into three.js axes (x east, y up, z south): (x, y, z) -> (-y, z, -x).
+
+import { MESH_FIELDS } from '../models/mesh_table.js';
 
 const JOBS = {
   json: loadJson,
@@ -24,6 +31,8 @@ const JOBS = {
   texture: loadTexture,
   wdl: loadWdl,
   image: loadDisplayImage,
+  texture2d: loadModelTexture,
+  model: loadModel,
 };
 
 // Atlas images are data (alpha and shadow maps): no colour conversion, no premultiplying.
@@ -62,6 +71,163 @@ async function loadDisplayImage({ url }) {
   const blob = await (await fetchOk(url)).blob();
   const bitmap = await createImageBitmap(blob);
   return { result: bitmap, transfer: [bitmap] };
+}
+
+// Raw mip levels rather than an ImageBitmap: the upload is then a plain texSubImage2D per
+// level, with no cross-process image copy and no mipmap generation on the GPU mid-flight.
+async function loadModelTexture({ url }) {
+  const blob = await (await fetchOk(url)).blob();
+  const source = await createImageBitmap(blob, DATA_IMAGE);
+  const levels = await mipLevels(source, source.width, source.height);
+  source.close();
+  return { result: { levels }, transfer: levels.map((level) => level.data.buffer) };
+}
+
+// {width, height, data} from the full size down to 1 x 1, each level resized from the source.
+async function mipLevels(source, width, height) {
+  const levels = [];
+  for (let level = 0; level < 16; level += 1) {
+    const w = Math.max(1, width >> level);
+    const h = Math.max(1, height >> level);
+    const bitmap = await createImageBitmap(source, { ...DATA_IMAGE, resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+    const canvas = new OffscreenCanvas(w, h);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    levels.push({ width: w, height: h, data: new Uint8Array(context.getImageData(0, 0, w, h).data.buffer) });
+    if (w === 1 && h === 1) break;
+  }
+  return levels;
+}
+
+// --- Models (extractor/models: WMO and MDX GLBs) ---------------------------
+
+const ATTRIBUTE_NAMES = { POSITION: 'position', NORMAL: 'normal', TEXCOORD_0: 'uv', TEXCOORD_1: 'uv1',
+  _MOCV: 'mocv' };
+
+// Model GLBs are merged here, off the main thread: per node, the primitives
+// drawn with the same material (and light: interior with its light map, or
+// exterior) become one mesh. Everything goes back as one ArrayBuffer, one
+// Int32Array table (a row per mesh, MESH_FIELDS), one Float32Array of bounds
+// (6 per mesh) and one JSON string: the main thread then unpacks a handful of
+// objects instead of tens of thousands (Stormwind took 26-28 ms to receive as
+// one object per primitive). The scene's doodad list is left out until the
+// doodads need it (step 3.4).
+async function loadModel({ url }) {
+  const buffer = await (await fetchOk(url)).arrayBuffer();
+  const { json, binary } = splitGlb(buffer);
+  const base = new URL(url, self.location.href);
+  const lightmaps = [];
+  const groups = [];   // {node, lightmap, primitives}
+  (json.nodes || []).forEach((node, index) => {
+    if (node.mesh === undefined) return;
+    const byKey = new Map();
+    for (const primitive of json.meshes[node.mesh].primitives) {
+      const extras = primitive.extras || {};
+      let lightmap = -1;
+      if (extras.lightmap !== undefined) {
+        const lightmapUrl = new URL(extras.lightmap, base).href;
+        lightmap = lightmaps.indexOf(lightmapUrl);
+        if (lightmap === -1) lightmap = lightmaps.push(lightmapUrl) - 1;
+      }
+      const attributes = primitive.attributes;
+      const key = [primitive.material, extras.light === 'interior', lightmap, 'TEXCOORD_1' in attributes,
+        '_MOCV' in attributes].join('|');
+      if (!byKey.has(key)) byKey.set(key, { node: index, lightmap, primitives: [] });
+      byKey.get(key).primitives.push(primitive);
+    }
+    groups.push(...byKey.values());
+  });
+  const packed = packMeshes(json, binary, groups);
+  const scene = json.scenes[json.scene || 0];
+  const sceneExtras = scene.extras || {};
+  const meta = {
+    nodes: (json.nodes || []).map((node) => ({ name: node.name, children: node.children, extras: node.extras,
+      translation: node.translation, rotation: node.rotation, scale: node.scale })),
+    roots: scene.nodes,
+    ambient: sceneExtras.ambient || null,
+    materials: json.materials || [],
+    textures: (json.textures || []).map((texture) => {
+      const sampler = texture.sampler === undefined ? {} : json.samplers[texture.sampler];
+      return { url: new URL(json.images[texture.source].uri, base).href,
+        wrapS: sampler.wrapS || 10497, wrapT: sampler.wrapT || 10497 };
+    }),
+    lightmaps,
+  };
+  return {
+    result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta) },
+    transfer: [packed.buffer, packed.table.buffer, packed.bounds.buffer],
+  };
+}
+
+// Merged arrays of every mesh, 4-byte aligned, in one buffer; offsets in bytes, -1 = absent.
+function packMeshes(json, binary, groups) {
+  const table = new Int32Array(groups.length * MESH_FIELDS.length);
+  const bounds = new Float32Array(groups.length * 6);
+  const pieces = [];
+  let size = 0;
+  const place = (array) => {
+    const offset = size;
+    pieces.push([offset, array]);
+    size += array.byteLength + (-array.byteLength & 3);
+    return offset;
+  };
+  groups.forEach(({ node, lightmap, primitives }, row) => {
+    const first = primitives[0];
+    const vertices = primitives.reduce((sum, item) => sum + json.accessors[item.attributes.POSITION].count, 0);
+    const merged = (name) => (name in first.attributes ? place(mergeAttribute(json, binary, primitives, name)) : -1);
+    const { indices, wide } = mergeIndices(json, binary, primitives, vertices);
+    const fields = {
+      node, material: first.material, interior: (first.extras || {}).light === 'interior' ? 1 : 0,
+      lightmap, vertices,
+      position: merged('POSITION'), normal: merged('NORMAL'), uv: merged('TEXCOORD_0'), uv1: merged('TEXCOORD_1'),
+      mocv: merged('_MOCV'), indices: indices.length, indexOffset: place(indices), wide: wide ? 1 : 0,
+    };
+    MESH_FIELDS.forEach((field, column) => { table[row * MESH_FIELDS.length + column] = fields[field]; });
+    const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const primitive of primitives) {
+      const accessor = json.accessors[primitive.attributes.POSITION];
+      for (let axis = 0; axis < 3; axis += 1) {
+        box[axis] = Math.min(box[axis], accessor.min[axis]);
+        box[axis + 3] = Math.max(box[axis + 3], accessor.max[axis]);
+      }
+    }
+    bounds.set(box, row * 6);
+  });
+  const buffer = new ArrayBuffer(size);
+  const bytes = new Uint8Array(buffer);
+  for (const [offset, array] of pieces) bytes.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), offset);
+  return { buffer, table, bounds };
+}
+
+function mergeAttribute(json, binary, primitives, name) {
+  const first = json.accessors[primitives[0].attributes[name]];
+  const Type = COMPONENTS[first.componentType];
+  const width = WIDTH[first.type];
+  const total = primitives.reduce((sum, item) => sum + json.accessors[item.attributes[name]].count, 0);
+  const merged = new Type(total * width);
+  let at = 0;
+  for (const primitive of primitives) {
+    const source = accessorArray(json, binary, primitive.attributes[name]);
+    merged.set(source, at);
+    at += source.length;
+  }
+  return merged;
+}
+
+function mergeIndices(json, binary, primitives, vertices) {
+  const wide = vertices > 0xFFFF;
+  const total = primitives.reduce((sum, item) => sum + json.accessors[item.indices].count, 0);
+  const indices = wide ? new Uint32Array(total) : new Uint16Array(total);
+  let at = 0;
+  let base = 0;
+  for (const primitive of primitives) {
+    const source = accessorArray(json, binary, primitive.indices);
+    for (let index = 0; index < source.length; index += 1) indices[at + index] = source[index] + base;
+    at += source.length;
+    base += json.accessors[primitive.attributes.POSITION].count;
+  }
+  return { indices, wide };
 }
 
 // --- Fine terrain -----------------------------------------------------------
@@ -190,17 +356,14 @@ async function loadLayout({ url }) {
 
 // --- Terrain textures -------------------------------------------------------
 
+// The mip chain is made here, so the main thread uploads one layer of the terrain texture
+// array without three.js regenerating mipmaps for every layer (12 ms per new texture, measured).
 async function loadTexture({ url, size }) {
   const blob = await (await fetchOk(url)).blob();
-  const bitmap = await createImageBitmap(blob, {
-    ...DATA_IMAGE, resizeWidth: size, resizeHeight: size, resizeQuality: 'high',
-  });
-  const canvas = new OffscreenCanvas(size, size);
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const pixels = new Uint8Array(context.getImageData(0, 0, size, size).data.buffer);
-  return { result: { pixels, size }, transfer: [pixels.buffer] };
+  const source = await createImageBitmap(blob, DATA_IMAGE);
+  const levels = (await mipLevels(source, size, size)).map((level) => level.data);
+  source.close();
+  return { result: { levels, size }, transfer: levels.map((level) => level.buffer) };
 }
 
 // --- Far terrain (WDL) ------------------------------------------------------
@@ -208,7 +371,9 @@ async function loadTexture({ url, size }) {
 const GLB_MAGIC = 0x46546c67;     // "glTF"
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
-const COMPONENTS = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+const COMPONENTS = {
+  5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array,
+};
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
 // One node, one mesh, one primitive (extractor/steps/wdl.py); positions already in glTF axes.
@@ -256,7 +421,7 @@ function splitGlb(buffer) {
   return { json, binary };
 }
 
-// A fresh, tightly packed copy of one accessor (the WDL GLBs use no strides or sparse data).
+// A fresh, tightly packed copy of one accessor (libs/gltf writes no strides or sparse data).
 function accessorArray(json, binary, index) {
   const accessor = json.accessors[index];
   const view = json.bufferViews[accessor.bufferView];
@@ -264,7 +429,7 @@ function accessorArray(json, binary, index) {
   const length = accessor.count * WIDTH[accessor.type];
   const start = (view.byteOffset || 0) + (accessor.byteOffset || 0);
   if (view.byteStride !== undefined && view.byteStride !== Type.BYTES_PER_ELEMENT * WIDTH[accessor.type]) {
-    throw new Error(`accessor ${index}: interleaved data is not expected in a WDL tile`);
+    throw new Error(`accessor ${index}: libs/gltf never interleaves, and this view does`);
   }
   return new Type(binary.slice(start, start + length * Type.BYTES_PER_ELEMENT));
 }

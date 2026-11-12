@@ -84,3 +84,22 @@ def test_placements_stand_on_the_terrain(goldshire: Tile) -> None:
         offsets.append(matrix[2, 3] - heights.height_at(matrix[0, 3], matrix[1, 3]))
     gaps = np.abs(np.array(offsets))
     assert np.median(gaps) < 0.05 and (gaps < 0.5).mean() > 0.85  # trees, bushes and fences on the ground
+
+
+@pytest.mark.parametrize("name", [INN, "World\\wmo\\Azeroth\\Buildings\\Stormwind\\Stormwind.wmo"])
+def test_batches_index_from_their_vertex_base(game_data: GameData, name: str) -> None:
+    """Read from the range's vertex start (as the client), each batch's triangles have its MOPY material."""
+    wmo = read_wmo(game_data.read(name))
+    mismatched = 0
+    exterior_in_interior = 0
+    for group in wmo.groups:
+        for batch in group.batches:
+            used = group.indices[batch.start : batch.start + batch.count].astype(np.int64) + batch.vertex_base
+            triangles = np.unique(used // 3)
+            if set(group.triangle_materials[triangles].tolist()) != {batch.material}:
+                mismatched += 1
+            if batch.vertex_base and not group.flags & 0x48:
+                exterior_in_interior += 1
+    assert mismatched == 0
+    if name == INN:
+        assert exterior_in_interior > 0  # the windows of the inn's rooms

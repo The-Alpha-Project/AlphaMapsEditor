@@ -1,5 +1,5 @@
 // Owner of what the cache says exists: the manifest's step paths and, per
-// map, which terrain, far-terrain, liquid and minimap tiles there are and its lights.
+// map, which terrain, far-terrain, liquid, minimap and placement tiles there are and its lights.
 // Everything is fetched through the loader workers.
 //
 //   catalog = await MapCatalog.load(loader)
@@ -38,11 +38,12 @@ export class MapCatalog {
     const key = entry.key;
     const json = (url) => this.loader.request('json', { url });
     const optional = (url) => json(url).catch(() => null);
-    const [terrain, far, liquid, lights] = await Promise.all([
+    const [terrain, far, liquid, lights, placements] = await Promise.all([
       json(`${this.base('terrain')}/${key}/tiles.json`),
       optional(`${this.base('wdl')}/${key}/tiles.json`),
       optional(`${this.base('liquid')}/${key}/tiles.json`),
       this.lightMaps.has(key) ? json(`${this.base('lights')}/${key}.json`) : Promise.resolve(null),
+      optional(`${this.base('placements')}/${key}/tiles.json`),
     ]);
     const minimap = this.minimap.maps.find((candidate) => candidate.key === key);
     return {
@@ -55,6 +56,9 @@ export class MapCatalog {
       lights,
       // [row, col] of the minimap's native tiles; empty when the map has none
       minimapTiles: minimap === undefined ? [] : minimap.tiles,
+      // tiles with a placements file (WMOs, doodads), and whether the map has a global WMO (dungeons)
+      placementTiles: new Set((placements === null ? [] : placements.tiles).map(([row, col]) => tileKey(row, col))),
+      placementGlobal: placements !== null && placements.global === true,
     };
   }
 }

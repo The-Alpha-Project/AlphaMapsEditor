@@ -6,14 +6,17 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from extractor.models.paths import model_relative, texture_uri
 from extractor.options import ExtractOptions
 from extractor.steps import models, textures
 from libs.gltf.glb import decode_glb
 from libs.mpq.game_data import GameData
+from libs.wmo.wmo import read_wmo
 
 INN = "World\\wmo\\Azeroth\\Buildings\\GoldshireInn\\GoldshireInn.wmo"
+STORMWIND = "World\\wmo\\Azeroth\\Buildings\\Stormwind\\Stormwind.wmo"
 BROKEN = "World\\wmo\\Azeroth\\Buildings\\OilPlatform\\OilPlatform.wmo"
 SAMPLE = [INN, BROKEN, "World\\wmo\\Azeroth\\Buildings\\GoldshireBlacksmith\\goldshireblacksmith.wmo"]
 KOBOLD = "Creature\\Kobold\\Kobold.mdx"
@@ -88,10 +91,44 @@ def test_wmo_liquid_node(game_data: GameData, tmp_path: Path) -> None:
 
 
 def test_wmo_lighting_extras(game_data: GameData, tmp_path: Path) -> None:
-    """Interior = no exterior flag 0x08; the scene carries MOHD's ambient colour for the client."""
+    """Interior = neither 0x08 nor 0x40 (the client's flags & 0x48); the scene carries MOHD's ambient."""
     result = models.run(game_data, tmp_path, OPTIONS, names=[INN])
     document, _ = decode_glb((tmp_path / result.path / model_relative(INN)).read_bytes())
     assert len(document["scenes"][0]["extras"]["ambient"]) == 4
     groups = [node["extras"] for node in document["nodes"] if "baked_light" in node.get("extras", {})]
+    assert all(extras["interior"] == (not extras["flags"] & 0x48) for extras in groups)
     assert any(extras["interior"] and extras["baked_light"] for extras in groups)
     assert all(not extras["baked_light"] for extras in groups if not extras["interior"])
+
+
+def test_wmo_light_maps(game_data: GameData, tmp_path: Path) -> None:
+    """Interior batches: light-map uv and a PNG next to the GLB; exterior batches neither."""
+    result = models.run(game_data, tmp_path, OPTIONS, names=[INN])
+    glb = tmp_path / result.path / model_relative(INN)
+    document, _ = decode_glb(glb.read_bytes())
+    lights = {"interior": 0, "exterior": 0}
+    for node in document["nodes"]:
+        if "mesh" not in node or "baked_light" not in node.get("extras", {}):
+            continue
+        for primitive in document["meshes"][node["mesh"]]["primitives"]:
+            extras = primitive["extras"]
+            lights[extras["light"]] += 1
+            if not node["extras"]["interior"]:
+                assert extras["light"] == "exterior"
+            if extras["light"] == "interior":
+                assert "TEXCOORD_1" in primitive["attributes"] and "_MOCV" in primitive["attributes"]
+                with Image.open(glb.parent / extras["lightmap"]) as image:
+                    assert image.size == (256, 256) and image.mode == "RGB"
+            else:
+                assert "TEXCOORD_1" not in primitive["attributes"] and "lightmap" not in extras
+    assert lights["interior"] > 0 and lights["exterior"] > 0
+
+
+def test_stormwind_groups_are_exterior(game_data: GameData) -> None:
+    """93 of Stormwind's 313 groups have 0x40, not 0x08: exterior to the client, interior to the old rule."""
+    wmo = read_wmo(game_data.read(STORMWIND))
+    flags = [group.flags for group in wmo.groups]
+    only_0x40 = sum(1 for value in flags if value & 0x40 and not value & 0x08)
+    with_0x08 = sum(1 for value in flags if value & 0x08)
+    interior = sum(1 for value in flags if not value & 0x48)
+    assert (len(flags), only_0x40, with_0x08, interior) == (313, 93, 4, 216)

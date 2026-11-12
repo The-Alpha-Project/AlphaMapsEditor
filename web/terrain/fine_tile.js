@@ -44,6 +44,10 @@ export class FineTile {
       this.group.add(mesh);
       return mesh;
     });
+    // Never moves: compute the world matrices once, then the scene's per-frame walk skips the
+    // tile (three.js leaves an object's own matrixWorld alone once matrixWorldAutoUpdate is off).
+    this.group.updateMatrixWorld(true);
+    this.group.matrixWorldAutoUpdate = false;
     this.memory.add('fine terrain', this.bytes);
   }
 

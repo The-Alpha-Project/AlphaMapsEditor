@@ -3,32 +3,33 @@
 //
 //   view    = render.view_distance                      fine tiles are drawn inside it
 //   preload = view + streaming.preload_margin           fine tiles are loaded inside it
-//   evict   = view + streaming.evict_margin             fine tiles are released outside it
-//   far     = render.wdl_distance                       WDL tiles are loaded and may be drawn inside it,
-//                                                       released outside far + streaming.evict_margin
+//   evict   = view + streaming.evict_margin             loads not yet finished are dropped outside it
+//   far     = render.wdl_distance                       WDL tiles are loaded and may be drawn inside it
 //
-// A WDL tile is drawn wherever its fine tile is not drawn, so nothing is
-// missing while fine tiles load; its skirts hide the cracks at the edge.
+// Speed before memory: a loaded tile stays (hidden) when the camera moves
+// away, and only the Residency releases it, once GPU memory passes the
+// budget. A WDL tile is drawn wherever its fine tile is not drawn, so
+// nothing is missing while fine tiles load; its skirts hide the cracks.
 // The load order is distance weighted by the angle to the camera's facing
 // (streaming.front_weight), recomputed when the camera has moved
 // streaming.requeue_distance yards or turned streaming.requeue_angle degrees.
-// Decoded tiles are added to the scene for at most
-// streaming.attach_budget_ms per frame.
+// Decoded tiles go to the GpuUploader, which uploads them a slice per frame
+// before they are shown.
 
 import { BufferAttribute } from 'three';
 import { distanceToTile, tileCentre, tileKey, tilesWithin } from '../renderer/coordinates.js';
-import { createLiquidMaterials } from '../liquid/liquid_material.js';
 import { FarTile } from '../terrain/far_tile.js';
 import { FineTile } from '../terrain/fine_tile.js';
 import { TerrainTextures } from '../terrain/terrain_textures.js';
 import { LoadQueue } from './load_queue.js';
 
 const TEXTURE_SIZE = 256;          // tileset textures are 256 x 256 (a few are smaller and scaled up)
-const TEXTURE_LAYERS = 64;         // first size of the texture array; it doubles when full
 
 export class TerrainStreamer {
-  constructor({ scene, loader, catalog, map, settings, shared, memory }) {
+  constructor({ scene, renderer, loader, catalog, map, settings, shared, memory, residency, uploader, liquidMaterials }) {
     this.scene = scene;
+    this.residency = residency;
+    this.uploader = uploader;
     this.loader = loader;
     this.catalog = catalog;
     this.map = map;
@@ -39,10 +40,9 @@ export class TerrainStreamer {
     this.textureQueue = new LoadQueue('terrain textures', 1);
     this.farQueue = new LoadQueue('far terrain', 1);
     this.textures = new TerrainTextures({
-      loader, queue: this.textureQueue, memory, baseUrl: catalog.base('textures'),
-      size: TEXTURE_SIZE, layers: TEXTURE_LAYERS,
+      loader, queue: this.textureQueue, memory, renderer, baseUrl: catalog.base('textures'), size: TEXTURE_SIZE,
     });
-    this.liquidMaterials = createLiquidMaterials(shared.uniforms);
+    this.liquidMaterials = liquidMaterials;
     this.layout = null;
     this.fine = new Map();       // tile key -> record {row, col, state, tile, data, layerOf, priority}
     this.far = new Map();        // tile key -> record {row, col, state, tile, data, priority}
@@ -109,8 +109,19 @@ export class TerrainStreamer {
     const farWanted = tilesWithin(eye.x, eye.y, radii.far).filter(existing(this.map.farTiles));
     this.request('fine', fineWanted, eye);
     this.request('far', farWanted, eye);
-    this.evict(this.fine, eye, radii.evict, this.fineQueue);
-    this.evict(this.far, eye, radii.farEvict, this.farQueue);
+    this.dropFarLoads(this.fine, eye, radii.evict, this.fineQueue);
+    this.dropFarLoads(this.far, eye, radii.farEvict, this.farQueue);
+    this.updateResidency(this.fine, eye, radii.preload);
+    this.updateResidency(this.far, eye, radii.far);
+  }
+
+  // Loaded tiles stay; the Residency decides when they go. Wanted = inside the loading ring.
+  updateResidency(records, eye, radius) {
+    for (const record of records.values()) {
+      if (record.state !== 'attached') continue;
+      const distance = distanceToTile(eye.x, eye.y, record.row, record.col);
+      this.residency.update(record.residencyKey, { wanted: distance <= radius, distance, lastUsed: record.lastUsed });
+    }
   }
 
   request(kind, wanted, eye) {
@@ -144,16 +155,26 @@ export class TerrainStreamer {
     return distance * (1 + this.settings.value('streaming.front_weight') * (1 - cosine));
   }
 
-  evict(records, eye, radius, queue) {
+  // Loads not finished yet are dropped beyond the radius; tiles on the GPU are left to the Residency.
+  dropFarLoads(records, eye, radius, queue) {
     for (const [key, record] of records) {
+      if (record.state === 'attached' || record.state === 'uploading') continue;
       if (distanceToTile(eye.x, eye.y, record.row, record.col) <= radius) continue;
       records.delete(key);
       record.state = 'evicted';
       queue.drop(key);
-      if (record.tile !== null) this.removeTile(record);
-      else if (record.data !== null) this.discardData(record);
+      if (record.data !== null) this.discardData(record);
       // A record still loading sees 'evicted' when its data arrives and discards it.
     }
+  }
+
+  // Called by the Residency when memory is needed.
+  release(record) {
+    const records = record.kind === 'fine' ? this.fine : this.far;
+    console.assert(records.get(record.key) === record, 'released a tile that is not current', record.key);
+    records.delete(record.key);
+    record.state = 'evicted';
+    this.removeTile(record);
   }
 
   async loadFine(record) {
@@ -199,7 +220,7 @@ export class TerrainStreamer {
     this.attachQueue.push(record);
   }
 
-  // Upload decoded tiles to the GPU (by adding them to the scene) within the frame's budget.
+  // Build the scene objects of decoded tiles (hidden) and hand their meshes to the uploader.
   attach(budgetMs) {
     const started = performance.now();
     while (this.attachQueue.length > 0 && this.layout !== null && performance.now() - started < budgetMs) {
@@ -216,17 +237,32 @@ export class TerrainStreamer {
       record.object.visible = false;
       this.scene.add(record.object);
       record.data = null;
-      record.state = 'attached';
+      record.state = 'uploading';
+      const meshes = [];
+      record.object.traverse((object) => { if (object.isMesh) meshes.push(object); });
+      this.uploader.upload(meshes).then(() => this.uploaded(record));
     }
+  }
+
+  uploaded(record) {
+    console.assert(record.state === 'uploading', 'upload finished for a tile in state', record.state);
+    record.state = 'attached';
+    record.lastUsed = performance.now();
+    record.residencyKey = `terrain ${record.kind} ${record.key}`;
+    this.residency.add(record.residencyKey, {
+      wanted: true, distance: 0, lastUsed: record.lastUsed, release: () => this.release(record),
+    });
   }
 
   // Fine tiles inside the view distance; WDL wherever the fine tile is not drawn.
   showAndHide(eye) {
     const radii = this.radii();
+    const now = performance.now();
     for (const record of this.fine.values()) {
       if (record.state !== 'attached') continue;
       const distance = distanceToTile(eye.x, eye.y, record.row, record.col);
       record.object.visible = distance <= radii.view + (record.object.visible ? radii.hysteresis : 0);
+      if (record.object.visible) record.lastUsed = now;
     }
     for (const record of this.far.values()) {
       if (record.state !== 'attached') continue;
@@ -234,6 +270,7 @@ export class TerrainStreamer {
       const fineDrawn = fine !== undefined && fine.state === 'attached' && fine.object.visible;
       const distance = distanceToTile(eye.x, eye.y, record.row, record.col);
       record.object.visible = !fineDrawn && distance <= radii.far;
+      if (record.object.visible) record.lastUsed = now;
     }
   }
 
@@ -262,7 +299,7 @@ export class TerrainStreamer {
       farActive: this.farQueue.active,
       texturesQueued: this.textureQueue.queued,
       texturesActive: this.textureQueue.active,
-      attachWaiting: this.attachQueue.length,
+      attachWaiting: this.attachQueue.length + count(this.fine, 'uploading') + count(this.far, 'uploading'),
       textureLayers: `${this.textures.loadedCount}/${this.textures.layerCount}`,
       failed: this.fineQueue.failed + this.farQueue.failed + this.textureQueue.failed,
     };

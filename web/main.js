@@ -49,7 +49,7 @@ async function startWorld(settings) {
     settings.onChange(() => view.applySettings());
     window.alphaMapsView = view;
   } catch (error) {
-    message.textContent = `3D-vyn kunde inte starta: ${error.message || error}`;
+    message.textContent = `The 3D view could not start: ${error.message || error}`;
     message.hidden = false;
     openPanel(true);
     throw error;
@@ -97,7 +97,7 @@ function wireEvents(events, settings, status) {
 
   const pill = document.querySelector('#connection');
   events.onConnectionChange((connected) => {
-    pill.textContent = connected ? 'live' : 'återansluter…';
+    pill.textContent = connected ? 'live' : 'reconnecting…';
     pill.className = `pill ${connected ? 'pill-ok' : 'pill-waiting'}`;
   });
 }

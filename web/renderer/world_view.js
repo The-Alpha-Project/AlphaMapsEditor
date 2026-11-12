@@ -1,7 +1,8 @@
 // Owner of the 3D view: the WebGL renderer, the scene and the frame loop.
 // Builds the parts top-down and hands each frame to them in order:
 //
-//   camera -> minimap -> light at the camera -> shared uniforms -> terrain streaming -> sky -> render -> stats
+//   camera -> minimap -> light at the camera -> shared uniforms -> terrain and WMO streaming
+//   -> model textures -> memory budget -> GPU uploads -> sky -> render -> stats
 //
 // Colour: the client lights and blends in its own (gamma) colour space, and
 // lights.lit colours are meant for that, so three.js colour management is
@@ -11,13 +12,20 @@ import { ColorManagement, LinearSRGBColorSpace, Scene, WebGLRenderer } from 'thr
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
 import { SkyDome } from '../lights/sky_dome.js';
+import { createLiquidMaterials } from '../liquid/liquid_material.js';
+import { ModelTextures } from '../models/model_textures.js';
 import { MinimapView } from '../minimap/minimap_view.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
 import { GpuTimer } from '../stats/gpu_timer.js';
 import { StatsBox } from '../stats/stats_box.js';
+import { LoadQueue } from '../streaming/load_queue.js';
+import { Residency } from '../streaming/residency.js';
 import { TerrainStreamer } from '../streaming/terrain_streamer.js';
+import { WmoStreamer } from '../streaming/wmo_streamer.js';
+import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
+import { GpuUploader } from './gpu_uploader.js';
 import { MapCatalog } from './map_catalog.js';
 import { SceneUniforms } from './scene_uniforms.js';
 
@@ -57,17 +65,28 @@ export class WorldView {
     this.camera = new FlyCamera(this.canvas, settings, start);
     this.sky = new SkyDome(this.shared.uniforms);
     this.scene.add(this.sky.mesh);
-    this.streamer = new TerrainStreamer({
-      scene: this.scene, loader, catalog, map, settings, shared: this.shared, memory: this.memory,
+    this.residency = new Residency(this.memory, settings);
+    this.uploader = new GpuUploader(this.renderer, settings);
+    this.wmoLight = new WmoLightUniforms();
+    const liquidMaterials = createLiquidMaterials(this.shared.uniforms);
+    const parts = { scene: this.scene, renderer: this.renderer, loader, catalog, map, settings, shared: this.shared, memory: this.memory,
+      residency: this.residency, uploader: this.uploader, liquidMaterials };
+    this.streamer = new TerrainStreamer(parts);
+    this.modelTextures = new ModelTextures({
+      loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
     });
+    this.wmos = new WmoStreamer({ ...parts, wmoLight: this.wmoLight, textures: this.modelTextures });
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
-    this.stats.setStreamer(this.streamer);
+    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, uploader: this.uploader,
+      residency: this.residency, textures: this.modelTextures });
     this.minimap = new MinimapView(elements.minimap, settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles,
     });
     this.lastFrame = null;
     this.applySettings();
+    this.warmPrograms = wmoProgramVariants(this.shared.uniforms, this.wmoLight);
+    this.uploader.warmUp(this.warmPrograms.group, this.camera.camera);
     new ResizeObserver(() => this.resize()).observe(this.canvas);
     this.resize();
   }
@@ -78,6 +97,8 @@ export class WorldView {
     this.camera.applySettings();
     this.minimap.applySettings();
     this.streamer.applySettings();
+    this.wmos.applySettings();
+    this.wmoLight.apply(this.settings);
     this.loader.resize(value('streaming.decode_workers'));
     this.stats.setVisible(value('render.stats_box') === true);
   }
@@ -121,13 +142,20 @@ export class WorldView {
     this.shared.apply(light, this.settings);
     this.camera.setFar(this.farPlane());
     this.renderer.setClearColor(this.shared.fog.color);
-    this.streamer.update({ x: world.x, y: world.y, z: world.z, forward: this.camera.forward() });
+    const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };
+    this.streamer.update(eye);
+    this.wmos.update(eye, this.camera.camera, this.shared.fog.enabled ? this.shared.fog.far : Infinity);
+    this.modelTextures.update(this.settings);
+    this.residency.enforce();
+    this.uploader.update(this.camera.camera);
     this.sky.follow(this.camera.camera);
+    const rendering = performance.now();
     this.gpuTimer.begin();
     this.renderer.render(this.scene, this.camera.camera);
     this.gpuTimer.end();
     this.gpuTimer.poll();
 
-    this.stats.frame(interval, performance.now() - started);
+    const ended = performance.now();
+    this.stats.frame(interval, ended - started, ended - rendering);
   }
 }

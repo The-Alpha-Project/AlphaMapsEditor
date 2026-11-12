@@ -1,34 +1,41 @@
 // Owner of the terrain textures on the GPU: one texture array shared by all
-// fine tiles, one layer per tileset texture (cache/textures, resized to
-// size x size in the loader worker). Tiles acquire the textures they use and
-// get layer numbers back; released textures stay as long as their layer is
-// not needed for another, so moving back and forth does not refetch them.
+// fine tiles, one layer per tileset texture (cache/textures), allocated once
+// at start-up with room for every terrain texture 0.5.3 has (319), so it
+// never grows mid-flight. Tiles acquire the textures they use and get layer
+// numbers back; released textures stay as long as their layer is not needed.
+//
+// A new texture is uploaded as one layer with its whole mip chain, made by
+// the loader worker, straight through WebGL (texSubImage3D per level, bound
+// through three.js's own state so its cache stays right). three.js would
+// instead regenerate the mipmaps of every layer for each new one: 12 ms per
+// texture on the measured GPU, the largest hitch in flight.
 //
 // Layer 0 is a neutral grey for textures the extractor reported missing
 // (and for any that fail to load).
 
-import {
-  DataArrayTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType,
-} from 'three';
+import { DataArrayTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType } from 'three';
 import { textureBytes } from '../stats/gpu_memory.js';
 
 const MISSING_LAYER = 0;
 const GREY = 128;
-const MAX_LAYERS = 1024;
+export const TERRAIN_TEXTURE_LAYERS = 384;   // every 0.5.3 terrain texture (319) plus the grey layer, rounded up
 
 export class TerrainTextures {
-  // loader: LoaderPool; queue: LoadQueue for textures; memory: GpuMemory.
-  constructor({ loader, queue, memory, baseUrl, size, layers }) {
+  // loader: LoaderPool; queue: LoadQueue for textures; renderer: the WebGLRenderer (for raw uploads).
+  constructor({ loader, queue, memory, renderer, baseUrl, size }) {
     this.loader = loader;
     this.queue = queue;
     this.memory = memory;
+    this.renderer = renderer;
     this.baseUrl = baseUrl;
     this.size = size;
-    this.entries = new Map();   // path -> {layer, users, ready: Promise<void>}
+    this.entries = new Map();   // path -> {layer, users, loaded, ready: Promise<void>}
     this.unused = new Map();    // path -> entry with no users, oldest first
     this.freeLayers = [];
-    this.uniform = { value: null };   // materials share this; it follows a grown array
-    this.allocate(layers);
+    for (let layer = TERRAIN_TEXTURE_LAYERS - 1; layer > MISSING_LAYER; layer -= 1) this.freeLayers.push(layer);
+    this.texture = this.allocate();
+    this.uniform = { value: this.texture };
+    this.writeLayer(MISSING_LAYER, greyLevels(size));
   }
 
   // The tile's texture list -> layer per texture, once all are on the GPU.
@@ -71,16 +78,16 @@ export class TerrainTextures {
 
   async load(path, entry) {
     try {
-      const { pixels } = await this.loader.request('texture', { url: `${this.baseUrl}/${path}`, size: this.size });
-      this.writeLayer(entry.layer, pixels);
+      const { levels } = await this.loader.request('texture', { url: `${this.baseUrl}/${path}`, size: this.size });
+      this.writeLayer(entry.layer, levels);
     } catch (error) {
-      this.writeLayer(entry.layer, null);
+      this.writeLayer(entry.layer, greyLevels(this.size));
       throw error;
     }
   }
 
   // A free layer, else the layer of the oldest unused texture that has finished loading
-  // (one still loading would write into the layer later), else a larger array.
+  // (one still loading would write into the layer later).
   takeLayer() {
     if (this.freeLayers.length === 0) {
       for (const [path, entry] of this.unused) {
@@ -91,55 +98,53 @@ export class TerrainTextures {
         break;
       }
     }
-    if (this.freeLayers.length === 0) this.allocate(Math.min(this.texture.image.depth * 2, MAX_LAYERS));
     console.assert(this.freeLayers.length > 0, 'terrain texture array is full');
     return this.freeLayers.pop();
   }
 
-  writeLayer(layer, pixels) {
-    const layerBytes = this.size * this.size * 4;
-    const data = this.texture.image.data;
-    if (pixels === null) data.fill(GREY, layer * layerBytes, (layer + 1) * layerBytes);
-    else data.set(pixels, layer * layerBytes);
-    this.texture.addLayerUpdate(layer);
-    this.texture.needsUpdate = true;
+  // One layer, every mip level, straight into the array three.js allocated.
+  writeLayer(layer, levels) {
+    const gl = this.renderer.getContext();
+    const handle = this.renderer.properties.get(this.texture).__webglTexture;
+    this.renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handle);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    levels.forEach((pixels, level) => {
+      const side = this.size >> level;
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    });
   }
 
-  // A new, larger array keeps the layers already loaded (same numbers).
-  allocate(layers) {
-    const old = this.texture;
-    const oldLayers = old === undefined ? 0 : old.image.depth;
-    console.assert(layers > oldLayers, 'texture array can only grow', layers, oldLayers);
-    const layerBytes = this.size * this.size * 4;
-    const data = new Uint8Array(layerBytes * layers);
-    if (old === undefined) data.fill(GREY, 0, layerBytes);
-    else data.set(old.image.data);
-    const texture = new DataArrayTexture(data, this.size, this.size, layers);
+  // Storage for every layer and mip level, allocated by three.js once; never uploaded through it again.
+  allocate() {
+    const texture = new DataArrayTexture(null, this.size, this.size, TERRAIN_TEXTURE_LAYERS);
     texture.format = RGBAFormat;
     texture.type = UnsignedByteType;
     texture.wrapS = RepeatWrapping;
     texture.wrapT = RepeatWrapping;
     texture.magFilter = LinearFilter;
     texture.minFilter = LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;
+    texture.generateMipmaps = true;   // so three.js allocates the mip levels; the levels come from the worker
     texture.anisotropy = 4;
     texture.flipY = false;
     texture.needsUpdate = true;
-    for (let layer = layers - 1; layer >= Math.max(oldLayers, 1); layer -= 1) this.freeLayers.push(layer);
-    if (old !== undefined) {
-      old.dispose();
-      this.memory.remove('terrain textures', textureBytes(this.size, this.size, oldLayers));
-    }
-    this.memory.add('terrain textures', textureBytes(this.size, this.size, layers));
-    this.texture = texture;
-    this.uniform.value = texture;
+    this.renderer.initTexture(texture);
+    this.memory.add('terrain textures', textureBytes(this.size, this.size, TERRAIN_TEXTURE_LAYERS));
+    return texture;
   }
 
   get layerCount() {
-    return this.texture.image.depth;
+    return TERRAIN_TEXTURE_LAYERS;
   }
 
   get loadedCount() {
     return this.entries.size;
   }
+}
+
+function greyLevels(size) {
+  const levels = [];
+  for (let side = size; side >= 1; side = Math.floor(side / 2)) levels.push(new Uint8Array(side * side * 4).fill(GREY));
+  return levels;
 }
