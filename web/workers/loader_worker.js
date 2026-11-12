@@ -12,6 +12,7 @@
 //   layout   {url}                                 layout.bin: texture and atlas uv for every tile
 //   texture  {url, size}                           RGBA pixels, resized to size x size
 //   wdl      {url}                                 far tile GLB (extractor/steps/wdl.py) and its minimap
+//   image    {url}                                 an ImageBitmap for display (minimap tiles)
 //
 // Positions and normals are turned from world axes (x north, y west, z up)
 // into three.js axes (x east, y up, z south): (x, y, z) -> (-y, z, -x).
@@ -22,6 +23,7 @@ const JOBS = {
   layout: loadLayout,
   texture: loadTexture,
   wdl: loadWdl,
+  image: loadDisplayImage,
 };
 
 // Atlas images are data (alpha and shadow maps): no colour conversion, no premultiplying.
@@ -54,6 +56,12 @@ async function loadJson({ url }) {
 async function loadImage(url) {
   const blob = await (await fetchOk(url)).blob();
   return createImageBitmap(blob, DATA_IMAGE);
+}
+
+async function loadDisplayImage({ url }) {
+  const blob = await (await fetchOk(url)).blob();
+  const bitmap = await createImageBitmap(blob);
+  return { result: bitmap, transfer: [bitmap] };
 }
 
 // --- Fine terrain -----------------------------------------------------------

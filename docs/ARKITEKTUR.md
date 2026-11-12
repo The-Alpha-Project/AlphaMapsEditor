@@ -272,7 +272,7 @@ Nivåerna numreras som Leaflets zoom:
 - **Zoom 6:** originaltiles, en per ADT-tile (256 px för 533,33 yards), sparade som PNG.
 - **Zoom 5 till 0:** fyra tiles slås ihop och halveras till en (2×2-medelvärde), tills zoom 0 rymmer hela kartan på 64×64 tiles i en enda tile. Där en del saknas är tilen genomskinlig.
 - **Sökväg:** `cache/minimap/v1/<karta>/<z>/<x>_<y>.png`, där x är kolumnen (österut) och y raden (söderut). `maps.json` anger koordinatöversättningen och varje kartas tiles.
-- **Visning:** Leaflet med `CRS.Simple`, så inget eget kartsystem behöver skrivas.
+- **Visning:** Leaflet 1.9.4 med `CRS.Simple`, så inget eget kartsystem behöver skrivas. Tilesen hämtas och avkodas av samma Web Workers som terrängen och ritas på canvas (ett eget `GridLayer`); bara tiles som minimap-steget skrivit begärs, så inga 404.
 - **Koordinater:** samma världskoordinater som 3D-vyn, så att ett klick på kartan kan flytta 3D-kameran (eller tvärtom) när UI:t bestäms.
 
 Samma tiles kan återanvändas som marktextur för avlägsen terräng i 3D-vyn, vilket ger en billig LOD.
@@ -284,7 +284,8 @@ Minimap-tilesen i 0.5.3-klienten måste extraheras och sättas ihop till en samm
 - **Normalläge:** en liten kvadratisk minimap i övre högra hörnet, minimalistisk, likt spelets men kvadratisk. Den följer kameran och visar kamerans position och riktning.
 - **Fullbild:** tangenten `M` växlar mellan liten minimap och fullbildskarta. Ett nytt tryck på `M` (eller `Esc`) går tillbaka.
 - Båda lägena använder samma tilepyramid; den lilla kartan visar en närmare zoomnivå, fullbild tillåter fri zoom och panorering.
-- Storlek, zoomnivå och snabbtangent är inställningar i databasen.
+- Storlek, zoomnivå och snabbtangent är inställningar i databasen (`minimap.size_px`, `minimap.zoom`, `minimap.toggle_key`), liksom fullbildens startzoom (`minimap.full_zoom`). Alla är live.
+- Kartor utan minimap-tiles (instanserna) visar ingen minimap.
 
 ## Databaser, inställningar och uppstart
 
@@ -344,7 +345,7 @@ Varje delsteg ska ge något som går att köra och se.
    Hela steg 2 blir klart innan steg 3 påbörjas.
 3. **Steg 3 – 3D-världen**
    1. Terräng (fin och WDL), vätska, kamera och streaming med buffringsringarna i Goldshire; terrängshader med lager, alfakartor och skugga; ljus och dimma från `lights.lit` (klart).
-   2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka.
+   2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka (klart).
    3. WMO-byggnader med vätska, MOCV för interiörer och arbetsljus.
    4. MDX-doodads (träd, staket), instansierade per modell, dubbletter borttagna via `unique_id`.
    5. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
@@ -362,6 +363,12 @@ Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och 
 | 3.1 | start, arbetsläge | 0,87 ms (1 147 fps) | 0,80 ms | 0,64 ms | 43 | 314 478 | 109 MB |
 | 3.1 | mark, dimma | 0,87 ms (1 150 fps) | 0,73 ms | 0,64 ms | 14 | 408 024 | 108 MB |
 | 3.1 | mark, arbetsläge | 1,05 ms (956 fps) | 0,95 ms | 0,80 ms | 48 | 447 152 | 108 MB |
+| 3.2 | start, dimma | 0,71 ms (1 404 fps) | 0,56 ms | 0,50 ms | 12 | 278 766 | 109 MB |
+| 3.2 | start, arbetsläge | 0,83 ms (1 202 fps) | 0,75 ms | 0,61 ms | 43 | 314 478 | 109 MB |
+| 3.2 | mark, dimma | 0,87 ms (1 153 fps) | 0,71 ms | 0,64 ms | 14 | 408 024 | 108 MB |
+| 3.2 | mark, arbetsläge | 1,06 ms (944 fps) | 0,95 ms | 0,81 ms | 48 | 447 152 | 108 MB |
+
+Minimappen (3.2) ritas av webbläsaren utanför WebGL och syns därför inte i GPU-tiden; bildtiden visar att den inte kostar något mätbart.
 
 ## Kända risker
 

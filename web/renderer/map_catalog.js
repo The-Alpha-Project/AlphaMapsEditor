@@ -1,5 +1,5 @@
 // Owner of what the cache says exists: the manifest's step paths and, per
-// map, which terrain, far-terrain and liquid tiles there are and its lights.
+// map, which terrain, far-terrain, liquid and minimap tiles there are and its lights.
 // Everything is fetched through the loader workers.
 //
 //   catalog = await MapCatalog.load(loader)
@@ -8,22 +8,24 @@
 import { tileKey } from './coordinates.js';
 
 export class MapCatalog {
-  constructor(loader, manifest, terrainMaps, lightMaps) {
+  constructor(loader, manifest, terrainMaps, lightMaps, minimap) {
     this.loader = loader;
     this.manifest = manifest;
     this.terrainMaps = terrainMaps;      // terrain maps.json entries
     this.lightMaps = new Set(lightMaps);
+    this.minimap = minimap;              // minimap maps.json: tile size, native zoom, yards per pixel, maps
   }
 
   static async load(loader) {
     const manifest = await loader.request('json', { url: '/cache/manifest.json' });
     if (!manifest.complete) throw new Error('the cache is not completely extracted (make extract)');
     const path = (step) => `/cache/${manifest.steps[step].path}`;
-    const [terrainMaps, lightMaps] = await Promise.all([
+    const [terrainMaps, lightMaps, minimap] = await Promise.all([
       loader.request('json', { url: `${path('terrain')}/maps.json` }),
       loader.request('json', { url: `${path('lights')}/maps.json` }),
+      loader.request('json', { url: `${path('minimap')}/maps.json` }),
     ]);
-    return new MapCatalog(loader, manifest, terrainMaps.maps, lightMaps.maps);
+    return new MapCatalog(loader, manifest, terrainMaps.maps, lightMaps.maps, minimap);
   }
 
   base(step) {
@@ -42,6 +44,7 @@ export class MapCatalog {
       optional(`${this.base('liquid')}/${key}/tiles.json`),
       this.lightMaps.has(key) ? json(`${this.base('lights')}/${key}.json`) : Promise.resolve(null),
     ]);
+    const minimap = this.minimap.maps.find((candidate) => candidate.key === key);
     return {
       id: mapId,
       key,
@@ -50,6 +53,8 @@ export class MapCatalog {
       farTiles: new Map((far === null ? [] : far.tiles).map(([row, col]) => [tileKey(row, col), { row, col }])),
       liquidTiles: new Set((liquid === null ? [] : liquid.tiles).map(([row, col]) => tileKey(row, col))),
       lights,
+      // [row, col] of the minimap's native tiles; empty when the map has none
+      minimapTiles: minimap === undefined ? [] : minimap.tiles,
     };
   }
 }

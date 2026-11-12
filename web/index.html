@@ -4,10 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AlphaMapsEdit</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="styles.css">
-  <!-- three.js is pinned in tools/web-vendor and copied here by make vendor; no CDN. -->
+  <!-- three.js and Leaflet are pinned in tools/web-vendor and copied here by make vendor; no CDN. -->
   <script type="importmap">
-    { "imports": { "three": "/vendor/three/three.module.js" } }
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js",
+        "leaflet": "/vendor/leaflet/leaflet-src.esm.js"
+      }
+    }
   </script>
   <script type="module" src="main.js"></script>
 </head>
@@ -20,6 +26,7 @@
     <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="false">Status och inställningar</button>
   </header>
 
+  <div id="minimap" class="minimap" aria-label="Minimap (M: fullbild, Esc: tillbaka)"></div>
   <pre id="stats" class="stats" hidden></pre>
   <p id="view-message" class="view-message" hidden></p>
 

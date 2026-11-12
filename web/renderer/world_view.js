@@ -1,7 +1,7 @@
 // Owner of the 3D view: the WebGL renderer, the scene and the frame loop.
 // Builds the parts top-down and hands each frame to them in order:
 //
-//   camera -> light at the camera -> shared uniforms -> terrain streaming -> sky -> render -> stats
+//   camera -> minimap -> light at the camera -> shared uniforms -> terrain streaming -> sky -> render -> stats
 //
 // Colour: the client lights and blends in its own (gamma) colour space, and
 // lights.lit colours are meant for that, so three.js colour management is
@@ -11,6 +11,7 @@ import { ColorManagement, LinearSRGBColorSpace, Scene, WebGLRenderer } from 'thr
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
 import { SkyDome } from '../lights/sky_dome.js';
+import { MinimapView } from '../minimap/minimap_view.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
 import { GpuTimer } from '../stats/gpu_timer.js';
 import { StatsBox } from '../stats/stats_box.js';
@@ -26,7 +27,7 @@ const MAX_FRAME_SECONDS = 0.25;     // a long pause (tab hidden) does not throw 
 const FAR_PLANE_MARGIN = TILE_SIZE * Math.SQRT2;   // a tile within the WDL distance may reach this much further
 
 export class WorldView {
-  // elements: {canvas, stats}; start: optional camera start overriding the settings (from the URL).
+  // elements: {canvas, stats, minimap}; start: optional camera start overriding the settings (from the URL).
   static async create(elements, settings, start) {
     const workerUrl = new URL('../workers/loader_worker.js', import.meta.url);
     const loader = new LoaderPool(workerUrl, settings.value('streaming.decode_workers'));
@@ -62,6 +63,9 @@ export class WorldView {
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
     this.stats.setStreamer(this.streamer);
+    this.minimap = new MinimapView(elements.minimap, settings, loader, {
+      baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles,
+    });
     this.lastFrame = null;
     this.applySettings();
     new ResizeObserver(() => this.resize()).observe(this.canvas);
@@ -72,6 +76,7 @@ export class WorldView {
   applySettings() {
     const value = (key) => this.settings.value(key);
     this.camera.applySettings();
+    this.minimap.applySettings();
     this.streamer.applySettings();
     this.loader.resize(value('streaming.decode_workers'));
     this.stats.setVisible(value('render.stats_box') === true);
@@ -111,6 +116,7 @@ export class WorldView {
 
     this.camera.update(Math.min(interval / 1000, MAX_FRAME_SECONDS));
     const world = this.camera.world;
+    this.minimap.follow(world, this.camera.facing);
     const light = this.dayLight.evaluate(world, this.settings.value('render.time_of_day'));
     this.shared.apply(light, this.settings);
     this.camera.setFar(this.farPlane());

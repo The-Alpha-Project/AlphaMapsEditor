@@ -27,6 +27,7 @@ VENDOR_RUN := docker run --rm -u $(HOST_UID):$(HOST_GID) -e HOME=/tmp -v "$(CURD
               -w /srv/tools/web-vendor $(NODE_IMAGE)
 VENDOR_STAMP := web/vendor/.stamp
 THREE_PACKAGE := tools/web-vendor/node_modules/three
+LEAFLET_PACKAGE := tools/web-vendor/node_modules/leaflet
 
 .DEFAULT_GOAL := help
 .PHONY: help deps check env build build-nocache up down restart logs status shell \
@@ -39,7 +40,7 @@ help:
 	@echo "  make deps           - Verify required dependencies on this machine"
 	@echo "  make build          - Build all images (nginx, app, extractor)"
 	@echo "  make build-nocache  - Build all images without cache"
-	@echo "  make vendor         - Copy the pinned browser libraries (three.js) into web/vendor/"
+	@echo "  make vendor         - Copy the pinned browser libraries (three.js, Leaflet) into web/vendor/"
 	@echo ""
 	@echo "=== Services ==="
 	@echo "  make up             - Start nginx and app (http://127.0.0.1:$(HTTP_PORT))"
@@ -106,8 +107,12 @@ $(VENDOR_STAMP): tools/web-vendor/package-lock.json
 	mkdir -p web/vendor/three
 	cp $(THREE_PACKAGE)/build/three.module.js $(THREE_PACKAGE)/build/three.core.js \
 	   $(THREE_PACKAGE)/LICENSE web/vendor/three/
+	mkdir -p web/vendor/leaflet
+	cp $(LEAFLET_PACKAGE)/dist/leaflet-src.esm.js $(LEAFLET_PACKAGE)/dist/leaflet.css \
+	   $(LEAFLET_PACKAGE)/LICENSE web/vendor/leaflet/
 	touch $(VENDOR_STAMP)
 	@echo "vendor: three.js $$(grep -o '"version": "[^"]*"' $(THREE_PACKAGE)/package.json) in web/vendor/three/"
+	@echo "vendor: Leaflet $$(grep -o '"version": "[^"]*"' $(LEAFLET_PACKAGE)/package.json) in web/vendor/leaflet/"
 
 # --- Services ---
 up: env $(VENDOR_STAMP)

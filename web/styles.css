@@ -59,6 +59,30 @@ body {
   white-space: pre;
 }
 
+/* Minimap: a small square top-right, or the whole page (M toggles, Esc goes back). */
+.minimap { position: fixed; z-index: 2; background: #0c1620; }
+.minimap-small {
+  top: .5rem; right: .5rem;
+  border: 2px solid rgba(220, 230, 240, .55); border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .5);
+  cursor: default;
+}
+.minimap-full { inset: 0; z-index: 5; }
+.minimap-full::after {
+  content: "M eller Esc: tillbaka · dra och scrolla för att flytta och zooma";
+  position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 1000;
+  padding: .25rem .75rem; background: rgba(18, 21, 26, .8); color: var(--text); border-radius: 4px;
+  font-size: 13px; pointer-events: none;
+}
+.minimap-camera { background: none; border: none; }
+.minimap-arrow {
+  width: 18px; height: 18px;
+  background: #ffd23f;
+  clip-path: polygon(50% 0, 92% 100%, 50% 74%, 8% 100%);
+  filter: drop-shadow(0 0 1px #000);
+  transform-origin: 50% 50%;
+}
+
 .view-message {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3;
   margin: 0; padding: .5rem 1rem; background: var(--error); color: #fff; border-radius: 6px;

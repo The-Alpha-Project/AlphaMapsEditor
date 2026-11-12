@@ -38,7 +38,11 @@ async function startWorld(settings) {
   await settingsLoaded(settings);
   try {
     const view = await WorldView.create(
-      { canvas: document.querySelector('#view'), stats: document.querySelector('#stats') },
+      {
+        canvas: document.querySelector('#view'),
+        stats: document.querySelector('#stats'),
+        minimap: document.querySelector('#minimap'),
+      },
       settings,
       startFromAddress(),
     );
