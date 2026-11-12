@@ -87,5 +87,8 @@ def test_atlases_and_layout(goldshire: Tile) -> None:
     assert layout[:4] == b"AMTL"
     uv = np.frombuffer(layout, "<f4", TILE_VERTICES * 4, 16).reshape(2, TILE_VERTICES, 2)
     assert uv[0].min() == 0.0 and uv[0].max() == 1.0
-    first = uv[1, 189 * CHUNK_VERTICES]  # chunk 189's north-west vertex: texel (0, 0) of its block
-    assert first * ATLAS_SIZE == pytest.approx((left + 0.5, top + 0.5))
+    first = uv[1, 189 * CHUNK_VERTICES]  # chunk 189's north-west vertex: the edge of texel (0, 0)
+    assert first * ATLAS_SIZE == pytest.approx((left, top))
+    # Its south-east corner (outer vertex 80) ends on texel 62's centre, as the client: never row/column 63.
+    last = uv[1, 189 * CHUNK_VERTICES + 80]
+    assert last * ATLAS_SIZE == pytest.approx((left + 62.5, top + 62.5))

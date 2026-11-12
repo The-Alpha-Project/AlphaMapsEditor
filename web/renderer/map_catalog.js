@@ -1,0 +1,55 @@
+// Owner of what the cache says exists: the manifest's step paths and, per
+// map, which terrain, far-terrain and liquid tiles there are and its lights.
+// Everything is fetched through the loader workers.
+//
+//   catalog = await MapCatalog.load(loader)
+//   map = await catalog.map(mapId)     -> MapData, or null if the map has no terrain
+
+import { tileKey } from './coordinates.js';
+
+export class MapCatalog {
+  constructor(loader, manifest, terrainMaps, lightMaps) {
+    this.loader = loader;
+    this.manifest = manifest;
+    this.terrainMaps = terrainMaps;      // terrain maps.json entries
+    this.lightMaps = new Set(lightMaps);
+  }
+
+  static async load(loader) {
+    const manifest = await loader.request('json', { url: '/cache/manifest.json' });
+    if (!manifest.complete) throw new Error('the cache is not completely extracted (make extract)');
+    const path = (step) => `/cache/${manifest.steps[step].path}`;
+    const [terrainMaps, lightMaps] = await Promise.all([
+      loader.request('json', { url: `${path('terrain')}/maps.json` }),
+      loader.request('json', { url: `${path('lights')}/maps.json` }),
+    ]);
+    return new MapCatalog(loader, manifest, terrainMaps.maps, lightMaps.maps);
+  }
+
+  base(step) {
+    return `/cache/${this.manifest.steps[step].path}`;
+  }
+
+  async map(mapId) {
+    const entry = this.terrainMaps.find((candidate) => candidate.ids.includes(mapId));
+    if (entry === undefined || entry.tiles === 0) return null;
+    const key = entry.key;
+    const json = (url) => this.loader.request('json', { url });
+    const optional = (url) => json(url).catch(() => null);
+    const [terrain, far, liquid, lights] = await Promise.all([
+      json(`${this.base('terrain')}/${key}/tiles.json`),
+      optional(`${this.base('wdl')}/${key}/tiles.json`),
+      optional(`${this.base('liquid')}/${key}/tiles.json`),
+      this.lightMaps.has(key) ? json(`${this.base('lights')}/${key}.json`) : Promise.resolve(null),
+    ]);
+    return {
+      id: mapId,
+      key,
+      name: entry.name,
+      fineTiles: new Map(terrain.tiles.map(([row, col, minZ, maxZ]) => [tileKey(row, col), { row, col, minZ, maxZ }])),
+      farTiles: new Map((far === null ? [] : far.tiles).map(([row, col]) => [tileKey(row, col), { row, col }])),
+      liquidTiles: new Set((liquid === null ? [] : liquid.tiles).map(([row, col]) => tileKey(row, col))),
+      lights,
+    };
+  }
+}

@@ -21,10 +21,16 @@ NODE_IMAGE := node:22.11.0-alpine
 NODE_RUN := docker run --rm -u $(HOST_UID):$(HOST_GID) -e HOME=/tmp -v "$(CURDIR):/srv" \
             -w /srv/tools/gltf-validator $(NODE_IMAGE)
 GLTF_SAMPLES := build/gltf-samples
+# Browser libraries: tools/web-vendor/package-lock.json pins them; make vendor copies the files
+# web/ imports into web/vendor/ (served by nginx through the importmap in index.html, no CDN).
+VENDOR_RUN := docker run --rm -u $(HOST_UID):$(HOST_GID) -e HOME=/tmp -v "$(CURDIR):/srv" \
+              -w /srv/tools/web-vendor $(NODE_IMAGE)
+VENDOR_STAMP := web/vendor/.stamp
+THREE_PACKAGE := tools/web-vendor/node_modules/three
 
 .DEFAULT_GOAL := help
 .PHONY: help deps check env build build-nocache up down restart logs status shell \
-        db-init db-migrate extract test lint validate-gltf clean-cache
+        db-init db-migrate extract test lint validate-gltf clean-cache vendor
 
 help:
 	@echo "Available commands:"
@@ -33,6 +39,7 @@ help:
 	@echo "  make deps           - Verify required dependencies on this machine"
 	@echo "  make build          - Build all images (nginx, app, extractor)"
 	@echo "  make build-nocache  - Build all images without cache"
+	@echo "  make vendor         - Copy the pinned browser libraries (three.js) into web/vendor/"
 	@echo ""
 	@echo "=== Services ==="
 	@echo "  make up             - Start nginx and app (http://127.0.0.1:$(HTTP_PORT))"
@@ -91,8 +98,19 @@ build: env
 build-nocache: env
 	$(DOCKER_COMPOSE) --profile tools build --no-cache
 
+vendor: $(VENDOR_STAMP)
+
+# Redone only when the lock file changes. npm runs in the Node container, never on the host.
+$(VENDOR_STAMP): tools/web-vendor/package-lock.json
+	$(VENDOR_RUN) npm ci --silent --no-audit --no-fund
+	mkdir -p web/vendor/three
+	cp $(THREE_PACKAGE)/build/three.module.js $(THREE_PACKAGE)/build/three.core.js \
+	   $(THREE_PACKAGE)/LICENSE web/vendor/three/
+	touch $(VENDOR_STAMP)
+	@echo "vendor: three.js $$(grep -o '"version": "[^"]*"' $(THREE_PACKAGE)/package.json) in web/vendor/three/"
+
 # --- Services ---
-up: env
+up: env $(VENDOR_STAMP)
 	mkdir -p cache
 	$(DOCKER_COMPOSE) up -d nginx $(APP)
 	@echo "AlphaMapsEdit: http://127.0.0.1:$(HTTP_PORT)"

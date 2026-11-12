@@ -51,7 +51,7 @@ from libs.wdt.tile import Tile
 from libs.wdt.wdt import WdtFile
 
 STEP = "terrain"
-VERSION = 1
+VERSION = 2  # 2: atlas uv as the client's, stopping at texel 62.5 (layout.bin)
 BATCH = 1  # tiles are large tasks
 TILE_SUFFIXES = (".mesh", ".json", ".alpha.png", ".shadow.png", ".height")
 

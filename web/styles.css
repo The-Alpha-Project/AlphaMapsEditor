@@ -13,23 +13,70 @@
 
 * { box-sizing: border-box; }
 
+html, body { height: 100%; }
 body {
   margin: 0;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
   font: 14px/1.45 system-ui, sans-serif;
 }
 
+/* The 3D view fills the page; everything else floats over it. */
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
 .top {
+  position: fixed;
+  top: .5rem;
+  left: .5rem;
+  z-index: 3;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: .75rem 1.25rem;
-  border-bottom: 1px solid var(--border);
+  gap: .75rem;
+  padding: .35rem .75rem;
+  background: rgba(18, 21, 26, .8);
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }
-.top h1 { margin: 0; font-size: 1.1rem; }
+.top h1 { margin: 0; font-size: 1rem; }
+.top button {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: 4px; padding: .15rem .6rem; font: inherit; cursor: pointer;
+}
 
-main { max-width: 1100px; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
+.stats {
+  position: fixed;
+  top: 3.3rem;
+  left: .5rem;
+  z-index: 2;
+  margin: 0;
+  padding: .4rem .6rem;
+  background: rgba(0, 0, 0, .6);
+  border-radius: 4px;
+  font: 12px/1.35 ui-monospace, monospace;
+  color: #e8f0e0;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.view-message {
+  position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3;
+  margin: 0; padding: .5rem 1rem; background: var(--error); color: #fff; border-radius: 6px;
+}
+
+.panel {
+  position: fixed;
+  top: 3.3rem;
+  left: .5rem;
+  bottom: .5rem;
+  z-index: 4;
+  width: min(1100px, calc(100% - 1rem));
+  overflow-y: auto;
+  padding: 0 1.25rem 2rem;
+  background: rgba(18, 21, 26, .96);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
 h2 { font-size: 1rem; margin: 1.5rem 0 .75rem; }
 h3 { font-size: .9rem; margin: 1.25rem 0 .4rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .muted { color: var(--muted); font-weight: normal; }

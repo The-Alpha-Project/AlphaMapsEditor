@@ -343,10 +343,11 @@ Varje delsteg ska ge något som går att köra och se.
 
    Hela steg 2 blir klart innan steg 3 påbörjas.
 3. **Steg 3 – 3D-världen**
-   1. Terräng och kamera i Goldshire med streaming och buffringsringar.
-   2. WMO-byggnader.
-   3. MDX-doodads (träd, staket), instansierade.
-   4. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
+   1. Terräng (fin och WDL), vätska, kamera och streaming med buffringsringarna i Goldshire; terrängshader med lager, alfakartor och skugga; ljus och dimma från `lights.lit` (klart).
+   2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka.
+   3. WMO-byggnader med vätska, MOCV för interiörer och arbetsljus.
+   4. MDX-doodads (träd, staket), instansierade per modell, dubbletter borttagna via `unique_id`.
+   5. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
 
 ## Kända risker
 
@@ -382,6 +383,11 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 | Ignorerade spawns (`ignored = 1`) | Innehåll som inte finns i 0.5.3. Dolda som standard; en live-inställning visar dem, och då ritas de nedtonade så att de syns som särskilda |
 | Spawns på kartor som saknas i 0.5.3 | Till exempel karta 289. Loggas och hoppas över |
 | Humanoida NPC | Ritas i steg 3 med sin bakade textur från `textures\BakedNpcTextures\` på basmodellen för ras och kön, inte som markör: alla använda humanoida displayer har en sådan textur. De fyra displayerna 1644, 1759, 1760 och 2962 saknar sin `CreatureDisplayInfoExtra`-rad och rapporteras som varning |
+| 3D-vyns färgrum | Klientens: ljus, blandning och dimma räknas i gamma-rummet som `lights.lit`-färgerna är gjorda för. three.js färghantering är avstängd |
+| Terrängens ljus (steg 3.1) | Som klientens `MapChunkRender.cpp`: textur × min(ambient + direkt · N·L, 1), sedan skuggkartan mot skuggfärgen (ambient/3) med ljusets skuggopacitet, sedan linjär dimma. Texturerna upprepas 8 gånger per chunk. Alfa- och skuggkartan läses från texel 0 till 62,5 per chunk som klientens texturmatris; rad och kolumn 63 används aldrig |
+| Dimma och ritavstånd | Dimman slutar vid ljusets dimslut eller `render.view_distance`, det som är närmast, och börjar vid start-skalan gånger det; färgen är himmelsband 5. Med dimma klipps allt vid dimslutet, som klientens farclip. `render.fog_enabled = false` är arbetsläget: WDL ritas då ut till `render.wdl_distance`. Kartor utan `lights.lit` får vitt ljus och dimma från `render.fog_color` |
+| Tid på dygnet | `render.time_of_day` i timmar, standard 12. Ljusets riktning följer klientens tabell (`SetDirection`) |
+| Terrängens texturer i GPU:n | En delad texturarray (256², börjar med 64 lager, dubblas vid behov). Alfakartorna (RGB) och skuggkartan (A) slås ihop till en RGBA-atlas per tile i workern |
 | Inställningar som kräver omstart | Inga i nuläget; alla är live. Kolumnen `is_live` och markeringen ”väntar på omstart” finns för när det behövs |
 
 ### Kvar att besvara

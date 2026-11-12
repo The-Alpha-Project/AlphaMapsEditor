@@ -8,8 +8,9 @@ cache/
 ├── manifest.json (+ .gz, .br)   stegens versioner och sökvägar; skrivs sist
 ├── textures/v1/                 en PNG per BLP-textur, sökväg i gemener med /
 │   └── .state.json              vad som bakats, för inkrementella körningar
-└── terrain/v1/
+└── terrain/v2/
     ├── layout.bin               texturkoordinater och atlaskoordinater, samma för alla tiles
+    │                            (v2: atlasen läses som klienten, texel 0 till 62,5 per chunk)
     ├── maps.json                kartorna: katalog, Map.dbc-id, antal tiles, global WMO
     └── <karta>/                 WDT-katalogen i gemener, t.ex. azeroth/
         ├── tiles.json           tilesen med lägsta och högsta höjd

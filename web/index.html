@@ -5,15 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AlphaMapsEdit</title>
   <link rel="stylesheet" href="styles.css">
+  <!-- three.js is pinned in tools/web-vendor and copied here by make vendor; no CDN. -->
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/three.module.js" } }
+  </script>
   <script type="module" src="main.js"></script>
 </head>
 <body>
+  <canvas id="view" aria-label="3D-vy"></canvas>
+
   <header class="top">
     <h1>AlphaMapsEdit</h1>
     <span id="connection" class="pill pill-waiting">ansluter…</span>
+    <button id="panel-toggle" type="button" aria-controls="panel" aria-expanded="false">Status och inställningar</button>
   </header>
 
-  <main>
+  <pre id="stats" class="stats" hidden></pre>
+  <p id="view-message" class="view-message" hidden></p>
+
+  <aside id="panel" class="panel" hidden>
     <section aria-labelledby="status-heading">
       <h2 id="status-heading">Status <span id="status-mode" class="mode"></span></h2>
       <div id="status-cards" class="cards"></div>
@@ -26,6 +36,6 @@
       <p id="settings-message" class="muted"></p>
       <div id="settings-groups"></div>
     </section>
-  </main>
+  </aside>
 </body>
 </html>

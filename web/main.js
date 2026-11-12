@@ -1,10 +1,16 @@
-// Entry point of the client. Read top-down: build the parts, wire events, load.
-// Step 1 shows only the status page; the 3D view replaces it in step 3.
+// Entry point of the client. Read top-down: build the parts, wire events,
+// then start the 3D view once the settings are known.
+//
+// The page address can override the camera start (all optional):
+//   /#map=0&x=-9464.1&y=72.72&z=76.47&facing=0&pitch=-0.2
 
 import { EventStream } from './events/event_stream.js';
+import { WorldView } from './renderer/world_view.js';
 import { LiveSettings } from './settings/live_settings.js';
 import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
+
+const START_KEYS = ['map', 'x', 'y', 'z', 'facing', 'pitch'];
 
 function main() {
   const events = new EventStream('/api/events');
@@ -20,8 +26,61 @@ function main() {
     message: document.querySelector('#settings-message'),
   });
 
+  wirePanel();
   wireEvents(events, settings, status);
   events.connect();
+  startWorld(settings);
+}
+
+// The 3D view needs the settings; until the settings database answers, the status panel says why.
+async function startWorld(settings) {
+  const message = document.querySelector('#view-message');
+  await settingsLoaded(settings);
+  try {
+    const view = await WorldView.create(
+      { canvas: document.querySelector('#view'), stats: document.querySelector('#stats') },
+      settings,
+      startFromAddress(),
+    );
+    settings.onChange(() => view.applySettings());
+    window.alphaMapsView = view;
+  } catch (error) {
+    message.textContent = `3D-vyn kunde inte starta: ${error.message || error}`;
+    message.hidden = false;
+    openPanel(true);
+    throw error;
+  }
+}
+
+function settingsLoaded(settings) {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (settings.all().length > 0) resolve();
+    };
+    settings.onChange(check);
+    settings.reload().then(check, showError(document.querySelector('#settings-message')));
+  });
+}
+
+function startFromAddress() {
+  const parameters = new URLSearchParams(window.location.hash.slice(1));
+  const start = {};
+  for (const key of START_KEYS) {
+    const text = parameters.get(key);
+    if (text !== null && text !== '' && Number.isFinite(Number(text))) start[key] = Number(text);
+  }
+  return start;
+}
+
+function wirePanel() {
+  document.querySelector('#panel-toggle').addEventListener('click', () => {
+    openPanel(document.querySelector('#panel').hidden);
+  });
+}
+
+function openPanel(open) {
+  document.querySelector('#panel').hidden = !open;
+  document.querySelector('#panel-toggle').setAttribute('aria-expanded', String(open));
 }
 
 function wireEvents(events, settings, status) {

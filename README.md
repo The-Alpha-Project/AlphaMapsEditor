@@ -11,7 +11,7 @@ Bakgrund och arkitektur: [docs/](docs/).
 cp .env.example .env     # fyll i MariaDB och WOW_DATA_PATH
 make deps               # docker, compose och curl finns
 make build
-make up                  # http://127.0.0.1:$HTTP_PORT
+make up                  # http://127.0.0.1:$HTTP_PORT (kör make vendor först: three.js till web/vendor/)
 make extract             # bakar speldatan till cache/ (steg 2)
 ```
 

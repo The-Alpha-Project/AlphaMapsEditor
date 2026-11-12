@@ -25,6 +25,10 @@ dist/
 # glTF-Validator's npm packages (make validate-gltf installs them)
 tools/gltf-validator/node_modules/
 
+# Browser libraries: make vendor installs them from tools/web-vendor/package-lock.json
+tools/web-vendor/node_modules/
+web/vendor/
+
 # Logs and editor files
 *.log
 .vscode/

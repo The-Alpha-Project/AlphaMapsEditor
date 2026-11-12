@@ -1,0 +1,8 @@
+{
+  "name": "alphamapsedit-web-vendor",
+  "private": true,
+  "description": "Pins the browser libraries web/ uses; make vendor copies them into web/vendor/ (served by nginx, no CDN).",
+  "dependencies": {
+    "three": "0.186.1"
+  }
+}

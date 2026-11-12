@@ -1,0 +1,275 @@
+// Owner of which terrain tiles are loaded, drawn and released around the
+// camera (docs/ARKITEKTUR.md, Streaming), with the rings from the settings:
+//
+//   view    = render.view_distance                      fine tiles are drawn inside it
+//   preload = view + streaming.preload_margin           fine tiles are loaded inside it
+//   evict   = view + streaming.evict_margin             fine tiles are released outside it
+//   far     = render.wdl_distance                       WDL tiles are loaded and may be drawn inside it,
+//                                                       released outside far + streaming.evict_margin
+//
+// A WDL tile is drawn wherever its fine tile is not drawn, so nothing is
+// missing while fine tiles load; its skirts hide the cracks at the edge.
+// The load order is distance weighted by the angle to the camera's facing
+// (streaming.front_weight), recomputed when the camera has moved
+// streaming.requeue_distance yards or turned streaming.requeue_angle degrees.
+// Decoded tiles are added to the scene for at most
+// streaming.attach_budget_ms per frame.
+
+import { BufferAttribute } from 'three';
+import { distanceToTile, tileCentre, tileKey, tilesWithin } from '../renderer/coordinates.js';
+import { createLiquidMaterials } from '../liquid/liquid_material.js';
+import { FarTile } from '../terrain/far_tile.js';
+import { FineTile } from '../terrain/fine_tile.js';
+import { TerrainTextures } from '../terrain/terrain_textures.js';
+import { LoadQueue } from './load_queue.js';
+
+const TEXTURE_SIZE = 256;          // tileset textures are 256 x 256 (a few are smaller and scaled up)
+const TEXTURE_LAYERS = 64;         // first size of the texture array; it doubles when full
+
+export class TerrainStreamer {
+  constructor({ scene, loader, catalog, map, settings, shared, memory }) {
+    this.scene = scene;
+    this.loader = loader;
+    this.catalog = catalog;
+    this.map = map;
+    this.settings = settings;
+    this.shared = shared;
+    this.memory = memory;
+    this.fineQueue = new LoadQueue('fine terrain', 1);
+    this.textureQueue = new LoadQueue('terrain textures', 1);
+    this.farQueue = new LoadQueue('far terrain', 1);
+    this.textures = new TerrainTextures({
+      loader, queue: this.textureQueue, memory, baseUrl: catalog.base('textures'),
+      size: TEXTURE_SIZE, layers: TEXTURE_LAYERS,
+    });
+    this.liquidMaterials = createLiquidMaterials(shared.uniforms);
+    this.layout = null;
+    this.fine = new Map();       // tile key -> record {row, col, state, tile, data, layerOf, priority}
+    this.far = new Map();        // tile key -> record {row, col, state, tile, data, priority}
+    this.attachQueue = [];       // records whose data is decoded and waits for the scene
+    this.lastPlan = null;        // {x, y, angle} of the last plan
+    this.applySettings();
+  }
+
+  async start() {
+    const layout = await this.loader.request('layout', { url: `${this.catalog.base('terrain')}/layout.bin` });
+    this.layout = {
+      textureUv: new BufferAttribute(layout.textureUv, 2),
+      atlasUv: new BufferAttribute(layout.atlasUv, 2),
+    };
+    this.memory.add('fine terrain', layout.textureUv.byteLength + layout.atlasUv.byteLength);
+  }
+
+  applySettings() {
+    const value = (key) => this.settings.value(key);
+    this.fineQueue.setConcurrency(value('streaming.concurrency_terrain'));
+    this.textureQueue.setConcurrency(value('streaming.concurrency_terrain'));
+    this.farQueue.setConcurrency(value('streaming.concurrency_wdl'));
+    this.lastPlan = null;   // replan with the new radii
+  }
+
+  radii() {
+    const value = (key) => this.settings.value(key);
+    const view = value('render.view_distance');
+    return {
+      view,
+      preload: view + value('streaming.preload_margin'),
+      evict: view + Math.max(value('streaming.evict_margin'), value('streaming.preload_margin')),
+      far: value('render.wdl_distance'),
+      farEvict: value('render.wdl_distance') + value('streaming.evict_margin'),
+      hysteresis: value('streaming.cache_hysteresis'),
+    };
+  }
+
+  // Once per frame. eye: {x, y, z, forward: {x, y, z}} in world axes.
+  update(eye) {
+    if (this.needsPlan(eye)) this.plan(eye);
+    this.fineQueue.pump();
+    this.farQueue.pump();
+    this.textureQueue.pump();
+    this.attach(this.settings.value('streaming.attach_budget_ms'));
+    this.showAndHide(eye);
+  }
+
+  needsPlan(eye) {
+    if (this.lastPlan === null) return true;
+    const moved = Math.hypot(eye.x - this.lastPlan.x, eye.y - this.lastPlan.y);
+    const angle = Math.atan2(eye.forward.y, eye.forward.x);
+    let turned = Math.abs(angle - this.lastPlan.angle) * (180 / Math.PI);
+    if (turned > 180) turned = 360 - turned;
+    return moved >= this.settings.value('streaming.requeue_distance')
+      || turned >= this.settings.value('streaming.requeue_angle');
+  }
+
+  plan(eye) {
+    const radii = this.radii();
+    this.lastPlan = { x: eye.x, y: eye.y, angle: Math.atan2(eye.forward.y, eye.forward.x) };
+    const existing = (tiles) => ({ row, col }) => tiles.has(tileKey(row, col));
+    const fineWanted = tilesWithin(eye.x, eye.y, radii.preload).filter(existing(this.map.fineTiles));
+    const farWanted = tilesWithin(eye.x, eye.y, radii.far).filter(existing(this.map.farTiles));
+    this.request('fine', fineWanted, eye);
+    this.request('far', farWanted, eye);
+    this.evict(this.fine, eye, radii.evict, this.fineQueue);
+    this.evict(this.far, eye, radii.farEvict, this.farQueue);
+  }
+
+  request(kind, wanted, eye) {
+    const records = kind === 'fine' ? this.fine : this.far;
+    const queue = kind === 'fine' ? this.fineQueue : this.farQueue;
+    for (const { row, col } of wanted) {
+      const key = tileKey(row, col);
+      const priority = this.priority(eye, row, col);
+      const record = records.get(key);
+      if (record === undefined) {
+        const created = { kind, key, row, col, state: 'queued', tile: null, object: null, data: null,
+          layerOf: null, priority };
+        records.set(key, created);
+        const load = kind === 'fine' ? () => this.loadFine(created) : () => this.loadFar(created);
+        queue.enqueue(key, priority, load);
+      } else if (record.state === 'queued') {
+        record.priority = priority;
+        queue.setPriority(key, priority);
+      }
+    }
+  }
+
+  // Near and in front first, near and behind next, far away last.
+  priority(eye, row, col) {
+    const distance = distanceToTile(eye.x, eye.y, row, col);
+    const centre = tileCentre(row, col);
+    const toward = Math.hypot(centre.x - eye.x, centre.y - eye.y);
+    const flat = Math.hypot(eye.forward.x, eye.forward.y);
+    const cosine = toward < 1 || flat < 1e-6
+      ? 1 : ((centre.x - eye.x) * eye.forward.x + (centre.y - eye.y) * eye.forward.y) / (toward * flat);
+    return distance * (1 + this.settings.value('streaming.front_weight') * (1 - cosine));
+  }
+
+  evict(records, eye, radius, queue) {
+    for (const [key, record] of records) {
+      if (distanceToTile(eye.x, eye.y, record.row, record.col) <= radius) continue;
+      records.delete(key);
+      record.state = 'evicted';
+      queue.drop(key);
+      if (record.tile !== null) this.removeTile(record);
+      else if (record.data !== null) this.discardData(record);
+      // A record still loading sees 'evicted' when its data arrives and discards it.
+    }
+  }
+
+  async loadFine(record) {
+    record.state = 'loading';
+    const data = await this.loader.request('terrain', {
+      base: this.catalog.base('terrain'), liquidBase: this.catalog.base('liquid'), map: this.map.key,
+      row: record.row, col: record.col, liquid: this.map.liquidTiles.has(record.key),
+    }).catch((error) => {
+      record.state = 'failed';
+      throw error;
+    });
+    if (record.state === 'evicted') {
+      closeImages(data);
+      return;
+    }
+    record.data = data;
+    record.state = 'textures';
+    // Textures load in their own queue, so this tile's fetch slot is free meanwhile.
+    this.textures.acquire(data.textures, data.missing, record.priority).then((layerOf) => {
+      if (record.state === 'evicted') {
+        this.textures.release(data.textures, data.missing);
+        return;
+      }
+      record.layerOf = layerOf;
+      record.state = 'decoded';
+      this.attachQueue.push(record);
+    });
+  }
+
+  async loadFar(record) {
+    record.state = 'loading';
+    const url = `${this.catalog.base('wdl')}/${this.map.key}/${record.row}_${record.col}.glb`;
+    const data = await this.loader.request('wdl', { url }).catch((error) => {
+      record.state = 'failed';
+      throw error;
+    });
+    if (record.state === 'evicted') {
+      if (data.image !== null) data.image.close();
+      return;
+    }
+    record.data = data;
+    record.state = 'decoded';
+    this.attachQueue.push(record);
+  }
+
+  // Upload decoded tiles to the GPU (by adding them to the scene) within the frame's budget.
+  attach(budgetMs) {
+    const started = performance.now();
+    while (this.attachQueue.length > 0 && this.layout !== null && performance.now() - started < budgetMs) {
+      const record = this.attachQueue.shift();
+      if (record.state !== 'decoded') continue;   // evicted while waiting
+      const isFine = record.kind === 'fine';
+      record.tile = isFine
+        ? new FineTile({
+          data: record.data, layout: this.layout, shared: this.shared.uniforms, textures: this.textures.uniform,
+          layerOf: record.layerOf, liquidMaterials: this.liquidMaterials, memory: this.memory,
+        })
+        : new FarTile({ data: record.data, shared: this.shared.uniforms, memory: this.memory });
+      record.object = isFine ? record.tile.group : record.tile.mesh;
+      record.object.visible = false;
+      this.scene.add(record.object);
+      record.data = null;
+      record.state = 'attached';
+    }
+  }
+
+  // Fine tiles inside the view distance; WDL wherever the fine tile is not drawn.
+  showAndHide(eye) {
+    const radii = this.radii();
+    for (const record of this.fine.values()) {
+      if (record.state !== 'attached') continue;
+      const distance = distanceToTile(eye.x, eye.y, record.row, record.col);
+      record.object.visible = distance <= radii.view + (record.object.visible ? radii.hysteresis : 0);
+    }
+    for (const record of this.far.values()) {
+      if (record.state !== 'attached') continue;
+      const fine = this.fine.get(record.key);
+      const fineDrawn = fine !== undefined && fine.state === 'attached' && fine.object.visible;
+      const distance = distanceToTile(eye.x, eye.y, record.row, record.col);
+      record.object.visible = !fineDrawn && distance <= radii.far;
+    }
+  }
+
+  removeTile(record) {
+    this.scene.remove(record.object);
+    if (record.kind === 'fine') this.textures.release(record.tile.textures, record.tile.missing);
+    record.tile.dispose();
+    record.tile = null;
+    record.object = null;
+  }
+
+  discardData(record) {
+    if (record.layerOf !== null) this.textures.release(record.data.textures, record.data.missing);
+    closeImages(record.data);
+    record.data = null;
+  }
+
+  stats() {
+    const count = (records, state) => [...records.values()].filter((record) => record.state === state).length;
+    return {
+      fineAttached: count(this.fine, 'attached'),
+      farAttached: count(this.far, 'attached'),
+      fineQueued: this.fineQueue.queued,
+      fineActive: this.fineQueue.active,
+      farQueued: this.farQueue.queued,
+      farActive: this.farQueue.active,
+      texturesQueued: this.textureQueue.queued,
+      texturesActive: this.textureQueue.active,
+      attachWaiting: this.attachQueue.length,
+      textureLayers: `${this.textures.loadedCount}/${this.textures.layerCount}`,
+      failed: this.fineQueue.failed + this.farQueue.failed + this.textureQueue.failed,
+    };
+  }
+}
+
+// Far tiles carry an ImageBitmap; fine tiles carry plain pixel arrays.
+function closeImages(data) {
+  if (data.image) data.image.close();
+}
