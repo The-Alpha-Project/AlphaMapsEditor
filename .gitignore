@@ -1,9 +1,28 @@
+# Local configuration (copy from .env.example)
 .env
+
+# Extractor output: everything except the placeholder and its README
 cache/*
 !cache/.gitkeep
+!cache/README.md
+
+# Python bytecode and tool caches
 __pycache__/
 *.pyc
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
-!cache/README.md
+.coverage
+htmlcov/
+
+# Local virtualenvs and build output
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Logs and editor files
+*.log
+.vscode/
+.idea/

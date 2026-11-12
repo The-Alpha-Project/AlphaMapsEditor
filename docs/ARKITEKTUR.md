@@ -61,11 +61,15 @@ Regeln om ingen dynamisk minnesallokering gäller inte i Python och tas inte med
 | Statiska filer | nginx | Serverar förextraherad data förkomprimerad, med långa cache-headers |
 | Databas | MariaDB, extern server | alpha-cores databaser + editorns egen inställningsdatabas |
 | Databasåtkomst | Handskriven, parametriserad SQL via egen `database/`-modul med pool | Ingen ORM: vi äger inte alpha-cores schema, SQL:en syns i ägarklassen, ingen dold lazy loading |
-| DB-drivrutin | PyMySQL (eller MariaDB Connector/Python om wheel för 3.15 finns) | PyMySQL är ren Python och fungerar direkt på nya versioner |
+| DB-drivrutin | PyMySQL | Ren Python, fungerar direkt på 3.15. MariaDB Connector/Python fanns bara som 2.0.0rc2 när steg 1 byggdes |
+| Appserver | gunicorn, 1 worker med `gthread` och 32 trådar | En process så att SSE-navet och statusövervakningen delas av alla förfrågningar; trådar räcker för små JSON-svar och långlivade SSE-strömmar |
 | 3D-rendering | three.js (WebGL2) | Frustum culling, `InstancedMesh`, LOD, raycasting och glTF-laddare färdigt |
 | Minimap | Leaflet med `CRS.Simple` | Färdig tile-visning med zoomnivåer |
 | Live-uppdateringar | Server-Sent Events | Enkel push från Flask när inställningar ändras |
 | Miljö | Docker + docker compose, Makefile | Samma upplägg som `pandaria_548_docker` |
+| nginx-image | Byggs på `alpine` med paketet `nginx-mod-http-brotli` | Den officiella nginx-imagen saknar brotli-modulen, och `brotli_static` behövs för de förkomprimerade filerna |
+| Källkod i containrarna | Monteras skrivskyddat (`app/`, `libs/`, `sql/`, `web/`), kopieras inte in | Imagen innehåller bara beroenden; en kodändring kräver `make restart`, inte `make build` |
+| Verktygscontainer | `extractor`-tjänsten (profilen `tools`) kör även `db-init`, `db-migrate`, `test`, `lint` och `shell` | Har både körnings- och utvecklingsberoenden; startas bara på begäran, som verktygscontainern i `pandaria_548_docker` |
 
 SQLAlchemy Core (utan ORM) är en möjlig mellanväg om poolhanteringen blir besvärlig, men börjar inte som standard.
 
@@ -78,7 +82,11 @@ AlphaMapsEdit/
 ├── Makefile
 ├── docker-compose.yml
 ├── .env.example
-├── docker/                  # en Dockerfile per tjänst, nginx.conf
+├── requirements.txt         # körningsberoenden (app + extractor)
+├── requirements-dev.txt     # pytest, ruff, mypy
+├── pyproject.toml           # ruff-, mypy- och pytest-inställningar
+├── docs/                    # uppdrag och den här arkitekturen
+├── docker/                  # en katalog per tjänst: app/, extractor/, nginx/ (Dockerfile, nginx.conf)
 ├── sql/
 │   └── settings/            # 001_schema.sql, 002_defaults.sql ...
 ├── libs/                    # delade bibliotek, vet inget om Flask/DB
@@ -94,15 +102,22 @@ AlphaMapsEdit/
 │   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
 ├── app/                     # Flask
 │   ├── main.py
-│   ├── bootstrap/           # uppstart, DB-kontroller, migreringar
+│   ├── config.py            # läser .env-variablerna
+│   ├── bootstrap/           # uppstart, migreringar, CLI för db-init/db-migrate
 │   ├── database/            # pool och frågehjälpare
-│   ├── settings/            # ägare av inställningar + SSE
+│   ├── settings/            # ägare av inställningar, API, versionsbevakare
+│   ├── events/              # SSE-nav och /api/events (delas av inställningar och status)
+│   ├── status/              # kontroller, statustavla, bakgrundsövervakning, /api/status
 │   ├── world/               # tile-manifest, höjdfrågor
 │   └── spawns/
 │       ├── creatures/       # ägare av creature-spawns
 │       └── gameobjects/     # ägare av GO-spawns
 ├── web/                     # klientens JS
+│   ├── index.html, styles.css
 │   ├── main.js
+│   ├── events/              # SSE-klient med återanslutning
+│   ├── settings/            # live-inställningar och inställningstabellen
+│   ├── status/              # statuspanelen
 │   ├── renderer/
 │   ├── streaming/           # prioritering, buffringsringar
 │   ├── camera/
@@ -112,6 +127,8 @@ AlphaMapsEdit/
 ```
 
 Spelets datafiler (MPQ) monteras som en skrivskyddad volym och ligger aldrig i repot eller i en image.
+
+`app/status/` och `app/events/` ligger utanför `bootstrap/` och `settings/` eftersom de lever under hela körningen: statusen kontrolleras om med jämna mellanrum (så att ”väntar på alpha-core” går över av sig själv), och samma SSE-ström bär både inställnings- och statushändelser. `web/events/`, `web/settings/` och `web/status/` är klientdelarna till dem.
 
 ## Dataflöde
 
@@ -153,7 +170,7 @@ Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren �
 
 Allt komprimeras i förväg (gzip/brotli) så att nginx skickar filerna utan att komprimera i farten. Sökvägarna innehåller en versionshash från extractorn, så att webbläsaren kan cacha i princip för evigt.
 
-Spawns förextraheras **inte**, eftersom de ändras. De hämtas per tile-område via Flask med index på `(map, position_x, position_y)`.
+Spawns förextraheras **inte**, eftersom de ändras. De hämtas per tile-område via Flask: frågan använder alpha-cores index på karta och filtrerar x/y utan index (se Beslut).
 
 Extractorn är inkrementell: varje steg hoppar över filer vars källa och stegversion inte har ändrats.
 
@@ -269,7 +286,10 @@ Varje delsteg ska ge något som går att köra och se.
 | Återanvändning från Dashboard-exemplet | Kamerahastighet, LOD, dimavstånd, spawnavstånd, markör eller textur, och vad som laddas (GO, NPC, doodads) blir standardinställningar (se Streaming) |
 | Mönster från `pandaria_548_docker` | Katalogstrukturen och framför allt Makefile tas över |
 | Omladdning av spawns | alpha-core saknar stöd; editorn ska själv ladda om så mycket som möjligt utan omstart. Ändringar i spelet kräver fortfarande omstart av alpha-core |
+| Wheels för Python 3.15 | Finns för Flask, gunicorn, PyMySQL, numpy, Pillow, brotli, pytest, ruff och mypy (kontrollerat i steg 1) |
+| Index för spawns | alpha-cores spawn-tabeller har bara index på karta. Editorn frågar per karta och filtrerar x/y utan index; alpha-cores schema ändras inte och ingen speglad tabell skapas. Blir det för långsamt föreslås ett rutnät per karta i minnet hos spawn-ägaren, först när mätningarna visat behovet |
+| Inställningar som kräver omstart | Inga i nuläget; alla är live. Kolumnen `is_live` och markeringen ”väntar på omstart” finns för när det behövs |
 
 ### Kvar att besvara
 
-- [ ] Finns wheels för Python 3.15 för alla beroenden (DB-drivrutin, numpy, Pillow)? Kontrolleras i steg 1 när Docker-imagen byggs.
+- [x] Finns wheels för Python 3.15 för alla beroenden? Ja, se Beslut.
