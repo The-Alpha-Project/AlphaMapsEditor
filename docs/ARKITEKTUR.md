@@ -286,14 +286,16 @@ Varje delsteg ska ge något som går att köra och se.
    4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor (klart).
    5. Minimap-pyramiden (klart).
    5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter.
-   6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget.
-   7. Senare: `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
-   8. Senare: `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
+   6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget. Sist: instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`), när WMO-läsaren är klar.
+   7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
+   8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
+
+   Hela steg 2 blir klart innan steg 3 påbörjas.
 3. **Steg 3 – 3D-världen**
    1. Terräng och kamera i Goldshire med streaming och buffringsringar.
    2. WMO-byggnader.
    3. MDX-doodads (träd, staket), instansierade.
-   4. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) visas som markör eller basmodell; deras ihopbakade texturer är ett senare steg, liksom animationer.
+   4. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Animationer kommer senare.
 
 ## Beslut och öppna frågor
 
@@ -315,7 +317,7 @@ Varje delsteg ska ge något som går att köra och se.
 | Texturformat | 0.5.3 använder BLP2, inte BLP1. Cacheformat nu: PNG. DXT direkt till GPU:n är en möjlig senare optimering |
 | Ignorerade spawns (`ignored = 1`) | Innehåll som inte finns i 0.5.3. Dolda som standard; en live-inställning visar dem, och då ritas de nedtonade så att de syns som särskilda |
 | Spawns på kartor som saknas i 0.5.3 | Till exempel karta 289. Loggas och hoppas över |
-| Humanoida NPC | Markör eller basmodell i steg 3; riktiga texturer senare |
+| Humanoida NPC | Ritas i steg 3 med sin bakade textur från `textures\BakedNpcTextures\` på basmodellen för ras och kön, inte som markör: alla använda humanoida displayer har en sådan textur. De fyra displayerna 1644, 1759, 1760 och 2962 saknar sin `CreatureDisplayInfoExtra`-rad och rapporteras som varning |
 | Inställningar som kräver omstart | Inga i nuläget; alla är live. Kolumnen `is_live` och markeringen ”väntar på omstart” finns för när det behövs |
 
 ### Kvar att besvara

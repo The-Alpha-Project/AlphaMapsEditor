@@ -102,11 +102,11 @@ För palettbilder bestäms alfaplanet alltså bara av alfadjupet. Alfakodningen 
 - 2 181 av 2 182 rader har ett namn, och alla de filerna finns. Flera rader delar samma fil: 2 152 olika filer används, och 23 av de 2 175 i mappen används inte.
 - Alla är 256×256, går att avkoda och innehåller den färdiga karaktärstexturen med hud, ansikte och kläder.
 
-Det betyder att humanoida NPC kan få riktiga texturer utan att karaktärstexturer byggs ihop: ta basmodellen för ras och kön och lägg den bakade texturen på den.
+Det betyder att humanoida NPC kan få riktiga texturer utan att karaktärstexturer byggs ihop: ta basmodellen för ras och kön och lägg den bakade texturen på den. **Beslut:** så ritas de i steg 3.
 
 Täckningen för humanoida NPC (`ExtendedDisplayInfoID` ≠ 0) är 100 %, räknat mot den riktiga servern 2026-11-12 (`alpha_dbc` och `alpha_world`, kontrollerat att filen finns i klienten):
 
-- **Displayer:** 2 153 av 2 157 humanoida displayer har en bakad textur. De 4 som saknas (1644, 1759, 1760 och 2962) pekar på en `CreatureDisplayInfoExtra`-rad som inte finns, och ingen mall använder dem.
+- **Displayer:** 2 153 av 2 157 humanoida displayer har en bakad textur. De 4 som saknas (1644, 1759, 1760 och 2962) pekar på en `CreatureDisplayInfoExtra`-rad som inte finns, och ingen mall använder dem. De rapporteras som varning.
 - **Mallar:** alla 2 415 `creature_template` som har en humanoid display i någon av `display_id1`–`display_id4`.
 - **Spawns:** alla 6 283 humanoida spawns som inte är ignorerade, av 38 542 (räknat på `spawn_entry1`).
 
