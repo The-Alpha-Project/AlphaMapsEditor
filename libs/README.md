@@ -16,9 +16,9 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 | `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout, vätskeytor |
 | `wmo/` | WMO v14 |
 | `mdx/` | MDX-modeller |
-| `gltf/` | Skrivare för glTF/GLB |
+| `gltf/` | GLB-skrivare (`builder.py`), behållaren (`glb.py`) och axelbytet spel → glTF (`axes.py`); valideras med `make validate-gltf` |
 
-Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`, `minimap/`.
+Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`, `minimap/`, `gltf/`.
 
 `GameData` tar datakatalogen som argument; biblioteket vet inte var den är monterad.
 

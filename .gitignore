@@ -22,6 +22,9 @@ build/
 dist/
 *.egg-info/
 
+# glTF-Validator's npm packages (make validate-gltf installs them)
+tools/gltf-validator/node_modules/
+
 # Logs and editor files
 *.log
 .vscode/

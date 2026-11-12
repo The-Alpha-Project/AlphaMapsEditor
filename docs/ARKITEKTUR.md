@@ -288,7 +288,13 @@ Varje delsteg ska ge något som går att köra och se.
    4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor (klart).
    5. Minimap-pyramiden (klart).
    5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter (klart).
-   6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget. Sist: instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`), när WMO-läsaren är klar.
+   6. Modeller, i fyra delar med stopp efter varje:
+      - 6a. `libs/gltf`: GLB-skrivare, validerad med glTF-Validator (`make validate-gltf`) (klart).
+      - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`).
+      - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning.
+      - 6d. Instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`).
+
+      En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
    7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
    8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
 
@@ -298,6 +304,14 @@ Varje delsteg ska ge något som går att köra och se.
    2. WMO-byggnader.
    3. MDX-doodads (träd, staket), instansierade.
    4. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Animationer kommer senare.
+
+## Framtida steg
+
+Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avstängt som standard via inställningar: AlphaMapsEdit är ett verktyg, inte en spelklient.
+
+- **Animationer** för MDX-modeller. `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
+- **NPC-rörelse** längs waypoints (`creature_movement`).
+- **Waypoint-rutter** visade som linjer i 3D-vyn och på kartan.
 
 ## Beslut och öppna frågor
 

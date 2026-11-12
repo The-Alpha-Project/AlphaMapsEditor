@@ -1,0 +1,9 @@
+{
+  "name": "alphamapsedit-gltf-validator",
+  "private": true,
+  "description": "Runs the Khronos glTF-Validator on GLB files (make validate-gltf).",
+  "type": "module",
+  "dependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

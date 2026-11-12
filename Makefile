@@ -16,10 +16,15 @@ APP := app
 TOOLS := extractor
 TOOLS_RUN := $(DOCKER_COMPOSE) run --rm $(TOOLS)
 PYTHON := python3.15
+# glTF-Validator runs in Node; the image tag and tools/gltf-validator/package-lock.json pin it.
+NODE_IMAGE := node:22.11.0-alpine
+NODE_RUN := docker run --rm -u $(HOST_UID):$(HOST_GID) -e HOME=/tmp -v "$(CURDIR):/srv" \
+            -w /srv/tools/gltf-validator $(NODE_IMAGE)
+GLTF_SAMPLES := build/gltf-samples
 
 .DEFAULT_GOAL := help
 .PHONY: help check env build build-nocache up down restart logs status shell \
-        db-init db-migrate extract test lint clean-cache
+        db-init db-migrate extract test lint validate-gltf clean-cache
 
 help:
 	@echo "Available commands:"
@@ -48,6 +53,7 @@ help:
 	@echo "=== Development ==="
 	@echo "  make test           - Run pytest"
 	@echo "  make lint           - Run ruff and mypy (must be clean)"
+	@echo "  make validate-gltf  - Run glTF-Validator on sample GLBs and every GLB in cache/"
 	@echo "  make shell          - Open a shell in the extractor (tool) container"
 
 # --- Guards ---
@@ -117,6 +123,12 @@ test: env
 
 lint: env
 	$(TOOLS_RUN) sh -c "ruff check . && ruff format --check . && mypy"
+
+# Samples from libs/gltf, plus cache/models once the extractor writes models.
+validate-gltf: env
+	$(TOOLS_RUN) sh -c "PYTHONPATH=. $(PYTHON) tools/gltf-validator/samples.py $(GLTF_SAMPLES)"
+	$(NODE_RUN) npm ci --silent --no-audit --no-fund
+	$(NODE_RUN) node validate.mjs /srv/$(GLTF_SAMPLES) $(if $(wildcard cache/models),/srv/cache/models)
 
 shell: env
 	$(TOOLS_RUN) /bin/bash
