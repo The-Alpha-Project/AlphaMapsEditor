@@ -21,12 +21,12 @@ cache/
 ├── minimap/v1/
 │   ├── maps.json                koordinatöversättning och varje kartas tiles
 │   └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
-├── models/v1/
+├── models/v2/
 │   ├── index.json               alla modeller: sökväg → typ, källnamn och varningar
 │   └── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
 ├── placements/v1/
 │   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor)
-├── lookups/v1/                  creature_displays.json, gameobject_displays.json,
+├── lookups/v2/                  creature_displays.json, gameobject_displays.json,
 │                                creature_model_data.json, warnings.json
 └── liquid/v1/
     ├── maps.json                kartor med vätska och vätsketyperna

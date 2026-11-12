@@ -230,14 +230,16 @@ Alla 5 545 filer är `MDLX` med `VERS` 1300. Chunkar med antal filer:
 
 Till skillnad från WDT och WMO lagras taggarna i läsordning, inte bakvända.
 
-Verifierat i steg 2.6c. Alla 5 545 filer läses på 3,2 s; 196 saknar geometri (till exempel partikelemittrar).
+Verifierat i steg 2.6c. Alla 5 545 filer läses på 3,2 s.
+
+**196 filer saknar geometri.** De är effekter och hjälpmodeller som bara består av andra chunkar: partikelemittrar (`PRE2`, 137 filer, ofta med hjälpben `HELP`), band (`RIBB`, 29), två kameror (`CAMS`), två hjälmar med bara en fästpunkt (`ATCH`) och 19 helt tomma filer (bland annat gnomernas diadem, `Helm_Circlet_*_GnM`). De vanligaste mapparna är `Item\ObjectComponents` (20), `World\Generic` (11), `Particles` och `Spells`. De får en GLB med en tom rotnod, så att placeringar som pekar på dem hittar en fil.
 
 - **`TEXS`:** 268 byte per textur: utbytbart id (u32), sökväg (260 byte) och flaggor (1 = upprepa i u, 2 = upprepa i v, annars klämd). Flaggorna är 0 (6 290), 3 (3 932), 1 (158) och 2 (11). 1 103 texturer är utbytbara och väljs per display: 11, 12 och 13 är varelsehud (171, 40 och 2), 2 hår (823), 1 karaktärshud (37), och 3, 6, 8, 9, 10 och 14 är sällsynta. Ingen texturfil saknas.
 - **`MTLS`:** antal, ett okänt u32 (0 i 5 215 av 5 378 filer), sedan material: storlek, prioritetsplan och antal lager. Inget flaggfält per material, till skillnad från Warcraft 3. Ett lager är 28 byte: storlek, filterläge, skuggflaggor, textur, texturanimation, koordinatset och alfa. 453 lager har därtill animerad alfa (`KMTA`). 8 897 material har ett lager, 388 två och 8 tre.
 - **Filterlägen:** 0 ogenomskinligt 5 317, 1 genomskinligt (alfatest) 2 823, 2 blandning 372, **3 additivt 954, 4 additivt med alfa 204**, 5 modulerande 18, 6 modulerande ×2 9. De additiva lagren finns i 661 modeller, främst besvärjelser (237), föremål (235) och världsobjekt (140).
 - **Skuggflaggor:** 0x01 oskuggad, 0x02 sfärisk miljökarta, 0x10 dubbelsidig, 0x20 utan dimma, 0x40 utan djuptest, 0x80 utan djupskrivning.
 - **`GEOS`:** antal, sedan geoset med storlek och taggade arrayer, var och en med antal: `VRTX` (3 float), `NRMS` (3 float), `UVAS` (antal koordinatset; UV-värdena följer direkt, ett per punkt och set, utan `UVBS`), `PTYP` (**1 byte**; alltid 4 = trianglar), `PCNT` (u32), `PVTX` (u16), `GNDX` (u8), `MTGC` (u32), `MATS` (u32), `BIDX` (u32) och `BWGT` (u32). Sist kommer materialets id, urvalsgrupp, flaggor, radie, min- och maxhörn, antal utsträckningar och 28 byte per utsträckning. Allt detta gäller alla 10 530 geoset. 8 geoset har mer än ett UV-set och ett (i `SeaGiant`) har inget.
-- **`GEOA`:** 28 byte plus spår: storlek, statisk alfa, flaggor, färg och geosetets id. 107 geoset har statisk alfa 0 utan animation (dolda delar), och 119 har animerad synlighet.
+- **`GEOA`:** 28 byte plus spår: storlek, **geosetets id**, statisk alfa, färg (3 float) och flaggor. Ordningen skiljer sig från Warcraft 3, där id:t ligger sist. Läst så pekar alla 981 poster i 340 filer på ett befintligt och unikt geoset. **Inget geoset är statiskt dolt:** 616 poster har animerad synlighet (`KGAO`/`KGAC`), och de övriga 365 har en statisk alfa som inte är noll. I 2.6c läste jag fälten i Warcraft 3-ordning och rapporterade felaktigt 107 dolda geoset.
 - **Ben och animationer** (`BONE`, `SEQS`, `PIVT` och övriga chunkar) sparas oavkodade i `MdxModel.chunks`.
 - **Placering:** samma transform som för WMO (se Placeringar). I Goldshire ligger trädens nedersta punkter 1,3 yards under marken i median (rötter), buskar 0,4 och staket 0,6; ingen doodad svävar. Staketen ritade över minimapen följer vägkanter och åkrar, så rotationen stämmer.
 
@@ -245,6 +247,16 @@ Verifierat i steg 2.6c. Alla 5 545 filer läses på 3,2 s; 196 saknar geometri (
 
 - **`CreatureDisplayInfo`** (3 620 rader, 10 fält): id, modell (`CreatureModelData`), ljud, extra-id, skala, alfa, tre texturvarianter och blod-id. En texturvariant är ett filnamn i modellens katalog. 1 791 varianter nämns; 91 saknas, varav 86 hör till displayer vars modell finns.
 - **Humanoida displayer** (2 153) använder basmodellen för ras och kön (17 modeller, till exempel `HumanMale.mdx`) med den bakade texturen. En enda använder en färdig varelsemodell, `HumanMaleWarriorHeavy`.
+- **Humanoida basmodeller innehåller alla varianter** som egna geoset, med urvalsgruppen som geoset-id. HumanMale har 46 geoset: 0 kroppen, 1–13 frisyrer (1 är den kala skalpen), och sedan 100 per sektion: 1xx skägg, 2xx polisonger, 3xx mustasch, 4xx handskar, 5xx stövlar, 7xx öron, 8xx ärmar, 9xx byxor, 10xx dublett, 11xx byxdublett, 12xx tabard, 13xx rock (eller ben) och 14xx ländskynke. Sektion s med värde n visar geoset 100 · s + n. Hår och dvärgarnas skägg använder hårtexturen (utbytbart id 6), resten huden (id 1).
+- **Urvalet** följer klientens egen kod, som finns i `Alpha/WoW` (`CharacterCustomizationCore.cpp`, `Unit_C.cpp`, `ComponentCore.cpp`), och är porterat till `extractor/humanoid.py` med klientens tabeller:
+  - **Frisyr:** `CharHairGeosets` (ras, kön, frisyr → geoset; om skalpflaggan är satt visas också geoset 1).
+  - **Ansiktshår:** `CharacterFacialHairStyles` (ras, kön, variant → skägg, mustasch, polisonger; geoset 100 + skägg + 1, 200 + polisonger + 1, 300 + mustasch + 1).
+  - **Standardvärden:** öron 2, handskar och stövlar 1, resten 1 eller dolt.
+  - **Utrustning:** de tio `NPCItemDisplay`-platserna (huvud, axlar, skjorta, bröst, midja, ben, fötter, handleder, händer, tabard) läses som `ItemDisplayInfo`. Deras fyra geoset-grupper ändrar klädsektionerna efter klientens prioriteter, och vissa plagg döljer andra (en rock döljer byxor och stövlar).
+  - **Hjälm:** en hjälm kan dölja hår, ansiktshår och öron enligt `HelmetGeosetVisData` per ras.
+- **Hårtexturen** kommer från `CharTextureVariationsV2` (sektion 6, frisyr, hårfärg). 1 845 av 2 153 humanoider har en. Övriga är tauren (147, utan hårtexturer), skalliga (130, frisyr 0) och 31 med en hårfärg som saknas i tabellen; klienten byter inte textur för dem heller.
+- **Visuellt kontrollerat** på fyra NPC:er vid Goldshire Inn: Innkeeper Farley, Smith Argus, Priestess Josetta och en Stormwind Guard. Med urvalet syns frisyr, skägg, rock respektive tabard, och vaktens hjälm döljer håret. Utan urvalet syns rock, ärmar och handskar ovanpå varandra.
+- **Inte geoset:** hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo.models`) som fästs vid modellens fästpunkter. Det hör till steg 3.
 - **`GameObjectDisplayInfo`** (477 rader, 12 fält): id, modellsökväg och tio ljud. 28 sökvägar säger `.mdl` och 7 är WMO. Tre "sökvägar" är skräp, bland annat ett SQL-fragment.
 - **Saknas i klienten:** 7 varelsemodeller (displayerna 4, 46, 64, 151, 1062, 1063 och 1064) och 12 GO-modeller. Ingen spawn som inte är ignorerad använder någon av dem (kontrollerat mot den riktiga databasen).
 

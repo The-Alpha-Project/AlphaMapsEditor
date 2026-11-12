@@ -42,3 +42,14 @@ def test_not_an_mdx() -> None:
         read_mdx(b"MDLY" + bytes(16))
     with pytest.raises(MdxError):
         read_mdx(b"MDLX" + b"VERS" + (100).to_bytes(4, "little"))
+
+
+def test_geoset_animations_name_existing_geosets(game_data: GameData) -> None:
+    """In 0.5.3 GEOA stores the geoset id second; read that way, every id is valid and unique."""
+    checked = 0
+    for name in sorted(item for item in game_data.names() if item.lower().endswith(".mdx")):
+        model = read_mdx(game_data.read(name))
+        ids = [animation.geoset for animation in model.geoset_animations]
+        assert all(index < len(model.geosets) for index in ids) and len(set(ids)) == len(ids), name
+        checked += len(ids)
+    assert checked == 981

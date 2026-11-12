@@ -8,7 +8,8 @@ Output under cache/lookups/v<VERSION>/:
 
     creature_displays.json     CreatureDisplayInfo id -> model GLB, scales, the three
                                skin textures (replaceable 11, 12, 13) and, for humanoids,
-                               CreatureDisplayInfoExtra with the baked texture
+                               CreatureDisplayInfoExtra with the baked texture, the hair
+                               texture (replaceable 6) and which geosets to show
     gameobject_displays.json   GameObjectDisplayInfo id -> model GLB
     creature_model_data.json   CreatureModelData, the one table alpha_dbc lacks
     warnings.json              what was missing, so unchanged runs report it too
@@ -21,8 +22,11 @@ when either changes.
 One GLB per model: a display picks its textures here, and the client puts
 them on the model's replaceable slots (the GLB's material extras say which
 slot a layer is). A texture variation is a file name in the model's
-directory. A humanoid display uses its race/gender base model with the
-baked texture; its geosets (hair style and so on) are chosen in step 3.
+directory. A humanoid display uses its race/gender base model with the baked texture
+(replaceable 1) and its hair texture (replaceable 6). The base model holds
+every hair style, beard and clothing variant as its own geoset; "geosets"
+lists the ones this display shows (extractor/humanoid.py, a port of the
+client's own selection), and the client hides the rest.
 Displays whose model, texture or Extra row is missing are warnings.
 """
 
@@ -30,6 +34,7 @@ import json
 import time
 from pathlib import Path
 
+from extractor.humanoid import HumanoidTables
 from extractor.models.paths import mdx_name, model_relative
 from extractor.options import ExtractOptions
 from extractor.output import remove_old_versions, write_served
@@ -50,7 +55,7 @@ from libs.dbc.tables import (
 from libs.mpq.game_data import GameData
 
 STEP = "lookups"
-VERSION = 1
+VERSION = 2  # 2: humanoid geosets and hair texture
 DBC = "DBFilesClient\\{}.dbc"
 BAKED_DIR = "textures\\BakedNpcTextures\\"
 OUTPUTS = ("creature_displays.json", "gameobject_displays.json", "creature_model_data.json", "warnings.json")
@@ -86,6 +91,7 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
     def table(name: str) -> DbcFile:
         return DbcFile.parse(game.read(DBC.format(name)))
 
+    humanoids = HumanoidTables.load(game)
     model_data = {row.id: row for row in read_creature_model_data(table("CreatureModelData"))}
     extras = {row.id: row for row in read_creature_display_info_extra(table("CreatureDisplayInfoExtra"))}
     dirs = {
@@ -95,7 +101,9 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
     warnings: list[str] = []
     creatures = {}
     for row in read_creature_display_info(table("CreatureDisplayInfo")):
-        creatures[str(row.id)] = creature_display(game, row, model_data.get(row.model_id), extras, warnings)
+        creatures[str(row.id)] = creature_display(
+            game, row, model_data.get(row.model_id), extras, humanoids, warnings
+        )
     gameobjects = {}
     for go in read_gameobject_display_info(table("GameObjectDisplayInfo")):
         source = mdx_name(go.model_path)
@@ -120,6 +128,7 @@ def creature_display(
     row: CreatureDisplayInfoRow,
     model: CreatureModelDataRow | None,
     extras: dict[int, CreatureDisplayInfoExtraRow],
+    humanoids: HumanoidTables,
     warnings: list[str],
 ) -> dict[str, object]:
     entry: dict[str, object] = {"model_id": row.model_id, "scale": row.scale, "alpha": row.alpha}
@@ -138,7 +147,7 @@ def creature_display(
     entry.update(
         {"model": model_relative(model.model_path), "model_scale": model.model_scale, "textures": skins}
     )
-    entry["humanoid"] = _humanoid(game, row, extras, warnings) if row.extra_id else None
+    entry["humanoid"] = _humanoid(game, row, extras, humanoids, warnings) if row.extra_id else None
     return entry
 
 
@@ -146,6 +155,7 @@ def _humanoid(
     game: GameData,
     row: CreatureDisplayInfoRow,
     extras: dict[int, CreatureDisplayInfoExtraRow],
+    humanoids: HumanoidTables,
     warnings: list[str],
 ) -> dict[str, object] | None:
     extra = extras.get(row.extra_id)
@@ -156,6 +166,14 @@ def _humanoid(
     if baked and not game.exists(baked):
         warnings.append(f"humanoid display {row.id}: baked texture {extra.bake_name!r} is missing")
         baked = ""
+    hair = humanoids.hair_texture(extra.race, extra.gender, extra.hair_style, extra.hair_color)
+    if hair and not game.exists(hair):
+        warnings.append(f"humanoid display {row.id}: hair texture {hair!r} is missing")
+        hair = ""
+    geosets, item_warnings = humanoids.geosets(
+        extra.race, extra.gender, extra.hair_style, extra.facial_hair, extra.items
+    )
+    warnings.extend(f"humanoid display {row.id}: {warning}" for warning in item_warnings)
     return {
         "race": extra.race,
         "gender": extra.gender,
@@ -166,6 +184,8 @@ def _humanoid(
         "facial_hair": extra.facial_hair,
         "items": list(extra.items),
         "baked": texture_relative(baked) if baked else None,
+        "hair_texture": texture_relative(hair) if hair else None,
+        "geosets": geosets,
     }
 
 

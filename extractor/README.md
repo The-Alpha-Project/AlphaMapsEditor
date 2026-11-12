@@ -6,6 +6,7 @@ CLI-pipeline som bakar speldatan till `cache/` innan arbetet börjar (`make extr
 - `options.py` – `extract.workers` och `extract.png_compress_level` från inställningsdatabasen; `--workers` och `--png-level` går före (`make extract EXTRACT_ARGS="--workers 8"`).
 - `steps/` – ett steg per fil. Klart: `textures.py` (BLP2 → PNG) `terrain.py` (WDT-tiles → mesh, alfa- och skuggatlas, höjdkarta) `minimap.py` (minimap-tiles → PNG-tilepyramid per karta) `liquid.py` (MCLQ → vätskeytor per typ), `models.py` (WMO och MDX → GLB) `placements.py` (MDDF/MODF → manifest per tile) och `lookups.py` (displayId → modell och texturer). Kommer: WDL, lights.lit.
 - `models/` – omvandling modell → GLB: `paths.py` (sökvägar och textur-URI), `wmo.py` och `mdx.py`.
+- `humanoid.py` – vilka geoset och vilken hårtextur en humanoid display visar (en portering av klientens logik).
 - `maps.py` – kartorna i Map.dbc som har en WDT; terräng och minimap namnger sina kataloger efter dem.
 - `pool.py` – kör ett stegs uppgifter i parallella processer, med en `GameData` per process.
 - `state.py` – inkrementella körningar: ett steg gör bara om filer vars källarkiv, stegversion eller parametrar ändrats.

@@ -21,7 +21,9 @@ decoded later from there without changing this reader. Decoded now:
            triangles), PCNT (u32), PVTX (u16), GNDX (u8), MTGC (u32),
            MATS (u32), BIDX (u32), BWGT (u32); then material id, selection
            group, flags, radius, min, max, extent count and 28 bytes per extent.
-    GEOA   static alpha per geoset, and whether it is animated (KGAO / KGAC)
+    GEOA   28 bytes + tracks per entry: size, geoset, static alpha, colour (3 float), flags;
+           animated when KGAO / KGAC tracks follow. Note the order: in 0.5.3 the geoset
+           id comes second, not last as in Warcraft III.
 
 Tags here are written forwards ("VRTX"), unlike WDT and WMO. All of this
 holds for the 10 530 geosets in the 5 545 MDX files (tests/libs/mdx).
@@ -38,7 +40,7 @@ CHUNK = struct.Struct("<4sI")
 _TEXTURE = struct.Struct("<I260sI")
 _LAYER = struct.Struct("<IIIIiIf")
 _GEOSET_TAIL = struct.Struct("<III7fI")
-_GEOA = struct.Struct("<IfI3fI")
+_GEOA = struct.Struct("<IIf3fI")  # size, geoset, alpha, colour, flags
 TRIANGLES = 4
 MAX_CHUNKS = 1000
 MAX_COUNT = 1 << 24
@@ -296,7 +298,9 @@ def _geoset_animations(raw: bytes) -> list[GeosetAnimation]:
     offset = 4
     animations = []
     for _ in range(_bounded(count)):
-        size, alpha, flags, red, green, blue, geoset = _GEOA.unpack_from(raw, offset)
+        size, geoset, alpha, red, green, blue, flags = _GEOA.unpack_from(raw, offset)
+        if size < _GEOA.size or offset + size > len(raw):
+            raise MdxError(f"GEOA entry of {size} bytes at {offset}")
         animations.append(GeosetAnimation(geoset, alpha, (red, green, blue), flags, size > _GEOA.size))
         offset += size
     return animations
