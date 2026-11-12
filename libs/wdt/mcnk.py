@@ -14,7 +14,16 @@ MCLY and MCRF carry a tag; the rest are raw.
     MCRF      tagged        doodad and WMO references (parsed in step 2.6)
     shadow    raw           64 x 64 bits, least significant bit first; absent if size 0
     alpha     raw           64 x 64 x 4 bits per layer after the first, low nibble first
-    liquid    raw           MCLQ without tag, 804 bytes, when a liquid flag is set (not parsed yet)
+    liquid    raw           MCLQ without tag, 804 bytes per liquid flag set, in flag order
+
+Liquid (MCLQ, 804 bytes): min and max height (float32), 9 x 9 vertices of
+8 bytes (4 bytes of depth/flow, then the height as float32; FLT_MAX where
+there is none), 8 x 8 cell bytes (low nibble 0x0F = not drawn; 0x40 and
+0x80 are other flags), a u32 flow count and two 40-byte flow records.
+A chunk with both river (0x04) and ocean (0x08) has two blocks, river
+first. Ocean lies at height 0. The 9 x 9 grid runs like the outer terrain
+vertices: river heights are equal along shared chunk edges in this order
+(all 74 472 compared in Azeroth), but not transposed.
 
 Stored normals are (-y, z, -x) in world axes; TerrainChunk.normals holds
 them as world (x, y, z). Alpha and shadow rows run along i (south), as the
@@ -40,7 +49,13 @@ MAP_SIZE = 64  # alpha and shadow maps are 64 x 64
 ALPHA_LAYER_SIZE = MAP_SIZE * MAP_SIZE // 2  # 2048
 SHADOW_SIZE = MAP_SIZE * MAP_SIZE // 8  # 512
 LAYER_USES_ALPHA = 0x100
-LIQUID_FLAGS = 0x04 | 0x08 | 0x10 | 0x20  # river, ocean, magma, slime
+LIQUID_KINDS = (0x04, 0x08, 0x10, 0x20)  # river, ocean, magma, slime; blocks are stored in this order
+LIQUID_FLAGS = 0x04 | 0x08 | 0x10 | 0x20
+LIQUID_SIZE = 804
+LIQUID_NOT_DRAWN = 0x0F
+_LIQUID_RANGE = struct.Struct("<ff")
+LIQUID_VERTICES_OFFSET = 8
+LIQUID_CELLS_OFFSET = LIQUID_VERTICES_OFFSET + 81 * 8  # 656
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +63,20 @@ class Layer:
     texture: int  # index into the tile's MTEX list
     flags: int  # 0x100: blended with its alpha map
     effect: int
+
+
+@dataclass(frozen=True)
+class Liquid:
+    kind: int  # the chunk flag: 0x04 river, 0x08 ocean, 0x10 magma, 0x20 slime
+    min_height: float
+    max_height: float
+    heights: np.ndarray  # (9, 9) float32, rows south and columns east like the outer terrain vertices
+    cells: np.ndarray  # (8, 8) uint8 as stored
+
+    @property
+    def drawn(self) -> np.ndarray:
+        """(8, 8) bool: cells with liquid."""
+        return np.asarray((self.cells & LIQUID_NOT_DRAWN) != LIQUID_NOT_DRAWN, dtype=bool)
 
 
 @dataclass(frozen=True)
@@ -62,9 +91,10 @@ class TerrainChunk:
     layers: tuple[Layer, ...]
     alpha: np.ndarray  # (layers - 1, 64, 64) uint8, 0..255; layer 0 has none (some chunks have no layers)
     shadow: np.ndarray  # (64, 64) bool, True where shadowed
+    liquids: tuple[Liquid, ...]  # one per liquid flag set, in LIQUID_KINDS order
 
     @property
-    def liquid(self) -> int:
+    def liquid_flags(self) -> int:
         return self.flags & LIQUID_FLAGS
 
 
@@ -81,6 +111,7 @@ class _Header:
     shadow_size: int
     area: int
     holes: int
+    liquid_offset: int
 
 
 def parse_chunk(data: bytes, index_x: int, index_y: int) -> TerrainChunk:
@@ -105,6 +136,7 @@ def parse_chunk(data: bytes, index_x: int, index_y: int) -> TerrainChunk:
         layers=layers,
         alpha=_alpha_maps(body, header, layers),
         shadow=_shadow_map(body, header),
+        liquids=_liquids(body, header),
     )
 
 
@@ -112,7 +144,7 @@ def _parse_header(raw: bytes) -> _Header:
     fields = _HEADER.unpack(raw)
     flags, index_x, index_y, _radius, layer_count = fields[0:5]
     layer_offset, _refs_offset, alpha_offset, alpha_size, shadow_offset, shadow_size = fields[8:14]
-    area, holes = fields[14], fields[16]
+    area, holes, liquid_offset = fields[14], fields[16], fields[22]
     if not 0 <= layer_count <= MAX_LAYERS:
         raise WdtError(f"MCNK ({index_x}, {index_y}) has {layer_count} layers")
     if fields[6] != 0 or fields[7] != NORMALS_OFFSET:
@@ -129,6 +161,7 @@ def _parse_header(raw: bytes) -> _Header:
         shadow_size,
         area,
         holes,
+        liquid_offset,
     )
 
 
@@ -179,3 +212,18 @@ def _shadow_map(body: bytes, header: _Header) -> np.ndarray:
     packed = np.frombuffer(body, dtype=np.uint8, count=SHADOW_SIZE, offset=header.shadow_offset)
     bits = np.unpackbits(packed, bitorder="little")
     return bits.reshape(MAP_SIZE, MAP_SIZE).astype(bool)
+
+
+def _liquids(body: bytes, header: _Header) -> tuple[Liquid, ...]:
+    kinds = [kind for kind in LIQUID_KINDS if header.flags & kind]
+    if header.liquid_offset + LIQUID_SIZE * len(kinds) > len(body):
+        raise WdtError(f"{len(kinds)} liquid blocks at {header.liquid_offset} run past the chunk end")
+    liquids = []
+    for index, kind in enumerate(kinds):
+        start = header.liquid_offset + LIQUID_SIZE * index
+        low, high = _LIQUID_RANGE.unpack_from(body, start)
+        vertices = np.frombuffer(body, np.uint8, 81 * 8, start + LIQUID_VERTICES_OFFSET).reshape(81, 8)
+        heights = np.ascontiguousarray(vertices[:, 4:]).view("<f4").reshape(9, 9).astype(np.float32)
+        cells = np.frombuffer(body, np.uint8, 64, start + LIQUID_CELLS_OFFSET).reshape(8, 8).copy()
+        liquids.append(Liquid(kind, low, high, heights, cells))
+    return tuple(liquids)

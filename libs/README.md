@@ -13,7 +13,7 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 | `blp/` | BLP2-texturer |
 | `wdt/` | Alpha-WDT med inbäddade ADT/MCNK; `geometry.py` vet var terrängens punkter ligger i världen |
 | `minimap/` | `md5translate.txt`: vilken hashad BLP som är vilken minimap-tile |
-| `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout |
+| `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout, vätskeytor |
 | `wmo/` | WMO v14 |
 | `mdx/` | MDX-modeller |
 | `gltf/` | Skrivare för glTF/GLB |

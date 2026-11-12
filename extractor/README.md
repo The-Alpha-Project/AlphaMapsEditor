@@ -4,7 +4,7 @@ CLI-pipeline som bakar speldatan till `cache/` innan arbetet börjar (`make extr
 
 - `main.py` – läses uppifrån och ned: läs inställningar, kontrollera indata, kör stegen i ordning, skriv `manifest.json` sist.
 - `options.py` – `extract.workers` och `extract.png_compress_level` från inställningsdatabasen; `--workers` och `--png-level` går före (`make extract EXTRACT_ARGS="--workers 8"`).
-- `steps/` – ett steg per fil. Klart: `textures.py` (BLP2 → PNG) `terrain.py` (WDT-tiles → mesh, alfa- och skuggatlas, höjdkarta) och `minimap.py` (minimap-tiles → PNG-tilepyramid per karta). Kommer: vätska, models, lookups.
+- `steps/` – ett steg per fil. Klart: `textures.py` (BLP2 → PNG) `terrain.py` (WDT-tiles → mesh, alfa- och skuggatlas, höjdkarta) `minimap.py` (minimap-tiles → PNG-tilepyramid per karta) och `liquid.py` (MCLQ → vätskeytor per typ). Kommer: models, WDL, lights.lit, lookups.
 - `maps.py` – kartorna i Map.dbc som har en WDT; terräng och minimap namnger sina kataloger efter dem.
 - `pool.py` – kör ett stegs uppgifter i parallella processer, med en `GameData` per process.
 - `state.py` – inkrementella körningar: ett steg gör bara om filer vars källarkiv, stegversion eller parametrar ändrats.

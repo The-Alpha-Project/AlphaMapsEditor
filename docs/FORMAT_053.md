@@ -155,7 +155,7 @@ Den tidigare räkningen mot den tillfälliga undersökningsdatabasen gav 2 390 m
   | `MCRF` | i huvudet | doodad- och WMO-referenser |
   | Skugga | i huvudet | 64×64 bitar, minst signifikanta biten först; storlek 0 när den saknas |
   | Alfa | i huvudet | 64×64 × 4 bitar per lager efter det första, låg nibble först |
-  | Vätska | i huvudet | `MCLQ` utan tagg, 804 byte, när flaggan 0x04 (flod), 0x08 (hav), 0x10 (magma) eller 0x20 (slem) är satt. Pekar på chunkens slut annars |
+  | Vätska | i huvudet | `MCLQ` utan tagg, 804 byte per satt flagga 0x04 (flod), 0x08 (hav), 0x10 (magma) eller 0x20 (slem), i den ordningen. Pekar på chunkens slut annars |
 
   Huvudet (128 byte): flaggor, index_x, index_y, radie, antal lager, antal doodadreferenser, offset till höjder, normaler, `MCLY`, `MCRF` och alfa, alfastorlek, offset till skugga, skuggstorlek, area, antal WMO-referenser, hål (u16), utfyllnad (u16), 16 byte lågupplöst texturkarta, 8 byte doodad-flaggor, offset och antal ljudkällor, offset till vätska och 24 byte utfyllnad. Det finns inget positionsfält: chunkens plats följer av tile och index.
 - **Verifierat mot data** (sonderna ligger inte i repot; testerna i `tests/libs/wdt/` täcker samma sak):
@@ -166,6 +166,14 @@ Den tidigare räkningen mot den tillfälliga undersökningsdatabasen gav 2 390 m
   - Skugg- och alfakartornas rader går längs i (kontinuitet över chunkkanter). I alfakartorna kommer den låga nibblen först: då är skillnaden mellan pixlar inom och mellan byte lika stor.
   - 109 579 chunkar har inga lager (oftast havsbotten). 191 663 har hav och 10 131 flod. 718 har hål.
   - 10 texturer som `MTEX` nämner finns inte i klienten (till exempel `WinterspringSnowSolid.blp` i 44 tiles). Terrängsteget listar dem som varningar.
+- **Vätska (`MCLQ`, 804 byte), verifierat i steg 2.5b:**
+  - min- och maxhöjd (float32), 9×9 punkter om 8 byte (4 byte djup och flöde, sedan höjden som float32), 8×8 cellbyte, ett u32 antal flöden och två flödesposter om 40 byte.
+  - Punkter utan vätska har höjden FLT_MAX. Celler med låg nibble 0x0F ritas inte, och en cell som ritas har aldrig en hörnpunkt med FLT_MAX. Den låga nibblen är annars 1 i hav och 4 (ibland 0 eller 8) i flod; 0x40 och 0x80 är andra flaggor.
+  - Hav ligger på höjd 0 (min 0, max FLT_MIN). Flod har riktiga punkthöjder.
+  - Chunkar med både flod och hav (39 st) har två block, floden först.
+  - 9×9-rutnätet går som terrängens yttre punkter: flodhöjderna är lika längs delade chunkkanter i alla 74 472 fall i Azeroth, mot 93 % transponerat. Ytorna täcker också sjöarna och floderna på minimappen.
+  - **Magma och slem finns inte i 0.5.3.** Alla chunkar har flod, hav, båda eller ingen vätska.
+  - 1 249 tiles i fyra kartor har vätska: Azeroth 496, Kalimdor 705, DeadminesInstance 27 och Shadowfang 21.
 - **Läsning.** Parsern läser aldrig hela filen. Den hoppar via `MAIN` till en tile och läser bara den tilens chunkar. Att öppna `Azeroth.wdt` tar 13 ms och att läsa Goldshire-tilen 16 ms. Alla 1 872 tiles läses på 22,6 s i en process.
 
 ### WMO v14

@@ -204,7 +204,7 @@ def tile_document(tile: Tile, game: GameData) -> dict[str, object]:
                 "layers": [[layer.texture, layer.flags, layer.effect] for layer in chunk.layers],
                 "holes": chunk.holes,
                 "area": chunk.area,
-                "liquid": chunk.liquid,
+                "liquid": chunk.liquid_flags,
             }
             for chunk in tile.chunks
         ],

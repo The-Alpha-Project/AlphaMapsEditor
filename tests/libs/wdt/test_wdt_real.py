@@ -99,3 +99,25 @@ def test_alpha_nibbles_are_low_first(goldshire: Tile) -> None:
         inside += int(np.abs(maps[:, :, 0::2] - maps[:, :, 1::2]).sum())
         across += int(np.abs(maps[:, :, 1:-1:2] - maps[:, :, 2::2]).sum())
     assert across < 1.1 * inside
+
+
+def test_river_heights_meet_at_chunk_edges(goldshire: Tile) -> None:
+    """The 9 x 9 liquid grid runs like the terrain: shared edges have equal heights."""
+    rivers = {index: chunk.liquids[0] for index, chunk in enumerate(goldshire.chunks) if chunk.liquids}
+    assert rivers and all(liquid.kind == 0x04 for liquid in rivers.values())
+    compared = 0
+    for index, liquid in rivers.items():
+        south = rivers.get(index + 16)
+        if south is not None and index < 240:
+            edge = (liquid.heights[8, :] < 1e30) & (south.heights[0, :] < 1e30)
+            np.testing.assert_allclose(liquid.heights[8, edge], south.heights[0, edge], atol=0.01)
+            compared += int(edge.sum())
+    assert compared > 0
+
+
+def test_river_and_ocean_in_one_chunk(game_data: GameData) -> None:
+    with game_data.open(wdt_name("Azeroth")) as source:
+        chunk = WdtFile(source).read_tile(37, 33).chunks[141]
+    assert [liquid.kind for liquid in chunk.liquids] == [0x04, 0x08]  # stored in flag order
+    ocean = chunk.liquids[1]
+    assert ocean.drawn.any() and float(np.abs(ocean.heights[ocean.heights < 1e30]).max()) == 0.0

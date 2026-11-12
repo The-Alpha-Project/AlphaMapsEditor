@@ -95,7 +95,7 @@ AlphaMapsEdit/
 │   ├── blp/
 │   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
 │   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
-│   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas och layout
+│   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas, layout och vätska
 │   ├── wmo/                 # v14
 │   ├── mdx/                 # alphans modellformat
 │   └── gltf/                # skrivare för glTF/GLB
@@ -179,6 +179,8 @@ Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren �
 | Minimap | PNG-tilepyramid | Se Minimap |
 
 Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar filerna utan att komprimera i farten. PNG är redan komprimerat, och gzip eller brotli vinner bara ungefär 1 % på det. Brotli körs med kvalitet 11 upp till 256 KB och kvalitet 9 över det: för en terrängmesh på 1,1 MB tar kvalitet 11 2,5 s (341 KB) och kvalitet 9 0,05 s (421 KB).
+
+**Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
 
 **Terrängen i cache.** `cache/terrain/v1/` innehåller `layout.bin` (texturkoordinater och atlaskoordinater, samma för alla tiles), `maps.json` och per karta `tiles.json` samt fem filer per tile: `.mesh`, `.json`, `.alpha.png`, `.shadow.png` och `.height`. Formaten beskrivs i `libs/terrain/`. Appen läser `.height` för markhöjden, med samma triangelindelning som den ritade terrängen. Tile-JSON:en anger texturerna som sökvägar under texturstegets katalog, så terrängsteget beror inte på texturstegets version.
 
@@ -285,7 +287,7 @@ Varje delsteg ska ge något som går att köra och se.
    3. `libs/blp` och extractorsteget för texturer till PNG.
    4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor (klart).
    5. Minimap-pyramiden (klart).
-   5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter.
+   5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter (klart).
    6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget. Sist: instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`), när WMO-läsaren är klar.
    7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
    8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
@@ -312,7 +314,7 @@ Varje delsteg ska ge något som går att köra och se.
 | Omladdning av spawns | alpha-core saknar stöd; editorn ska själv ladda om så mycket som möjligt utan omstart. Ändringar i spelet kräver fortfarande omstart av alpha-core |
 | Wheels för Python 3.15 | Finns för Flask, gunicorn, PyMySQL, numpy, Pillow, brotli, pytest, ruff och mypy (kontrollerat i steg 1) |
 | Terrängens storlek på disk | `.mesh` behåller positionerna, och originalen ligger kvar bredvid `.gz` och `.br` (4,2 GB för terrängen). Diskutrymme är inget problem, och three.js klickträff mot terrängen ska fungera direkt |
-| Vätska | Eget delsteg 2.5b direkt efter minimap-pyramiden: platta ytor per typ först |
+| Vätska | Eget delsteg 2.5b direkt efter minimap-pyramiden: platta ytor per typ först. 0.5.3 har bara flod och hav |
 | Index för spawns | alpha-cores spawn-tabeller har bara index på karta. Editorn frågar per karta och filtrerar x/y utan index; alpha-cores schema ändras inte och ingen speglad tabell skapas. Blir det för långsamt föreslås ett rutnät per karta i minnet hos spawn-ägaren, först när mätningarna visat behovet. Uppmätt mot den riktiga servern (MariaDB 13.0, över nätverket): 24 ms per tile, 26 ms för 3×3 tiles, 100–120 ms för en hel kontinent, 64 tiles på 0,3 s med 8 parallella frågor. Inget rutnät behövs |
 | Texturformat | 0.5.3 använder BLP2, inte BLP1. Cacheformat nu: PNG. DXT direkt till GPU:n är en möjlig senare optimering |
 | Ignorerade spawns (`ignored = 1`) | Innehåll som inte finns i 0.5.3. Dolda som standard; en live-inställning visar dem, och då ritas de nedtonade så att de syns som särskilda |
