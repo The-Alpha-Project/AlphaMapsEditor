@@ -12,6 +12,7 @@ import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
 import { SkyDome } from '../lights/sky_dome.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
+import { GpuTimer } from '../stats/gpu_timer.js';
 import { StatsBox } from '../stats/stats_box.js';
 import { TerrainStreamer } from '../streaming/terrain_streamer.js';
 import { LoaderPool } from '../workers/loader_pool.js';
@@ -58,7 +59,8 @@ export class WorldView {
     this.streamer = new TerrainStreamer({
       scene: this.scene, loader, catalog, map, settings, shared: this.shared, memory: this.memory,
     });
-    this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader);
+    this.gpuTimer = new GpuTimer(this.renderer.getContext());
+    this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
     this.stats.setStreamer(this.streamer);
     this.lastFrame = null;
     this.applySettings();
@@ -115,7 +117,10 @@ export class WorldView {
     this.renderer.setClearColor(this.shared.fog.color);
     this.streamer.update({ x: world.x, y: world.y, z: world.z, forward: this.camera.forward() });
     this.sky.follow(this.camera.camera);
+    this.gpuTimer.begin();
     this.renderer.render(this.scene, this.camera.camera);
+    this.gpuTimer.end();
+    this.gpuTimer.poll();
 
     this.stats.frame(interval, performance.now() - started);
   }

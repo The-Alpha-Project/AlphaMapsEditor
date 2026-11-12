@@ -349,6 +349,20 @@ Varje delsteg ska ge något som går att köra och se.
    4. MDX-doodads (träd, staket), instansierade per modell, dubbletter borttagna via `unique_id`.
    5. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
 
+   Uppgifter när steg 3 är klart:
+   - Statistikrutan (`render.stats_box`) är på under steg 3 och får standardvärdet av när steget är klart (en ny migrering ändrar `default_value`, och `value` om ingen ändrat den).
+
+### Prestanda i steg 3
+
+Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och NPC kostar. Headless Chromium på värddatorn (AMD RX 580 via ANGLE/Vulkan), 1600 × 900, `render.fps_cap = 0`, utan vsync och bildtak, efter 15 sekunder när laddkön är tom. Bildtid är tiden mellan bildrutor, CPU är tiden i frame-loopen, GPU är `EXT_disjoint_timer_query_webgl2` runt renderingen. Vyerna: *start* är `world.start_*` i Goldshire, *mark* är `/#x=-9520&y=60&z=90&facing=0.6&pitch=-0.18`; var och en med dimma och i arbetsläge (utan dimma, WDL ut till 3 000 yards).
+
+| Delsteg | Vy | Bildtid | CPU | GPU | Ritanrop | Trianglar | GPU-minne |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 3.1 | start, dimma | 0,72 ms (1 391 fps) | 0,62 ms | 0,51 ms | 12 | 278 766 | 109 MB |
+| 3.1 | start, arbetsläge | 0,87 ms (1 147 fps) | 0,80 ms | 0,64 ms | 43 | 314 478 | 109 MB |
+| 3.1 | mark, dimma | 0,87 ms (1 150 fps) | 0,73 ms | 0,64 ms | 14 | 408 024 | 108 MB |
+| 3.1 | mark, arbetsläge | 1,05 ms (956 fps) | 0,95 ms | 0,80 ms | 48 | 447 152 | 108 MB |
+
 ## Kända risker
 
 - **Stora WMO kan ge hack när de laddas i steg 3.** Stormwinds GLB är 54 MB (median 231 KB). Mät laddtiden i steg 3; dela vid behov upp sådana modeller per grupp, så att grupperna kan hämtas och läggas in var för sig. Inget görs innan mätningen.
@@ -356,6 +370,11 @@ Varje delsteg ska ge något som går att köra och se.
 ## Framtida steg
 
 Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avstängt som standard via inställningar: AlphaMapsEdit är ett verktyg, inte en spelklient.
+
+- **Animerade terränglager** (lava och liknande: lagerflaggan 0x40 med riktning och hastighet, och 0x80 utan ljus) som klientens `MapChunkRender.cpp`.
+- **Sol och moln på himlen:** klientens solsida och mörkare motsida på himmelsvalvet (`DNSky`), sol, måne och molnlager (molnbanden 9–13).
+- **Ljus under vattenytan:** vattenvarianterna i `lights.lit` och klientens mörkning efter djup när kameran är under ytan.
+- **Vattnets djupfärg:** färgen från nära till djup (banden 14–17) efter vattendjupet, som klientens vattentextur.
 
 - **Animationer** för MDX-modeller. `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
 - **NPC-rörelse** längs waypoints (`creature_movement`).

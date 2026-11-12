@@ -1,5 +1,5 @@
-// The stats box (setting render.stats_box): FPS, frame time, draw calls,
-// triangles, GPU memory and the load queues. Owns its element; reads the
+// The stats box (setting render.stats_box): FPS, frame time, GPU time,
+// draw calls, triangles, GPU memory and the load queues. Owns its element; reads the
 // numbers from the renderer, GpuMemory and the streamer. The text refreshes
 // twice a second; the latest numbers are also kept in `snapshot` (and on
 // window.alphaMapsStats) for the headless screenshots.
@@ -8,9 +8,10 @@ const REFRESH_MS = 500;
 const MB = 1024 * 1024;
 
 export class StatsBox {
-  constructor(element, renderer, memory, loader) {
+  constructor(element, renderer, memory, loader, gpuTimer) {
     this.element = element;
     this.renderer = renderer;
+    this.gpuTimer = gpuTimer;
     this.memory = memory;
     this.loader = loader;
     this.streamer = null;
@@ -50,6 +51,7 @@ export class StatsBox {
       fps: (this.frames * 1000) / periodMs,
       frameMs: this.frames ? this.frameTime / this.frames : 0,
       cpuMs: this.frames ? this.cpuTime / this.frames : 0,
+      gpuMs: this.gpuTimer.take(),   // null without EXT_disjoint_timer_query_webgl2
       drawCalls: render.calls,
       triangles: render.triangles,
       gpuMemoryMb: this.memory.total / MB,
@@ -66,6 +68,7 @@ export class StatsBox {
     const lines = [
       `FPS        ${s.fps.toFixed(0)}`,
       `Frametid   ${s.frameMs.toFixed(1)} ms (CPU ${s.cpuMs.toFixed(1)} ms)`,
+      `GPU-tid    ${s.gpuMs === null ? (this.gpuTimer.available ? '…' : 'saknas') : `${s.gpuMs.toFixed(2)} ms`}`,
       `Ritanrop   ${s.drawCalls}`,
       `Trianglar  ${s.triangles.toLocaleString('sv-SE')}`,
       `GPU-minne  ${s.gpuMemoryMb.toFixed(0)} MB`,
