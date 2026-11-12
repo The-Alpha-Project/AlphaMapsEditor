@@ -298,6 +298,7 @@ Varje delsteg ska ge något som går att köra och se.
       - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`) (klart).
       - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning.
       - 6d. Instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`).
+      - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b.
 
       En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
    7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
@@ -309,6 +310,10 @@ Varje delsteg ska ge något som går att köra och se.
    2. WMO-byggnader.
    3. MDX-doodads (träd, staket), instansierade.
    4. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Animationer kommer senare.
+
+## Kända risker
+
+- **Stora WMO kan ge hack när de laddas i steg 3.** Stormwinds GLB är 54 MB (median 231 KB). Mät laddtiden i steg 3; dela vid behov upp sådana modeller per grupp, så att grupperna kan hämtas och läggas in var för sig. Inget görs innan mätningen.
 
 ## Framtida steg
 
