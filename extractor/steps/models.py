@@ -4,10 +4,11 @@
 
     run(game, cache_dir, options, names=None) -> StepResult
 
-Built so far: every WMO (step 2.6b). MDX models follow in 2.6c.
+Every WMO (step 2.6b) and every MDX (2.6c). MODN and MDNM sometimes name
+an MDX as .mdl; the GLB path is the same (extractor/models/paths.py).
 
     <path in lower case>.glb     e.g. world/wmo/azeroth/buildings/goldshireinn/goldshireinn.glb
-    index.json                   every model written: path -> kind and source name
+    index.json                   every model written: path -> kind, source name and warnings
 
 One GLB per model, not per display: per-display texture swaps happen in the
 client from the lookup data. Textures are referenced by URI into
@@ -17,7 +18,8 @@ rebuilt and points at the new directory.
 
 A model that cannot be read is skipped, listed in the manifest and
 remembered by the sha256 of its bytes (as in the textures step). Missing
-textures and doodad models are warnings, summed per missing file.
+textures and doodad models are warnings, kept per model in index.json so
+that every run reports all of them, not only those of rebuilt models.
 """
 
 import json
@@ -25,14 +27,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from extractor.models.paths import model_relative, texture_uri
-from extractor.models.wmo import Links, build_wmo_glb
+from extractor.models.mdx import build_mdx_glb
+from extractor.models.paths import Links, model_relative, texture_uri
+from extractor.models.wmo import build_wmo_glb
 from extractor.options import ExtractOptions
 from extractor.output import remove_old_versions, write_served
 from extractor.pool import run_pool, worker_game
 from extractor.state import STATE_FILE, StepState, content_digest, source_fingerprint
 from extractor.step import SkippedSource, StepResult
 from extractor.steps import textures
+from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 from libs.wdt.chunks import WdtError
 from libs.wmo.wmo import read_wmo
@@ -54,7 +58,7 @@ Outcome = tuple[str, int, str | None, str, list[str]]  # name, bytes, skip reaso
 
 
 def select_models(names: list[str]) -> list[str]:
-    return sorted(name for name in names if name.lower().endswith(".wmo"))
+    return sorted(name for name in names if name.lower().endswith((".wmo", ".mdx")))
 
 
 def run(
@@ -69,11 +73,14 @@ def run(
     models = select_models(game.names() if names is None else names)
 
     fingerprints = {name: _fingerprint(game, name) for name in models}
+    previous = _previous_warnings(output_dir)
+    model_warnings: dict[str, list[str]] = {}
     tasks: list[ModelTask] = []
     for name in models:
         relative = model_relative(name)
         if state.is_current(output_dir, relative, fingerprints[name]):
             result.unchanged += 1
+            model_warnings[name] = previous.get(relative, [])
             continue
         known = state.known_skip(name, content_digest(game.read(name))) if name in state.skipped else None
         if known is not None:
@@ -81,7 +88,6 @@ def run(
         else:
             tasks.append(ModelTask(name, str(output_dir / relative), textures_dir))
 
-    missing: dict[str, int] = {}
     for name, size, reason, digest, warnings in run_pool(
         _bake_model, tasks, options.workers, game.data_dir, "models", BATCH
     ):
@@ -92,26 +98,48 @@ def run(
         state.record(model_relative(name), fingerprints[name])
         result.written += 1
         result.output_bytes += size
-        for warning in warnings:
-            missing[warning] = missing.get(warning, 0) + 1
+        model_warnings[name] = warnings
 
     skipped = {item.name for item in result.skipped}
     built = [name for name in models if name not in skipped]
     state.prune(output_dir, {model_relative(name) for name in built})
     state.forget_skips(set(models))
-    write_served(output_dir / INDEX, _index(built))
-    result.warnings.extend(f"{warning} (in {count} models)" for warning, count in sorted(missing.items()))
+    write_served(output_dir / INDEX, _index(built, model_warnings))
+    result.warnings.extend(summarise_warnings(model_warnings))
     state.save(output_dir / STATE_FILE)
     remove_old_versions(cache_dir / STEP, keep=output_dir.name)
     result.seconds = time.perf_counter() - started
     return result
 
 
-def _index(names: list[str]) -> bytes:
+def _index(names: list[str], warnings: dict[str, list[str]]) -> bytes:
     models = {
-        model_relative(name): {"kind": name.rsplit(".", 1)[-1].lower(), "source": name} for name in names
+        model_relative(name): {
+            "kind": name.rsplit(".", 1)[-1].lower(),
+            "source": name,
+            "warnings": sorted(set(warnings.get(name, []))),
+        }
+        for name in names
     }
     return json.dumps({"models": models}, separators=(",", ":")).encode("utf-8")
+
+
+def summarise_warnings(warnings: dict[str, list[str]]) -> list[str]:
+    """One line per distinct warning, with how many models have it."""
+    counts: dict[str, int] = {}
+    for items in warnings.values():
+        for warning in set(items):
+            counts[warning] = counts.get(warning, 0) + 1
+    return [f"{warning} (in {count} models)" for warning, count in sorted(counts.items())]
+
+
+def _previous_warnings(output_dir: Path) -> dict[str, list[str]]:
+    """Warnings per model path from the last run's index.json (empty if there is none)."""
+    path = output_dir / INDEX
+    if not path.is_file():
+        return {}
+    models = json.loads(path.read_text(encoding="utf-8")).get("models", {})
+    return {str(key): [str(item) for item in value.get("warnings", [])] for key, value in models.items()}
 
 
 def _fingerprint(game: GameData, name: str) -> str:
@@ -126,17 +154,19 @@ def _fingerprint(game: GameData, name: str) -> str:
 def _bake_model(task: ModelTask) -> Outcome:
     game = worker_game()
     data = game.read(task.name)
-    try:
-        wmo = read_wmo(data)
-    except WdtError as error:
-        return task.name, 0, str(error), content_digest(data), []
     relative = model_relative(task.name)
     links = Links(
         texture_uri=lambda texture: texture_uri(relative, texture, f"{STEP}/v{VERSION}", task.textures_dir),
         texture_exists=game.exists,
         model_exists=game.exists,
     )
-    glb, warnings = build_wmo_glb(wmo, links)
+    try:
+        if task.name.lower().endswith(".wmo"):
+            glb, warnings = build_wmo_glb(read_wmo(data), links)
+        else:
+            glb, warnings = build_mdx_glb(read_mdx(data), links)
+    except (WdtError, MdxError) as error:
+        return task.name, 0, str(error), content_digest(data), []
     write_served(Path(task.output), glb)
     general = [warning.split(": ", 1)[-1] for warning in warnings]  # drop "material 3:" so counts add up
     return task.name, len(glb), None, "", general

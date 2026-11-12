@@ -14,11 +14,22 @@ version, the models step rebuilds every GLB when that version changes.
 """
 
 import posixpath
+from collections.abc import Callable
+from dataclasses import dataclass
 from urllib.parse import quote
 
 from extractor.steps.textures import output_relative as texture_relative
 
 MODEL_SUFFIXES = (".wmo", ".mdx", ".mdl")
+
+
+@dataclass(frozen=True)
+class Links:
+    """What the converter needs from outside: texture URIs and what exists in the client."""
+
+    texture_uri: Callable[[str], str]
+    texture_exists: Callable[[str], bool]
+    model_exists: Callable[[str], bool]
 
 
 def model_relative(name: str) -> str:

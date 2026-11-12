@@ -16,6 +16,7 @@ Steps (extractor/steps/), added here by hand in order as they are built:
     liquid     MCLQ -> plain liquid surface meshes per kind
     models     WMO (and later MDX) -> one GLB per model
     placements MDDF / MODF -> placement manifest per tile, glTF transforms
+    lookups    display ids -> model GLBs and textures (JSON)
 
 Run it with `make extract` (EXTRACT_ARGS="--workers 8 --png-level 1" to override).
 """
@@ -28,7 +29,7 @@ from pathlib import Path
 from extractor.manifest import remove_manifest, write_manifest
 from extractor.options import ExtractOptions, OptionsError, load_options
 from extractor.step import StepResult
-from extractor.steps import liquid, minimap, models, placements, terrain, textures
+from extractor.steps import liquid, lookups, minimap, models, placements, terrain, textures
 from libs.mpq.game_data import GameData
 
 GAME_DATA_DIR = Path("/data/wow")
@@ -42,6 +43,7 @@ STEPS: list[tuple[str, Step]] = [
     ("liquid", liquid.run),
     ("models", models.run),
     ("placements", placements.run),
+    ("lookups", lookups.run),
 ]
 
 log = logging.getLogger("extractor")

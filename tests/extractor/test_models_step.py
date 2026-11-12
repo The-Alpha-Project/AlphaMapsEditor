@@ -16,6 +16,8 @@ from libs.mpq.game_data import GameData
 INN = "World\\wmo\\Azeroth\\Buildings\\GoldshireInn\\GoldshireInn.wmo"
 BROKEN = "World\\wmo\\Azeroth\\Buildings\\OilPlatform\\OilPlatform.wmo"
 SAMPLE = [INN, BROKEN, "World\\wmo\\Azeroth\\Buildings\\GoldshireBlacksmith\\goldshireblacksmith.wmo"]
+KOBOLD = "Creature\\Kobold\\Kobold.mdx"
+PLAQUE = "World\\Generic\\PassiveDoodads\\Plaque\\PlaqueBronze01.mdx"
 OPTIONS = ExtractOptions(workers=2, png_compress_level=6)
 
 
@@ -55,3 +57,21 @@ def test_new_textures_version_rebuilds_every_model(
     assert (rebuilt.written, rebuilt.unchanged) == (1, 0)
     document, _ = decode_glb((tmp_path / rebuilt.path / model_relative(INN)).read_bytes())
     assert all(f"textures/v{textures.VERSION}/" in image["uri"] for image in document["images"])
+
+
+def test_mdx_models(game_data: GameData, tmp_path: Path) -> None:
+    result = models.run(game_data, tmp_path, OPTIONS, names=[KOBOLD, PLAQUE])
+    assert (result.written, result.skipped) == (2, [])
+    kobold, _ = decode_glb((tmp_path / result.path / model_relative(KOBOLD)).read_bytes())
+    root = kobold["nodes"][kobold["scenes"][0]["nodes"][0]]
+    assert root["name"] == "mdx" and root["children"]
+    skin = [
+        material for material in kobold["materials"] if material.get("extras", {}).get("replaceable") == 11
+    ]
+    assert skin and "baseColorTexture" not in skin[0]["pbrMetallicRoughness"]  # filled in per display
+    assert "BONE" in kobold["scenes"][0]["extras"]["raw_chunks"]
+    plaque, _ = decode_glb((tmp_path / result.path / model_relative(PLAQUE)).read_bytes())
+    additive = [
+        material for material in plaque["materials"] if material.get("extras", {}).get("blend") == "add"
+    ]
+    assert additive and all(material["alphaMode"] == "BLEND" for material in additive)

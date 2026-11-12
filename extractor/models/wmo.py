@@ -28,12 +28,9 @@ as the custom attribute _MOCV (RGBA) for groups where it is not all zero,
 so the client can choose to use it.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
-
 import numpy as np
 
-from extractor.models.paths import mdx_name, model_relative
+from extractor.models.paths import Links, mdx_name, model_relative
 from libs.gltf.axes import quaternion_to_gltf, to_gltf
 from libs.gltf.builder import (
     AlphaMode,
@@ -58,15 +55,6 @@ FLAG_CLAMP_T = 0x80
 GROUP_EXTERIOR = 0x08
 GROUP_INTERIOR = 0x2000
 MISSING_COLOR = (1.0, 0.0, 1.0, 1.0)
-
-
-@dataclass(frozen=True)
-class Links:
-    """What the converter needs from outside: texture URIs and what exists in the client."""
-
-    texture_uri: Callable[[str], str]
-    texture_exists: Callable[[str], bool]
-    model_exists: Callable[[str], bool]
 
 
 def build_wmo_glb(wmo: Wmo, links: Links) -> tuple[bytes, list[str]]:

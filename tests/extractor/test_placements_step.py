@@ -32,3 +32,21 @@ def test_tiles_global_and_rerun(game_data: GameData, tmp_path: Path) -> None:
 
     second = placements.run(game_data, tmp_path, OPTIONS, maps=["RazorfenKraulInstance", "Blackfathom"])
     assert (second.written, second.unchanged) == (0, first.written)
+
+
+def test_repeated_placements_are_identical(game_data: GameData, tmp_path: Path) -> None:
+    """A placement near a tile edge is listed by every tile it overlaps, always the same."""
+    result = placements.run(game_data, tmp_path, OPTIONS, maps=["Shadowfang"])
+    seen: dict[tuple[str, int], object] = {}
+    repeated = 0
+    for path in (tmp_path / result.path / "shadowfang").glob("*_*.json"):
+        document = json.loads(path.read_text())
+        for kind in ("wmos", "doodads"):
+            for entry in document[kind]:
+                key = (kind, entry["unique_id"])
+                signature = (entry["model"], entry["translation"], entry["rotation"], entry["scale"])
+                if key in seen:
+                    repeated += 1
+                    assert seen[key] == signature
+                seen[key] = signature
+    assert repeated > 0

@@ -97,13 +97,13 @@ AlphaMapsEdit/
 │   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
 │   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas, layout och vätska
 │   ├── wmo/                 # v14: rot (MOMO) och grupper (MOGP)
-│   ├── mdx/                 # alphans modellformat
+│   ├── mdx/                 # alphans modellformat (VERS 1300); alla chunkar sparas
 │   └── gltf/                # skrivare för glTF/GLB
 ├── extractor/               # CLI-pipeline
 │   ├── main.py
 │   ├── pool.py              # processpool, en GameData per process
 │   ├── maps.py              # kartorna i Map.dbc som har en WDT
-│   ├── models/              # modell → GLB: paths.py, wmo.py (och mdx.py i 2.6c)
+│   ├── models/              # modell → GLB: paths.py, wmo.py och mdx.py
 │   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
 ├── app/                     # Flask
 │   ├── main.py
@@ -183,7 +183,13 @@ Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar fi
 
 **Modellerna i cache.** `cache/models/v1/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) ligger i scenens `extras`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`, som klienten kan välja att använda.
 
-**Placeringarna i cache.** `cache/placements/v1/<karta>/<rad>_<kol>.json` listar tilens WMO- och doodad-placeringar med GLB-sökväg, världsposition och en färdig transform i glTF-axlar; `global.json` har en WMO-karta. Samma placering kan stå i flera tiles: klienten tar bort dubbletter via `unique_id`.
+**MDX i cache.** Varje MDX blir en GLB med en nod per geoset och en primitiv per materiallager. Utbytbara texturer (varelsehud, hår, karaktärshud) får ingen textur i GLB:n utan `extras.replaceable` med sitt id; klienten fyller i dem från uppslagsdatan. Dolda geoset (statisk alfa 0) markeras `hidden` i nodens `extras` men tas med.
+
+**Additiva material.** glTF saknar additiv blandning. MDX har 1 158 additiva lager i 661 modeller (WMO har inga). De skrivs som `alphaMode: BLEND` med `extras.blend` = `add` eller `add_alpha` (och `modulate`/`modulate2x` för de 27 modulerande). Förslag för steg 3: klienten läser `extras.blend` och sätter three.js `AdditiveBlending` (respektive `MultiplyBlending`) och `depthWrite: false`. En vanlig glTF-läsare visar dem som vanlig alfablandning, vilket ser något mörkare ut men aldrig fel placerat.
+
+**Uppslagsdatan i cache.** `cache/lookups/v1/creature_displays.json` ger för varje varelsedisplay modellens GLB, skalor, de tre hudtexturerna (för utbytbara id 11, 12 och 13) och för humanoider rasdata och den bakade texturen. `gameobject_displays.json` ger GO-displayernas GLB, och `creature_model_data.json` är tabellen som saknas i `alpha_dbc`. Sökvägarna är relativa till `models_dir` och `textures_dir`, som står i filerna. Därför ingår modell- och texturstegens versioner i uppslagsstegets parametrar. Uppslagsägaren i appen läser dessa filer, så resten av koden behöver inte veta varifrån svaret kommer.
+
+**Placeringarna i cache.** `cache/placements/v1/<karta>/<rad>_<kol>.json` listar tilens WMO- och doodad-placeringar med GLB-sökväg, världsposition och en färdig transform i glTF-axlar; `global.json` har en WMO-karta. Samma placering kan stå i flera tiles: 3 240 WMO-referenser gäller 2 570 placeringar och 287 201 doodad-referenser 270 840. Alla 17 031 upprepningar har identisk modell och transform, så klienten tar bort dubbletter via `unique_id` för både WMO och doodads.
 
 **Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
 
@@ -296,7 +302,7 @@ Varje delsteg ska ge något som går att köra och se.
    6. Modeller, i fyra delar med stopp efter varje:
       - 6a. `libs/gltf`: GLB-skrivare, validerad med glTF-Validator (`make validate-gltf`) (klart).
       - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`) (klart).
-      - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning.
+      - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning (klart).
       - 6d. Instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`).
       - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b.
 

@@ -15,10 +15,10 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 | `minimap/` | `md5translate.txt`: vilken hashad BLP som är vilken minimap-tile |
 | `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout, vätskeytor |
 | `wmo/` | WMO v14: rot (`MOMO`) och grupper (`MOGP`); oavkodade chunkar sparas i `raw` |
-| `mdx/` | MDX-modeller |
+| `mdx/` | MDX-modeller (VERS 1300): statisk geometri, material och texturer; alla chunkar sparas oavkodade för ben och animationer senare |
 | `gltf/` | GLB-skrivare (`builder.py`), behållaren (`glb.py`) och axelbytet spel → glTF (`axes.py`); valideras med `make validate-gltf` |
 
-Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`, `minimap/`, `gltf/`, `wmo/`.
+Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`, `minimap/`, `gltf/`, `wmo/`, `mdx/`.
 
 `GameData` tar datakatalogen som argument; biblioteket vet inte var den är monterad.
 
