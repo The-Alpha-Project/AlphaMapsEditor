@@ -1,0 +1,6 @@
+# Images contain only Python and dependencies. Source code is mounted by
+# docker-compose.yml, so the build context needs nothing but requirements.
+*
+!requirements.txt
+!requirements-dev.txt
+!docker/

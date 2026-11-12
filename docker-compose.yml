@@ -1,0 +1,60 @@
+# AlphaMapsEdit. MariaDB is external: there is deliberately no database service.
+# Source is mounted read-only; images hold only Python/nginx and dependencies.
+name: alphamapsedit
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: docker/nginx/Dockerfile
+    image: alphamapsedit-nginx
+    ports:
+      - "127.0.0.1:${HTTP_PORT}:80"
+    volumes:
+      - ./web:/srv/web:ro
+      - ./cache:/srv/cache:ro
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    image: alphamapsedit-app
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./app:/srv/app:ro
+      - ./libs:/srv/libs:ro
+      - ./sql:/srv/sql:ro
+      - ./cache:/srv/cache:ro
+    restart: unless-stopped
+
+  # Runs on demand only: make extract / test / lint / shell.
+  extractor:
+    build:
+      context: .
+      dockerfile: docker/extractor/Dockerfile
+    image: alphamapsedit-extractor
+    profiles: ["tools"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      HOME: /tmp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - .:/srv
+      - ${WOW_DATA_PATH}:/data/wow:ro
+    restart: "no"

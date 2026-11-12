@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AlphaMapsEdit</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>AlphaMapsEdit</h1>
+    <span id="connection" class="pill pill-waiting">ansluter…</span>
+  </header>
+
+  <main>
+    <section aria-labelledby="status-heading">
+      <h2 id="status-heading">Status <span id="status-mode" class="mode"></span></h2>
+      <div id="status-cards" class="cards"></div>
+      <p id="status-checked" class="muted"></p>
+    </section>
+
+    <section aria-labelledby="settings-heading">
+      <h2 id="settings-heading">Inställningar <span id="settings-version" class="muted"></span></h2>
+      <p class="muted">Live-inställningar slår igenom direkt i alla öppna flikar. Övriga kräver <code>make restart</code>.</p>
+      <p id="settings-message" class="muted"></p>
+      <div id="settings-groups"></div>
+    </section>
+  </main>
+</body>
+</html>

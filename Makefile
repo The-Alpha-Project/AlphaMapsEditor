@@ -1,0 +1,121 @@
+# Makefile for AlphaMapsEdit (pattern from pandaria_5.4.8_docker)
+MAKEFLAGS += --silent
+
+# --- Load environment variables ---
+ifneq ("$(wildcard .env)","")
+    include .env
+    export
+endif
+
+# Files the extractor writes in cache/ should belong to you, not root.
+export HOST_UID := $(shell id -u)
+export HOST_GID := $(shell id -g)
+
+DOCKER_COMPOSE := docker compose
+APP := app
+TOOLS := extractor
+TOOLS_RUN := $(DOCKER_COMPOSE) run --rm $(TOOLS)
+PYTHON := python3.15
+
+.DEFAULT_GOAL := help
+.PHONY: help check env build build-nocache up down restart logs status shell \
+        db-init db-migrate extract test lint clean-cache
+
+help:
+	@echo "Available commands:"
+	@echo ""
+	@echo "=== Build & Setup ==="
+	@echo "  make check          - Verify required dependencies on this machine"
+	@echo "  make build          - Build all images (nginx, app, extractor)"
+	@echo "  make build-nocache  - Build all images without cache"
+	@echo ""
+	@echo "=== Services ==="
+	@echo "  make up             - Start nginx and app (http://127.0.0.1:$(HTTP_PORT))"
+	@echo "  make down           - Stop and remove containers"
+	@echo "  make restart        - Restart nginx and app (picks up code changes)"
+	@echo "  make logs           - Follow logs for nginx and app"
+	@echo "  make status         - Print the startup status as JSON"
+	@echo ""
+	@echo "=== Database (settings DB; never touches alpha-core's databases) ==="
+	@echo "  make db-init        - Create the settings DB if missing and run all migrations"
+	@echo "  make db-migrate     - Run migrations newer than schema_version (DB must exist)"
+	@echo ""
+	@echo "=== Data ==="
+	@echo "  make extract        - Bake game data from WOW_DATA_PATH into cache/"
+	@echo "  make clean-cache    - Delete everything in cache/"
+	@echo ""
+	@echo "=== Development ==="
+	@echo "  make test           - Run pytest"
+	@echo "  make lint           - Run ruff and mypy (must be clean)"
+	@echo "  make shell          - Open a shell in the extractor (tool) container"
+
+# --- Guards ---
+env:
+	@if [ ! -f .env ]; then \
+		echo "Error: .env is missing. Run: cp .env.example .env  and edit it."; \
+		exit 1; \
+	fi
+
+check:
+	@echo "Checking required dependencies..."
+	@if ! command -v docker >/dev/null 2>&1; then \
+		echo "Error: docker is not installed."; exit 1; \
+	fi
+	@if ! docker compose version >/dev/null 2>&1; then \
+		echo "Error: docker compose is missing."; exit 1; \
+	fi
+	@if ! command -v curl >/dev/null 2>&1; then \
+		echo "Error: curl is not installed (used by make status)."; exit 1; \
+	fi
+	@echo "All dependencies are present."
+
+# --- Build ---
+build: env
+	$(DOCKER_COMPOSE) --profile tools build
+
+build-nocache: env
+	$(DOCKER_COMPOSE) --profile tools build --no-cache
+
+# --- Services ---
+up: env
+	mkdir -p cache
+	$(DOCKER_COMPOSE) up -d nginx $(APP)
+	@echo "AlphaMapsEdit: http://127.0.0.1:$(HTTP_PORT)"
+
+down: env
+	$(DOCKER_COMPOSE) down
+
+restart: env
+	$(DOCKER_COMPOSE) restart nginx $(APP)
+
+logs: env
+	$(DOCKER_COMPOSE) logs -f nginx $(APP)
+
+status: env
+	curl -fsS http://127.0.0.1:$(HTTP_PORT)/api/status; echo
+
+# --- Database ---
+db-init: env
+	$(TOOLS_RUN) $(PYTHON) -m app.bootstrap.cli init
+
+db-migrate: env
+	$(TOOLS_RUN) $(PYTHON) -m app.bootstrap.cli migrate
+
+# --- Data ---
+extract: env
+	mkdir -p cache
+	$(TOOLS_RUN) $(PYTHON) -m extractor.main
+
+clean-cache:
+	@echo "Deleting cache/ contents..."
+	find cache -mindepth 1 -not -name .gitkeep -not -name README.md -delete
+
+# --- Development ---
+test: env
+	$(TOOLS_RUN) $(PYTHON) -m pytest
+
+lint: env
+	$(TOOLS_RUN) sh -c "ruff check . && ruff format --check . && mypy"
+
+shell: env
+	$(TOOLS_RUN) /bin/bash

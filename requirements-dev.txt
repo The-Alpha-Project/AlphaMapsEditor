@@ -1,0 +1,5 @@
+# Test and lint tools, installed only in the extractor (tool) image.
+pytest==9.2.0
+ruff==0.17.4
+mypy==2.4.1
+types-PyMySQL==1.2.4.20261111

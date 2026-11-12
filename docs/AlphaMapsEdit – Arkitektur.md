@@ -1,0 +1,275 @@
+# AlphaMapsEdit – Arkitektur
+
+Nov 12, 2026 · @Magnus Pettersson
+
+## Syfte och omfattning
+
+AlphaMapsEdit är en webbaserad editor för NPC:er (creatures) och gameobjects (GO) i världsdatabasen för emulatorn alpha-core, som kör World of Warcraft 0.5.3. Editorn läser alpha-cores databaser och klientens egna datafiler, och skriver ändringar tillbaka via en enda ägare per tabell.
+
+Två vyer med olika roller:
+
+- **Minimap (2D)** – främst för orientering: var är jag, var ligger något, hoppa dit.
+- **3D-världen** – främst för editering: placera, flytta och granska spawns i sin miljö.
+
+I det här skedet finns inget gränssnitt utöver att rita världen. 3D-vyn fyller sidan med en liten minimap uppe till höger som växlar till fullbild med M; editeringsverktygen bestäms när gränssnittet är på plats. Arkitekturen hålls därför fri från UI-antaganden: minimap och 3D-vy bygger på samma data och samma koordinatsystem, så de kan kombineras på valfritt sätt senare.
+
+## Förhållningslinjer
+
+> ”Den enklaste lösningen vinner alltid, men den behöver alltid vara så komplex som uppgiften kräver. Varken mer eller mindre.”
+
+1. **Snabbt att arbeta i.** Uppstart får vara seg; arbetet får inte vara det. Allt dyrt görs i förväg av extractorn, Flask hanterar bara det som ändras.
+2. **Tydlighet före kompakthet.** Hellre fler rader som går att läsa än en smart one-liner. Koden ska gå att ändra om en månad, av någon annan.
+3. **Top-down.** Varje entrypoint läses uppifrån och ned: `main()` → `bootstrap()` → `register_routes()`. Ingen dold registrering.
+4. **En väg in.** Varje tabell eller resurs har exakt en ägarklass. Andra delar som vill spawna eller ändra går via ägaren, aldrig direkt mot databasen.
+5. **DRY via delade bibliotek.** Format­läsning (MPQ, DBC, BLP, WDT, WMO, MDX) finns en gång, i `libs/`, och används av både extractor och app.
+6. **Inga designmönster av slentrian.** Ett mönster används bara som ett medvetet, dokumenterat val.
+
+### NASA:s 10 regler som riktlinjer
+
+| Regel (anpassad) | Hur den tillämpas |
+| --- | --- |
+| Enkelt kontrollflöde | Ingen rekursion, inga dolda hopp, tidiga `return` vid fel |
+| Begränsade loopar | Varje loop har en känd övre gräns, särskilt vid fil- och binärparsning |
+| Korta funktioner | Riktvärde högst \~60 rader, en uppgift per funktion |
+| Assertions | Kontrollera indata och format­antaganden (magic bytes, storlekar) |
+| Minsta scope | Variabler deklareras där de används, inga globala tillstånd utöver konfiguration |
+| Kontrollera returvärden | Inga tysta `except`, fel loggas eller lyfts med kontext |
+| Ingen metaprogrammering | Inga metaklasser, ingen dynamisk import, inga egna magiska decorators |
+| Varningar som fel | Linter och typkontroll körs i Makefile och ska vara rena |
+
+Regeln om ingen dynamisk minnesallokering gäller inte i Python och tas inte med.
+
+### Kodkonventioner
+
+- Alla `.py`-filer börjar med:
+
+```python
+#!/usr/bin/env python3.15
+# -*- coding: utf-8 -*-
+```
+
+- Typhints överallt, `dataclass` för data som flyttas mellan lager.
+- En fil har ett ansvar; filnamnet säger vad den äger.
+- Varje toppkatalog har en kort `README.md`: vad som bor här och vad som inte gör det.
+
+## Teknikval
+
+| Område | Val | Motivering |
+| --- | --- | --- |
+| Språk | Python 3.15 | Stabil sedan 9 okt 2026; snabbare JIT och `lazy` imports för kortare uppstart |
+| Webbserver (API) | Flask + gunicorn | Bara små JSON-svar för spawns och inställningar |
+| Statiska filer | nginx | Serverar förextraherad data förkomprimerad, med långa cache-headers |
+| Databas | MariaDB, extern server | alpha-cores databaser + editorns egen inställningsdatabas |
+| Databasåtkomst | Handskriven, parametriserad SQL via egen `database/`-modul med pool | Ingen ORM: vi äger inte alpha-cores schema, SQL:en syns i ägarklassen, ingen dold lazy loading |
+| DB-drivrutin | PyMySQL (eller MariaDB Connector/Python om wheel för 3.15 finns) | PyMySQL är ren Python och fungerar direkt på nya versioner |
+| 3D-rendering | three.js (WebGL2) | Frustum culling, `InstancedMesh`, LOD, raycasting och glTF-laddare färdigt |
+| Minimap | Leaflet med `CRS.Simple` | Färdig tile-visning med zoomnivåer |
+| Live-uppdateringar | Server-Sent Events | Enkel push från Flask när inställningar ändras |
+| Miljö | Docker + docker compose, Makefile | Samma upplägg som `pandaria_548_docker` |
+
+SQLAlchemy Core (utan ORM) är en möjlig mellanväg om poolhanteringen blir besvärlig, men börjar inte som standard.
+
+## Katalogstruktur
+
+Katalogerna grupperas efter ansvar, inte efter teknisk typ. Den som ska ändra hur NPC-spawns sparas letar i `app/spawns/creatures/`; den som ska ändra hur BLP läses letar i `libs/blp/`.
+
+```text
+AlphaMapsEdit/
+├── Makefile
+├── docker-compose.yml
+├── .env.example
+├── docker/                  # en Dockerfile per tjänst, nginx.conf
+├── sql/
+│   └── settings/            # 001_schema.sql, 002_defaults.sql ...
+├── libs/                    # delade bibliotek, vet inget om Flask/DB
+│   ├── mpq/
+│   ├── dbc/
+│   ├── blp/
+│   ├── wdt/                 # alpha-WDT med inbäddade ADT
+│   ├── wmo/                 # v14
+│   ├── mdx/                 # alphans modellformat
+│   └── gltf/                # skrivare för glTF/GLB
+├── extractor/               # CLI-pipeline
+│   ├── main.py
+│   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
+├── app/                     # Flask
+│   ├── main.py
+│   ├── bootstrap/           # uppstart, DB-kontroller, migreringar
+│   ├── database/            # pool och frågehjälpare
+│   ├── settings/            # ägare av inställningar + SSE
+│   ├── world/               # tile-manifest, höjdfrågor
+│   └── spawns/
+│       ├── creatures/       # ägare av creature-spawns
+│       └── gameobjects/     # ägare av GO-spawns
+├── web/                     # klientens JS
+│   ├── main.js
+│   ├── renderer/
+│   ├── streaming/           # prioritering, buffringsringar
+│   ├── camera/
+│   └── minimap/
+├── tests/                   # speglar libs/, extractor/, app/
+└── cache/                   # genereras av extractorn (volym, ej i git)
+```
+
+Spelets datafiler (MPQ) monteras som en skrivskyddad volym och ligger aldrig i repot eller i en image.
+
+## Dataflöde
+
+&#91;embedded content: dataflöde · förberedelse och arbete\]
+
+Extractorn bakar speldatan till `cache/` innan arbetet börjar. Under arbetet hämtar webbläsaren allt statiskt från nginx och pratar bara med Flask om det som ändras: spawns och inställningar.
+
+## Delade bibliotek och 0.5.3-formaten
+
+Regeln för `libs/`: ett bibliotek tar emot bytes och returnerar enkel data (dataclasses, listor, numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökvägar. Då kan extractor, app och tester använda samma kod, och varje bibliotek kan testas för sig.
+
+0.5.3 skiljer sig mycket från MoP (5.4.8). Från PyPandariaEmu återanvänds främst idéer och struktur, inte kod rakt av.
+
+| Bibliotek | 0.5.3 | MoP 5.4.8 (PyPandariaEmu) | Återanvändning |
+| --- | --- | --- | --- |
+| `mpq` | Äldre, enklare MPQ; många filer ligger som en fil per arkiv (t.ex. `*.wdt.MPQ`) | Nyare MPQ-versioner med utökade tabeller | Delvis: grundläsning, hash och dekomprimering |
+| `dbc` | WDBC | WDBC/WDB2 med andra fält | Hög: läsaren, nya fältdefinitioner |
+| `blp` | BLP1 | BLP2 | Låg: nytt avkodningsflöde |
+| `wdt` | Monolitisk WDT med inbäddade ADT/MCNK | Separata ADT-filer | Låg: chunkläsning kan återanvändas |
+| `wmo` | v14 | v17 | Låg |
+| `mdx` | MDX (Warcraft 3-släkt) | M2 | Ingen |
+
+Innan `dbc` byggs: kontrollera om alpha-core redan har DBC-datan i en egen databas (`alpha_dbc`). Då kan editorn läsa uppslag därifrån och `dbc` behövs bara för det som saknas.
+
+## Förextrahering
+
+Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren öppnas. Resultatet hamnar i `cache/` och serveras statiskt av nginx.
+
+| Data | Bakas till | Vinst |
+| --- | --- | --- |
+| Texturer (BLP1) | PNG (ev. WebP för storleken) | Webbläsaren kan läsa dem |
+| Modeller (MDX) och byggnader (WMO v14) | glTF/GLB | three.js laddar dem direkt; kan öppnas i Blender för felsökning |
+| Terräng | Binära vertex-, normal- och indexbuffrar per chunk | Laddas rakt in på GPU:n, ingen beräkning i klienten |
+| Terrängens texturlager | Alphamaps per chunk + en färdig sammansatt textur för långt håll | Billig LOD |
+| Doodad- och WMO-placeringar | Manifest per tile (JSON) | Klienten vet direkt vad som ska hämtas |
+| Höjddata | Kompakt höjdkarta per tile | Snabb markhöjd vid placering av spawns, även i Flask |
+| DBC-uppslag | JSON (displayId → modell, namn m.m.) | Inga DBC-frågor under arbete |
+| Minimap | PNG-tilepyramid | Se Minimap |
+
+Allt komprimeras i förväg (gzip/brotli) så att nginx skickar filerna utan att komprimera i farten. Sökvägarna innehåller en versionshash från extractorn, så att webbläsaren kan cacha i princip för evigt.
+
+Spawns förextraheras **inte**, eftersom de ändras. De hämtas per tile-område via Flask med index på `(map, position_x, position_y)`.
+
+Extractorn är inkrementell: varje steg hoppar över filer vars källa och stegversion inte har ändrats.
+
+## Streaming i 3D-världen
+
+Klienten startar i Goldshire med Dashboard-exemplets standardinställningar och laddar det som är framför kameran först. Terräng, byggnader, doodads och spawns följer samma prioritering.
+
+Tre zoner runt kameran:
+
+| Zon | Innehåll | Tillstånd |
+| --- | --- | --- |
+| 1. Ritbuffer | Det som syns i kamerans synfält inom ritavståndet | Laddat och ritas |
+| 2. Förladdningsring | En cirkel runt kameran ut till förladdningsradien | Laddat, ritas inte |
+| 3. Utkastningsradie | Allt utanför en radie som är större än förladdningsradien | Släpps från minnet |
+
+Utkastningsradien är större än förladdningsradien (hysteres), så att tiles inte laddas och släpps om och om igen när kameran står på en gräns.
+
+Laddkön sorteras efter avstånd viktat med vinkeln mot kamerans riktning: nära och framför först, nära och bakom sedan, långt bort sist. Kön räknas om när kameran flyttats eller vridits mer än en tröskel, inte varje bildruta. Antalet samtidiga hämtningar är begränsat.
+
+Radier, trösklar och antal samtidiga hämtningar är inställningar i databasen och kan ändras live.
+
+### Standardinställningar från Dashboard-exemplet
+
+Följande värden hämtas från Dashboard-exemplet i PyPandariaEmu och blir startvärden i inställningsdatabasen. Alla kan ändras live.
+
+- Kamerans hastighet
+- LOD-nivåer och avstånd
+- Dimmans avstånd
+- Spawnavstånd: hur långt bort saker laddas in
+- Visningssätt för spawns: markör eller modell med textur
+- Vad som laddas: GO, NPC och doodads, var för sig eller samtidigt
+
+## Minimap
+
+Minimappen är till för orientering och byggs som en tilepyramid, likt Google Maps.
+
+- **Nivå 0:** originaltiles, en per ADT, sparade som PNG.
+- **Nivå 1 och uppåt:** 2×2 tiles slås ihop och skalas ned till en, tills hela kartan ryms i en tile.
+- **Visning:** Leaflet med `CRS.Simple`, så inget eget kartsystem behöver skrivas.
+- **Koordinater:** samma världskoordinater som 3D-vyn, så att ett klick på kartan kan flytta 3D-kameran (eller tvärtom) när UI:t bestäms.
+
+Samma tiles kan återanvändas som marktextur för avlägsen terräng i 3D-vyn, vilket ger en billig LOD.
+
+Minimap-tilesen i 0.5.3-klienten måste extraheras och sättas ihop till en sammanhängande karta innan pyramiden byggs. Det görs i extractorns minimap-steg.
+
+### Placering i gränssnittet
+
+- **Normalläge:** en liten kvadratisk minimap i övre högra hörnet, minimalistisk, likt spelets men kvadratisk. Den följer kameran och visar kamerans position och riktning.
+- **Fullbild:** tangenten `M` växlar mellan liten minimap och fullbildskarta. Ett nytt tryck på `M` (eller `Esc`) går tillbaka.
+- Båda lägena använder samma tilepyramid; den lilla kartan visar en närmare zoomnivå, fullbild tillåter fri zoom och panorering.
+- Storlek, zoomnivå och snabbtangent är inställningar i databasen.
+
+## Databaser, inställningar och uppstart
+
+### Databaser
+
+| Databas | Ägare | Editorns åtkomst |
+| --- | --- | --- |
+| alpha-cores världsdatabas | alpha-core | Läs; skriv endast via spawn-ägarna |
+| alpha-cores DBC-databas (om den finns) | alpha-core | Endast läs |
+| AlphaMapsEdit-inställningar | AlphaMapsEdit | Läs och skriv via `settings/` |
+
+### Inställningar
+
+- `.env` innehåller bara det som måste finnas innan databasen nås: DB-värd, port, användare, lösenord, databasnamn och sökväg till speldatan.
+- Allt annat ligger i inställningsdatabasen. Varje inställning har en kolumn som anger om den kan ändras live eller kräver omstart.
+- När en live-inställning ändras skickar Flask en händelse via Server-Sent Events (”settings changed, version N”). Klienten hämtar om och tillämpar utan sidomladdning.
+
+### Uppstart
+
+1. Läs `.env`.
+2. Kontrollera anslutning till MariaDB.
+3. Saknas inställningsdatabasen: skapa den och kör SQL-filerna i `sql/settings/` i nummerordning.
+4. Finns den: kör bara de filer som är nyare än versionen i `schema_version`.
+5. Kontrollera alpha-cores databaser. Saknas de startar editorn ändå, i läget ”väntar på alpha-core” med tydlig status, och kopplar upp sig när de finns. Editorn skapar inte alpha-cores databaser.
+6. Kontrollera att `cache/` är färdigextraherad; annars visas status och `make extract` föreslås.
+
+### Ändringslogg
+
+Varje ändring som en spawn-ägare gör loggas även i editorns egen databas. Loggen kan exporteras som en SQL-patch. Det skyddar arbetet om alpha-cores egna DB-uppdateringar skriver över tabellerna, och gör ändringar delbara. alpha-core läser spawns vid uppstart, så ändringar syns i spelet först efter omstart eller omladdning av emulatorn.
+
+## Faser
+
+Varje delsteg ska ge något som går att köra och se.
+
+1. **Steg 1 – Miljön**
+   1. Katalogstruktur, Makefile, docker-compose (nginx, app, extractor) efter mönster från `pandaria_548_docker`.
+   2. `database/`-modul, uppstartskontroller och migreringar för inställningsdatabasen.
+   3. Inställningsägaren med SSE och en tom sida som visar status för databaser och cache.
+2. **Steg 2 – Format och extractor**
+   1. Undersök 0.5.3-klientens filer och alpha-cores databaser (finns `alpha_dbc`?).
+   2. `libs/mpq` och `libs/dbc`, med tester mot riktiga filer.
+   3. `libs/blp` och extractorsteget för texturer till PNG.
+   4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor.
+   5. Minimap-pyramiden.
+   6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget.
+3. **Steg 3 – 3D-världen**
+   1. Terräng och kamera i Goldshire med streaming och buffringsringar.
+   2. WMO-byggnader.
+   3. MDX-doodads (träd, staket), instansierade.
+   4. NPC och GO som enkla markörer från databasen. Riktiga animerade modeller är ett senare steg.
+
+## Beslut och öppna frågor
+
+### Beslut
+
+| Fråga | Beslut |
+| --- | --- |
+| UI för minimap och 3D | 3D-vyn fyller sidan; liten kvadratisk minimap uppe till höger, `M` växlar till fullbild (se Minimap) |
+| Editeringsverktyg | Sparas tills gränssnittet är på plats |
+| alpha-cores DBC-databas | Innehåller mycket men inte allt; undersöks närmare i steg 2 |
+| Minimap-tiles i 0.5.3 | Måste extraheras och sättas ihop innan de renderas |
+| Återanvändning från Dashboard-exemplet | Kamerahastighet, LOD, dimavstånd, spawnavstånd, markör eller textur, och vad som laddas (GO, NPC, doodads) blir standardinställningar (se Streaming) |
+| Mönster från `pandaria_548_docker` | Katalogstrukturen och framför allt Makefile tas över |
+| Omladdning av spawns | alpha-core saknar stöd; editorn ska själv ladda om så mycket som möjligt utan omstart. Ändringar i spelet kräver fortfarande omstart av alpha-core |
+
+### Kvar att besvara
+
+- [ ] Finns wheels för Python 3.15 för alla beroenden (DB-drivrutin, numpy, Pillow)? Kontrolleras i steg 1 när Docker-imagen byggs.

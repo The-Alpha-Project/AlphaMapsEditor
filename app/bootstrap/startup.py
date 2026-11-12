@@ -1,0 +1,72 @@
+#!/usr/bin/env python3.15
+# -*- coding: utf-8 -*-
+"""bootstrap(): build every long-lived object and run the startup checks.
+
+Startup order (docs/AlphaMapsEdit_PROMPT.md, section 5):
+  1. .env has already been read by load_config().
+  2. Check the connection to MariaDB.
+  3./4. Create the settings database if missing; apply new migrations.
+  5. Check alpha-core's databases. If missing, keep running in
+     "waiting for alpha-core" mode; the monitor re-checks on a timer.
+  6. Check that cache/ is extracted.
+
+Nothing here fails the start if the database is down: the app comes up,
+shows the problem on the status page and keeps retrying.
+"""
+
+import logging
+from dataclasses import dataclass
+
+from app.config import AppConfig
+from app.database.pool import ConnectionPool
+from app.events.hub import EventHub
+from app.settings.owner import SettingsOwner
+from app.settings.watcher import SettingsVersionWatcher
+from app.status.board import StatusBoard
+from app.status.monitor import StatusMonitor
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Services:
+    """Everything the routes need. Built once per process."""
+
+    config: AppConfig
+    hub: EventHub
+    settings: SettingsOwner
+    status_board: StatusBoard
+    status_monitor: StatusMonitor
+    settings_watcher: SettingsVersionWatcher
+
+
+def bootstrap(config: AppConfig) -> Services:
+    hub = EventHub()
+
+    # One pool without a default database (server checks, migrations, alpha-core
+    # lookups by schema name) and one bound to the settings database.
+    server_pool = ConnectionPool(config.database, database=None, max_size=4)
+    settings_pool = ConnectionPool(config.database, database=config.database.settings_database)
+
+    settings = SettingsOwner(settings_pool)
+    status_board = StatusBoard(hub)
+    status_monitor = StatusMonitor(config, server_pool, settings, status_board)
+    settings_watcher = SettingsVersionWatcher(settings, hub)
+
+    # Steps 2-6 once, synchronously, so the first page load already has a status.
+    status_monitor.check_once()
+    settings_watcher.poll_once()
+    mode = status_board.current()[1].mode
+    log.info("startup checks done, mode: %s", mode)
+
+    status_monitor.start()
+    settings_watcher.start()
+
+    return Services(
+        config=config,
+        hub=hub,
+        settings=settings,
+        status_board=status_board,
+        status_monitor=status_monitor,
+        settings_watcher=settings_watcher,
+    )
