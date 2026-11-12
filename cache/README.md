@@ -24,7 +24,7 @@ cache/
 ├── models/v2/
 │   ├── index.json               alla modeller: sökväg → typ, källnamn och varningar
 │   └── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
-├── placements/v1/
+├── placements/v2/
 │   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor)
 ├── wmo_minimaps/v1/             index.json och <wmo-sökväg>/<grupp>.png, en bild per WMO-grupp
 ├── wdl/v1/                      <karta>/<rad>_<kol>.glb (terräng på långt håll) och tiles.json

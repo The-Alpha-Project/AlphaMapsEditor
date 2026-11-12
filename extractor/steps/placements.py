@@ -7,7 +7,8 @@
 Output under cache/placements/v<VERSION>/:
 
     <map>/<row>_<col>.json   {"wmos": [...], "doodads": [...]} for tiles that place anything
-    <map>/global.json        the single WMO of a WMO-only map (dungeons)
+    <map>/global.json        the single WMO of a WMO-only map (dungeons), placed at offset 0
+                             (libs/wdt/placement.py: the client's rule for global MODF)
     <map>/tiles.json         which tiles have a manifest
 
 Each placement:
@@ -39,11 +40,11 @@ from extractor.state import STATE_FILE, StepState, source_fingerprint
 from extractor.step import StepResult
 from libs.gltf.axes import quaternion_from_matrix, rotation_to_gltf, to_gltf
 from libs.mpq.game_data import GameData
-from libs.wdt.placement import DoodadPlacement, WmoPlacement, placement_matrix
+from libs.wdt.placement import GLOBAL_OFFSET, TILE_OFFSET, DoodadPlacement, WmoPlacement, placement_matrix
 from libs.wdt.wdt import WdtFile
 
 STEP = "placements"
-VERSION = 1
+VERSION = 2  # 2: the global WMO of a dungeon sits at offset 0, not the map centre
 BATCH = 8
 INDEX = "tiles.json"
 GLOBAL = "global.json"
@@ -109,12 +110,15 @@ def _write_global(
         tiles = [(entry.row, entry.col) for entry in wdt.tiles()]
         global_wmo = wdt.global_wmo
     if global_wmo is not None:
-        write_served(output_dir / key / GLOBAL, _json({"wmos": [wmo_entry(global_wmo, game.exists)]}))
+        entry = wmo_entry(global_wmo, game.exists, GLOBAL_OFFSET)
+        write_served(output_dir / key / GLOBAL, _json({"wmos": [entry]}))
     return tiles, global_wmo is not None
 
 
-def wmo_entry(placement: WmoPlacement, exists: Callable[[str], bool]) -> dict[str, object]:
-    entry = _transform(placement, placement.model, exists)
+def wmo_entry(
+    placement: WmoPlacement, exists: Callable[[str], bool], offset: float = TILE_OFFSET
+) -> dict[str, object]:
+    entry = _transform(placement, placement.model, exists, offset)
     entry.update(
         {"doodad_set": placement.doodad_set, "name_set": placement.name_set, "flags": placement.flags}
     )
@@ -128,9 +132,12 @@ def doodad_entry(placement: DoodadPlacement, exists: Callable[[str], bool]) -> d
 
 
 def _transform(
-    placement: DoodadPlacement | WmoPlacement, source: str, exists: Callable[[str], bool]
+    placement: DoodadPlacement | WmoPlacement,
+    source: str,
+    exists: Callable[[str], bool],
+    offset: float = TILE_OFFSET,
 ) -> dict[str, object]:
-    matrix = placement_matrix(placement)
+    matrix = placement_matrix(placement, offset)
     rotation = matrix[:3, :3] / placement.scale
     world = matrix[:3, 3]
     translation = to_gltf(world.reshape(1, 3))[0]

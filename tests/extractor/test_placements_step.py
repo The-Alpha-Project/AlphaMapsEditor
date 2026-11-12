@@ -24,6 +24,9 @@ def test_tiles_global_and_rerun(game_data: GameData, tmp_path: Path) -> None:
     assert wmo["model"] == "world/wmo/dungeon/kl_blackfathom/blackfathom_instance.glb" and wmo["exists"]
     np.testing.assert_allclose(wmo["translation"], to_gltf(np.array([wmo["world"]]))[0], atol=1e-3)
     assert abs(np.linalg.norm(wmo["rotation"]) - 1) < 1e-6
+    # A dungeon's global WMO sits at offset 0: its MODF position is (0, 0, 0), so the WMO's origin is the
+    # world's origin, where Blackfathom's spawns are (x -852..-178), not at the map centre (17066).
+    np.testing.assert_allclose(wmo["world"], [0.0, 0.0, 0.0], atol=1e-3)
 
     kraul = json.loads((output / "razorfenkraulinstance/tiles.json").read_text())
     row, col = kraul["tiles"][0]

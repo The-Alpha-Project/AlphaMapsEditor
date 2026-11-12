@@ -4,13 +4,19 @@
 
     parse_doodads(data, names) -> list[DoodadPlacement]     MDDF, 36 bytes each
     parse_wmos(data, names) -> list[WmoPlacement]           MODF, 64 bytes each
-    placement_matrix(placement) -> (4, 4) float64           model space -> world, game axes
+    placement_matrix(placement, offset) -> (4, 4) float64   model space -> world, game axes
 
 Positions in MDDF/MODF are not world coordinates: the file stores
-(X, Y, Z) with Y up, measured from the map's corner. In the world
-(x north, y west, z up):
+(X, Y, Z) with Y up. In the world (x north, y west, z up):
 
-    x = X_MAX - Z,   y = X_MAX - X,   z = Y
+    x = offset - Z,   y = offset - X,   z = Y
+
+with offset = TILE_OFFSET (17066.67, the map's centre) for placements in a
+tile, and GLOBAL_OFFSET (0) for the global WMO of a WMO-only map (dungeon).
+That is the client's own rule (CMap::CreateMapObjDef adds the caller's
+position: CMapChunk passes (17066.666, 17066.666, 0), the global MODF
+(0, 0, 0)). Verified: with offset 0 every creature spawn of Blackfathom,
+Wailing Caverns and Uldaman lies inside its instance WMO, with 17066 none.
 
 Rotations are degrees (a, b, c); the model is rotated about its own x by
 c, then y by a, then z by b + 180, then moved into place. Doodad scale is
@@ -91,24 +97,32 @@ def parse_wmos(data: bytes, names: list[str]) -> list[WmoPlacement]:
     return placements
 
 
-def world_position(stored: tuple[float, float, float]) -> tuple[float, float, float]:
-    return X_MAX - stored[2], X_MAX - stored[0], stored[1]
+TILE_OFFSET = X_MAX
+GLOBAL_OFFSET = 0.0
 
 
-def placement_matrix(placement: DoodadPlacement | WmoPlacement) -> np.ndarray:
+def world_position(
+    stored: tuple[float, float, float], offset: float = TILE_OFFSET
+) -> tuple[float, float, float]:
+    return offset - stored[2], offset - stored[0], stored[1]
+
+
+def placement_matrix(placement: DoodadPlacement | WmoPlacement, offset: float = TILE_OFFSET) -> np.ndarray:
     """Model space (game axes) -> world (game axes), as a 4 x 4 matrix."""
     a, b, c = (math.radians(value) for value in placement.rotation)
     rotation = _rotate_z(b + math.pi) @ _rotate_y(a) @ _rotate_x(c)
     matrix = np.eye(4)
     matrix[:3, :3] = rotation * placement.scale
-    matrix[:3, 3] = world_position(placement.position)
+    matrix[:3, 3] = world_position(placement.position, offset)
     return matrix
 
 
-def world_bounds(placement: WmoPlacement) -> tuple[np.ndarray, np.ndarray]:
+def world_bounds(placement: WmoPlacement, offset: float = TILE_OFFSET) -> tuple[np.ndarray, np.ndarray]:
     """The stored extents as world (min, max) corners, game axes."""
-    low = np.array(world_position((placement.extents[3], placement.extents[1], placement.extents[5])))
-    high = np.array(world_position((placement.extents[0], placement.extents[4], placement.extents[2])))
+    low = np.array(world_position((placement.extents[3], placement.extents[1], placement.extents[5]), offset))
+    high = np.array(
+        world_position((placement.extents[0], placement.extents[4], placement.extents[2]), offset)
+    )
     return low, high
 
 
