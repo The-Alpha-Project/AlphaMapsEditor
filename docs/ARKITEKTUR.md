@@ -93,12 +93,14 @@ AlphaMapsEdit/
 │   ├── mpq/
 │   ├── dbc/
 │   ├── blp/
-│   ├── wdt/                 # alpha-WDT med inbäddade ADT
+│   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
+│   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas och layout
 │   ├── wmo/                 # v14
 │   ├── mdx/                 # alphans modellformat
 │   └── gltf/                # skrivare för glTF/GLB
 ├── extractor/               # CLI-pipeline
 │   ├── main.py
+│   ├── pool.py              # processpool, en GameData per process
 │   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
 ├── app/                     # Flask
 │   ├── main.py
@@ -147,7 +149,7 @@ Regeln för `libs/`: ett bibliotek tar emot bytes och returnerar enkel data (dat
 | `mpq` | MPQ v0 med zlib; åtta basarkiv med krypterad listfile, plus en fil per arkiv (t.ex. `*.wdt.MPQ`) utan listfile | Nyare MPQ-versioner med utökade tabeller | Delvis: grundläsning, hash och dekomprimering |
 | `dbc` | WDBC | WDBC/WDB2 med andra fält | Hög: läsaren, nya fältdefinitioner |
 | `blp` | BLP2 (palett och DXT1/3/5) | BLP2 | Medel: samma format, men alfavarianterna måste verifieras |
-| `wdt` | Monolitisk WDT (MVER 18) med inbäddade ADT/MCNK | Separata ADT-filer | Låg: chunkläsning kan återanvändas |
+| `wdt` | Monolitisk WDT (MVER 18) med inbäddade ADT/MCNK; normaler lagrade som (−y, z, −x) | Separata ADT-filer | Låg: idén med splat-atlas (16×16 block om 66×66) från Dashboard-exemplet |
 | `wmo` | v14 | v17 | Låg |
 | `mdx` | MDX (`MDLX`, VERS 1300, Warcraft 3-släkt) | M2 | Ingen |
 
@@ -155,7 +157,9 @@ Detaljerna om filerna, `alpha_dbc` och spawn-tabellerna står i [FORMAT_053.md](
 
 **Speldata-ägaren.** `libs/mpq/game_data.py` (`GameData`) är den enda vägen till spelets filer. Den svarar på ”ge mig fil X” oavsett om filen ligger i ett basarkiv (hittad via listfile), i ett enskilt `<namn>.MPQ` på disk (där filen bara heter `Azeroth.wdt`), eller som lös fil (`md5translate.txt`). Katalogträdet matchas skiftlägesokänsligt, som på Windows. Filer läses med slumpvis åtkomst: bara de sektorer som en läsning berör packas upp.
 
-**WDT läses per tile.** En kontinents WDT är ungefär 750 MB okomprimerat och läses aldrig in hel. Parsern hoppar till en tile via `MAIN`-offseten och läser bara den tilens chunkar, med begränsade loopar och assertions på chunk-taggar och storlekar.
+**WDT läses per tile.** En kontinents WDT är ungefär 750 MB okomprimerat och läses aldrig in hel. Parsern hoppar till en tile via `MAIN`-offseten och läser bara den tilens chunkar, med begränsade loopar och kontroller av chunk-taggar och storlekar. `WdtFile` tar vad som helst med `size` och `read(offset, längd)`, så den läser direkt ur MPQ-filen.
+
+**Koordinater.** Världsaxlarna är databasens: x norrut, y västerut, z uppåt (högerhänt). `libs/wdt/geometry.py` är den enda platsen som vet hur tile, chunk och punkt ligger i världen. three.js-axlarna (x österut, y uppåt, z söderut) är en ren rotation av dem: (x, y, z)₃ = (−y, z, −x). Klienten roterar därför en grupp och behöver aldrig spegla eller vända trianglarnas ordning.
 
 ## Förextrahering
 
@@ -165,20 +169,24 @@ Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren �
 | --- | --- | --- |
 | Texturer (BLP2) | PNG (ev. WebP för storleken) | Webbläsaren kan läsa dem. Möjlig senare optimering: lämna DXT-texturerna komprimerade och ladda dem direkt till GPU:n (`WEBGL_compressed_texture_s3tc`), vilket sparar avkodning och minne |
 | Modeller (MDX) och byggnader (WMO v14) | glTF/GLB | three.js laddar dem direkt; kan öppnas i Blender för felsökning |
-| Terräng | Binära vertex-, normal- och indexbuffrar per chunk | Laddas rakt in på GPU:n, ingen beräkning i klienten |
-| Terrängens texturlager | Alphamaps per chunk + en färdig sammansatt textur för långt håll | Billig LOD |
+| Terräng | En binär fil per tile med positions-, normal-, lager- och indexbuffrar; chunkarna ligger efter varandra i den | Laddas rakt in på GPU:n, ingen beräkning i klienten |
+| Terrängens texturlager | Alfakartor per chunk i en atlas per tile (PNG), skuggkarta i en egen atlas, texturlista per tile (JSON). Långt håll: minimap-tiles (steg 2.5) | Billig LOD |
 | Doodad- och WMO-placeringar | Manifest per tile (JSON) | Klienten vet direkt vad som ska hämtas |
 | Höjddata | Kompakt höjdkarta per tile | Snabb markhöjd vid placering av spawns, även i Flask |
 | DBC-uppslag som saknas i `alpha_dbc` | JSON (t.ex. `CreatureModelData`: modell-id → `.mdx`) | Se Uppslag nedan |
 | Minimap | PNG-tilepyramid | Se Minimap |
 
-Allt komprimeras i förväg (gzip/brotli) så att nginx skickar filerna utan att komprimera i farten. Sökvägarna innehåller en versionshash från extractorn, så att webbläsaren kan cacha i princip för evigt.
+Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar filerna utan att komprimera i farten. PNG är redan komprimerat, och gzip eller brotli vinner bara ungefär 1 % på det. Brotli körs med kvalitet 11 upp till 256 KB och kvalitet 9 över det: för en terrängmesh på 1,1 MB tar kvalitet 11 2,5 s (341 KB) och kvalitet 9 0,05 s (421 KB).
+
+**Terrängen i cache.** `cache/terrain/v1/` innehåller `layout.bin` (texturkoordinater och atlaskoordinater, samma för alla tiles), `maps.json` och per karta `tiles.json` samt fem filer per tile: `.mesh`, `.json`, `.alpha.png`, `.shadow.png` och `.height`. Formaten beskrivs i `libs/terrain/`. Appen läser `.height` för markhöjden, med samma triangelindelning som den ritade terrängen. Tile-JSON:en anger texturerna som sökvägar under texturstegets katalog, så terrängsteget beror inte på texturstegets version.
+
+Varje steg skriver under `cache/<steg>/v<stegversion>/`, till exempel `cache/textures/v1/creature/kobold/koboldskinnormal.png` med sökvägen i gemener och `/`. Det finns ingen hash per fil. När ett stegs utdata ändras höjs stegversionen, och då byts sökvägen, så webbläsaren kan cacha filerna för alltid. `manifest.json` (no-cache) anger varje stegs version och sökväg och listar källfiler som hoppats över.
 
 **Uppslag.** Appen har en enda ägare för alla uppslag (displayId → modell, modell → sökväg osv.). Den läser från `alpha_dbc` där tabellen finns och från extractorns JSON för resten. Ingen annan kod vet varifrån svaret kommer.
 
 Spawns förextraheras **inte**, eftersom de ändras. De hämtas per tile-område via Flask: frågan använder alpha-cores index på karta och filtrerar x/y utan index (se Beslut).
 
-Extractorn är inkrementell: varje steg hoppar över filer vars källa och stegversion inte har ändrats.
+Extractorn är inkrementell. Varje steg gör bara om filer vars källarkiv, stegversion eller parametrar har ändrats, till exempel PNG-nivån. Antalet processer och PNG-nivån är inställningar (`extract.workers`, `extract.png_compress_level`) som gäller från nästa körning.
 
 ## Streaming i 3D-världen
 
@@ -270,11 +278,12 @@ Varje delsteg ska ge något som går att köra och se.
    1. Undersök 0.5.3-klientens filer och alpha-cores databaser (finns `alpha_dbc`?).
    2. `libs/mpq` och `libs/dbc`, med tester mot riktiga filer.
    3. `libs/blp` och extractorsteget för texturer till PNG.
-   4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor.
+   4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor (klart).
    5. Minimap-pyramiden.
    6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget.
    7. Senare: `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
    8. Senare: `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
+   9. Förslag: vätska (`MCLQ`: hav, flod, magma) som eget delsteg. Formatet finns i varje MCNK men tolkas inte än.
 3. **Steg 3 – 3D-världen**
    1. Terräng och kamera i Goldshire med streaming och buffringsringar.
    2. WMO-byggnader.

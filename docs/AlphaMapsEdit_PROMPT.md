@@ -203,7 +203,7 @@ Allt som inte ändras under arbete bakas av extractorn till `cache/` och servera
 | DBC-uppslag som saknas i alpha-cores DBC-databas | JSON |
 | Minimap | Tiles extraheras, sätts ihop och byggs till en PNG-tilepyramid |
 
-- Förkomprimera allt. Lägg en versionshash i sökvägarna.
+- Förkomprimera allt utom PNG. Lägg stegversionen i sökvägarna: `cache/<steg>/v<stegversion>/...` (beslut i steg 2.3).
 - Extractorn är **inkrementell**: varje steg hoppar över filer vars källa och stegversion inte ändrats.
 - Spawns förextraheras **inte**; de hämtas per tile-område via Flask med index på kartid och x/y-position.
 

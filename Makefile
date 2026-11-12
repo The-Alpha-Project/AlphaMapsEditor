@@ -42,6 +42,7 @@ help:
 	@echo ""
 	@echo "=== Data ==="
 	@echo "  make extract        - Bake game data from WOW_DATA_PATH into cache/"
+	@echo "                       EXTRACT_ARGS=\"--workers 8 --png-level 1\" overrides the settings"
 	@echo "  make clean-cache    - Delete everything in cache/"
 	@echo ""
 	@echo "=== Development ==="
@@ -104,7 +105,7 @@ db-migrate: env
 # --- Data ---
 extract: env
 	mkdir -p cache
-	$(TOOLS_RUN) $(PYTHON) -m extractor.main
+	$(TOOLS_RUN) $(PYTHON) -m extractor.main $(EXTRACT_ARGS)
 
 clean-cache:
 	@echo "Deleting cache/ contents..."

@@ -33,7 +33,7 @@ Katalognamnen på disk stämmer inte alltid med namnen i datan. Till exempel lig
 | MPQ | v0, 32-byte huvud, sektorer om 4096 byte, bara zlib | `libs/mpq` | Klart och testat |
 | DBC | WDBC i alla 109 filer | `libs/dbc` | Klart och testat |
 | BLP | **BLP2**, inte BLP1 (palett och DXT) | `libs/blp` | Klart och testat |
-| WDT | MVER 18, monolitisk med inbäddade tiles | `libs/wdt` | Steg 2.4 |
+| WDT | MVER 18, monolitisk med inbäddade tiles | `libs/wdt` | Klart och testat |
 | WDL | MVER 18, `MAOF` och `MARE` | `libs/wdl` | Senare |
 | WMO | v14, rot och grupper i en enda fil | `libs/wmo` | Steg 2.6 |
 | MDX | `MDLX`, VERS 1300 i alla 5 545 filer | `libs/mdx` | Steg 2.6 |
@@ -95,7 +95,20 @@ Den vanligaste storleken är 256×256 (10 591 texturer), sedan 128×64 och 128×
 
 För palettbilder bestäms alfaplanet alltså bara av alfadjupet. Alfakodningen (2, 4 eller 8) är metadata utan betydelse. Paletten är BGRA, men dess fjärde byte är inte alfa. Alla bilders mått är jämnt delbara med 4.
 
-**En fil är tom.** `textures\BakedNpcTextures\311d11f14f5c9fecc06482cee0226e24.blp` har ett DXT1-huvud på 256×256 men inga mip-nivåer, så avkodaren ger fel på den. Mappen `BakedNpcTextures` finns alltså redan i 0.5.3, vilket är användbart när humanoida NPC ska få riktiga texturer.
+**En fil är tom.** `textures\BakedNpcTextures\311d11f14f5c9fecc06482cee0226e24.blp` har ett DXT1-huvud på 256×256 men inga mip-nivåer, så avkodaren ger fel på den. Mappen `BakedNpcTextures` finns alltså redan i 0.5.3, och den tomma filen används inte av någon NPC.
+
+**Bakade NPC-texturer.** `CreatureDisplayInfoExtra` (fält 18, `BakeName`) pekar på en fil i `textures\BakedNpcTextures\`:
+
+- 2 181 av 2 182 rader har ett namn, och alla de filerna finns. Flera rader delar samma fil: 2 152 olika filer används, och 23 av de 2 175 i mappen används inte.
+- Alla är 256×256, går att avkoda och innehåller den färdiga karaktärstexturen med hud, ansikte och kläder.
+
+Det betyder att humanoida NPC kan få riktiga texturer utan att karaktärstexturer byggs ihop: ta basmodellen för ras och kön och lägg den bakade texturen på den.
+
+Täckningen för humanoida NPC är 100 %:
+
+- **Displayer:** 2 153 av 2 157 humanoida displayer har en användbar bakad textur. De 4 som saknas pekar på en `CreatureDisplayInfoExtra`-rad som inte finns, och de används inte av någon mall.
+- **Mallar:** alla 2 390 humanoida `creature_template` (räknat på `display_id1`).
+- **Spawns:** alla 5 777 humanoida spawns som inte är ignorerade (räknat på `spawn_entry1`).
 
 **Färgexpansion.** DXT-färgerna är RGB565. `libs/blp` expanderar dem med bitreplikering (31 → 255), som en GPU gör. Pillow skiftar bara (31 → 248), så vitt blir något grått. Testerna jämför mot Pillow med `ColorExpansion.SHIFT`, som ger exakt samma pixlar.
 
@@ -106,26 +119,52 @@ För palettbilder bestäms alfaplanet alltså bara av alfadjupet. Alfakodningen 
 ### WDT
 
 - **Storlek.** `Azeroth.wdt` är 752 MB okomprimerat (300 MB i arkivet), med 685 använda tiles av 64×64.
-- **Toppnivå i filen:** `MVER` (18), `MPHD`, `MAIN`, `MDNM` och `MONM`.
-  - `MPHD` innehåller offset och storlek för `MDNM` och `MONM`.
-  - `MAIN` har 4 096 poster om 16 byte: tilens offset i filen, storlek, flaggor och utfyllnad. Raden är världens x och kolumnen världens y: `rad = int(32 - x / 533,33)`, `kolumn = int(32 - y / 533,33)`.
-  - `MDNM` och `MONM` är globala listor över doodad- och WMO-namn.
-- **En tile** börjar på offseten i `MAIN` och innehåller:
-  - `MHDR` (64 byte)
-  - `MCIN`: 256 poster med offset och storlek för varje MCNK. Offseten är absolut i filen.
-  - `MTEX`: tilens texturer, NUL-separerade
-  - `MDDF` (36 byte per doodad) och `MODF` (64 byte per WMO)
+- **Toppnivå i filen:** `MVER` (18), `MPHD`, `MAIN`, `MDNM` och `MONM`, och för kartor med en global WMO sedan en `MODF`.
+  - `MPHD` innehåller antal och offset för `MDNM` och `MONM`: (antal, offset till MDNM-huvudet, antal, offset till MONM-huvudet). Antalet är exakt dubbelt så stort som antalet namn i listan, i alla 20 filer (Azeroth: 3 090 och 1 545 doodadnamn).
+  - `MAIN` har 4 096 poster om 16 byte: tilens offset i filen, storlek, flaggor (alltid 0) och utfyllnad. Post `rad * 64 + kolumn`, där `rad = int(32 - x / 533,33)` och `kolumn = int(32 - y / 533,33)`.
+  - `MDNM` och `MONM` är globala listor över doodad- och WMO-namn, NUL-avslutade.
+- **Kartor med terräng:** 9 av 20, totalt 1 872 tiles.
 
-  Storleken i `MAIN` täcker bara huvudet. MCNK-chunkarna följer efter och hittas via `MCIN`. Goldshire-tilen (rad 49, kolumn 31) har 1 252 doodads och 9 WMO.
-- **MCNK** har ett huvud på 128 byte och sedan delarna. Offseten i huvudet räknas från slutet av huvudet:
-  - höjder på offset 0: 145 float utan tagg, först 9×9 yttre och sedan 8×8 inre punkter. De är absoluta, till exempel 69–109 i Goldshire.
-  - normaler: 145 × 3 byte, utan tagg
-  - `MCLY` (16 byte per lager) och `MCRF` (doodad- och WMO-referenser), båda med tagg
-  - alfakartor: 4-bitars, 2 048 byte per extra lager
-  - skuggkarta, och vätska (`MCLQ`) när den finns
+  | Karta | Tiles |
+  | --- | --- |
+  | Kalimdor | 951 |
+  | Azeroth | 685 |
+  | PVPZone02 | 64 |
+  | Kalidar | 56 |
+  | DeadminesInstance | 36 |
+  | Shadowfang, PVPZone01 | 25 var |
+  | RazorfenDowns | 24 |
+  | RazorfenKraulInstance | 6 |
 
-  Fälten som ännu inte är kontrollerade verifieras i steg 2.4.
-- **Läsning.** Parsern läser aldrig hela filen. Den hoppar via `MAIN` till en tile och läser bara den tilens chunkar. En läsning av Goldshire-tilen tar 12 ms, och processen använder som mest 66 MB.
+  De övriga tio har bara en global `MODF` (en WMO som är hela kartan). RazorfenDowns har både tiles och global WMO. UnderMine är helt tom.
+- **En tile** börjar på offseten i `MAIN` med fem chunkar i fast ordning: `MHDR` (64 byte), `MCIN`, `MTEX`, `MDDF` och `MODF`.
+  - Storleken i `MAIN` slutar exakt efter `MODF` i alla 1 872 tiles.
+  - `MHDR` innehåller offseten till de fyra andra, räknade från början av MHDR:s data (fält 0, 1, 3 och 5).
+  - `MCIN`: 256 poster med absolut offset, storlek, flaggor och async-id för varje MCNK. Första MCNK ligger direkt efter `MODF`.
+  - `MTEX`: tilens texturer, NUL-avslutade. Högst 19 per tile, i snitt 4,6; 47 tiles har fler än 12.
+  - `MDDF` (36 byte per doodad) och `MODF` (64 byte per WMO) tolkas i steg 2.6. Goldshire-tilen (rad 49, kolumn 31) har 1 252 doodads och 9 WMO.
+- **MCNK** har ett huvud på 128 byte och sedan delarna. Offseten i huvudet räknas från slutet av huvudet. Bara `MCLY` och `MCRF` har tagg.
+
+  | Del | Offset | Innehåll |
+  | --- | --- | --- |
+  | Höjder | 0 | 145 float32, absoluta: först 9×9 yttre, sedan 8×8 inre punkter |
+  | Normaler | 580 | 145 × 3 int8 och 13 byte utfyllnad. Ordningen är (−y, z, −x) i världsaxlar |
+  | `MCLY` | i huvudet | 16 byte per lager: textur (index i `MTEX`), flaggor (0x100 = har alfakarta), alfaoffset, effekt |
+  | `MCRF` | i huvudet | doodad- och WMO-referenser |
+  | Skugga | i huvudet | 64×64 bitar, minst signifikanta biten först; storlek 0 när den saknas |
+  | Alfa | i huvudet | 64×64 × 4 bitar per lager efter det första, låg nibble först |
+  | Vätska | i huvudet | `MCLQ` utan tagg, 804 byte, när flaggan 0x04 (flod), 0x08 (hav), 0x10 (magma) eller 0x20 (slem) är satt. Pekar på chunkens slut annars |
+
+  Huvudet (128 byte): flaggor, index_x, index_y, radie, antal lager, antal doodadreferenser, offset till höjder, normaler, `MCLY`, `MCRF` och alfa, alfastorlek, offset till skugga, skuggstorlek, area, antal WMO-referenser, hål (u16), utfyllnad (u16), 16 byte lågupplöst texturkarta, 8 byte doodad-flaggor, offset och antal ljudkällor, offset till vätska och 24 byte utfyllnad. Det finns inget positionsfält: chunkens plats följer av tile och index.
+- **Verifierat mot data** (sonderna ligger inte i repot; testerna i `tests/libs/wdt/` täcker samma sak):
+  - Chunk k i `MCIN` har index_x = k % 16 och index_y = k // 16 i alla 1 872 tiles.
+  - Höjden vid Goldshire-teleporten (−9464,1, 72,72) är 56,46 i tilen, mot teleportens z 56,47. Därmed är axlarna bekräftade: index_y och punktrad i går söderut (−x), index_x och kolumn j österut (−y).
+  - Normalerna stämmer med lutningen räknad ur höjderna (mse 0,0005) först efter omordningen (−n2, −n0, n1).
+  - Hålbitarna går `(i // 2) * 4 + j // 2`. Hål vid chunkkanten fortsätter i grannchunken 13 av 24 gånger med den ordningen, och 0 gånger med kolumnvis ordning.
+  - Skugg- och alfakartornas rader går längs i (kontinuitet över chunkkanter). I alfakartorna kommer den låga nibblen först: då är skillnaden mellan pixlar inom och mellan byte lika stor.
+  - 109 579 chunkar har inga lager (oftast havsbotten). 191 663 har hav och 10 131 flod. 718 har hål.
+  - 10 texturer som `MTEX` nämner finns inte i klienten (till exempel `WinterspringSnowSolid.blp` i 44 tiles). Terrängsteget listar dem som varningar.
+- **Läsning.** Parsern läser aldrig hela filen. Den hoppar via `MAIN` till en tile och läser bara den tilens chunkar. Att öppna `Azeroth.wdt` tar 13 ms och att läsa Goldshire-tilen 16 ms. Alla 1 872 tiles läses på 22,6 s i en process.
 
 ### WMO v14
 

@@ -2,7 +2,8 @@
 
 Delade bibliotek för spelets filformat (0.5.3), använda av både extractor och app.
 
-Regel: ett bibliotek tar emot `bytes` och returnerar enkel data (dataclasses, listor,
+Regel: ett bibliotek tar emot `bytes` (eller, för stora filer som WDT, något med
+`size` och `read(offset, längd)`) och returnerar enkel data (dataclasses, listor,
 numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökvägar.
 
 | Katalog | Format |
@@ -10,12 +11,13 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 | `mpq/` | MPQ v0-arkiv och `GameData`, ägaren som hittar en fil oavsett arkiv |
 | `dbc/` | WDBC |
 | `blp/` | BLP2-texturer |
-| `wdt/` | Alpha-WDT med inbäddade ADT/MCNK |
+| `wdt/` | Alpha-WDT med inbäddade ADT/MCNK; `geometry.py` vet var terrängens punkter ligger i världen |
+| `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout |
 | `wmo/` | WMO v14 |
 | `mdx/` | MDX-modeller |
 | `gltf/` | Skrivare för glTF/GLB |
 
-Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`.
+Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`.
 
 `GameData` tar datakatalogen som argument; biblioteket vet inte var den är monterad.
 

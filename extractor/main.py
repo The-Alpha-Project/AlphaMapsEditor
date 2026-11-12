@@ -2,38 +2,85 @@
 # -*- coding: utf-8 -*-
 """Extractor entry point: bakes the 0.5.3 game data into cache/.
 
-    main() -> check_inputs() -> run each step in STEPS order -> write manifest
+    main(argv)
+      -> load_options          settings database, overridden by --workers / --png-level
+      -> check_inputs          game data mounted, cache/ present
+      -> remove manifest       the cache counts as "not extracted" while we work
+      -> each step in STEPS    in order; a step returns a StepResult or raises
+      -> write manifest        only when every step succeeded
 
-Step 1 (environment) only provides the skeleton. The steps themselves
-(textures, terrain, minimap, models, lookups) arrive in step 2, each as a
-module in extractor/steps/ that is added to STEPS by hand, in order.
+Steps (extractor/steps/), added here by hand in order as they are built:
+    textures   BLP2 -> PNG
+    terrain    WDT tiles -> mesh buffers, alpha and shadow atlases, height maps
 
-manifest.json is written last and only when every step succeeded; the app's
-status page treats a missing or incomplete manifest as "not extracted".
+Run it with `make extract` (EXTRACT_ARGS="--workers 8 --png-level 1" to override).
 """
 
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
+
+from extractor.manifest import remove_manifest, write_manifest
+from extractor.options import ExtractOptions, OptionsError, load_options
+from extractor.step import StepResult
+from extractor.steps import terrain, textures
+from libs.mpq.game_data import GameData
 
 GAME_DATA_DIR = Path("/data/wow")
 CACHE_DIR = Path(__file__).resolve().parent.parent / "cache"
 
+Step = Callable[[GameData, Path, ExtractOptions], StepResult]
+STEPS: list[tuple[str, Step]] = [
+    ("textures", textures.run),
+    ("terrain", terrain.run),
+]
+
 log = logging.getLogger("extractor")
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+def main(argv: list[str]) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        options = load_options(argv)
+    except OptionsError as error:
+        log.error("%s", error)
+        return 1
     problem = check_inputs(GAME_DATA_DIR, CACHE_DIR)
     if problem is not None:
         log.error(problem)
         return 1
+    log.info("options: %d workers, PNG level %d", options.workers, options.png_compress_level)
 
-    mpq_files = sorted(GAME_DATA_DIR.glob("*.MPQ"))
-    log.info("game data: %s (%d MPQ archives)", GAME_DATA_DIR, len(mpq_files))
-    log.info("cache: %s", CACHE_DIR)
-    log.warning("no extraction steps implemented yet (step 2); manifest.json not written")
+    remove_manifest(CACHE_DIR)
+    results: list[StepResult] = []
+    with GameData(GAME_DATA_DIR) as game:
+        for name, step in STEPS:
+            log.info("step %s: starting", name)
+            result = step(game, CACHE_DIR, options)
+            report(result)
+            results.append(result)
+    write_manifest(CACHE_DIR, results)
+    log.info("manifest written: %d steps complete", len(results))
     return 0
+
+
+def report(result: StepResult) -> None:
+    log.info(
+        "step %s v%d: %d written (%.0f MB), %d unchanged, %d skipped, %d warnings, %.1f s",
+        result.step,
+        result.version,
+        result.written,
+        result.output_bytes / 1e6,
+        result.unchanged,
+        len(result.skipped),
+        len(result.warnings),
+        result.seconds,
+    )
+    for item in result.skipped:
+        log.warning("step %s skipped %s: %s", result.step, item.name, item.reason)
+    for warning in result.warnings:
+        log.warning("step %s: %s", result.step, warning)
 
 
 def check_inputs(game_data_dir: Path, cache_dir: Path) -> str | None:
@@ -48,4 +95,4 @@ def check_inputs(game_data_dir: Path, cache_dir: Path) -> str | None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
