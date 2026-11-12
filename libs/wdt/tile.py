@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """One tile of an alpha WDT: the ADT that later versions keep in its own file.
 
-    read_tile(source, entry) -> Tile
+    read_tile(source, entry, doodad_names, wmo_names) -> Tile     names: the WDT's MDNM and MONM
 
 A tile starts at its MAIN offset with five chunks in fixed order, and
 MAIN's size covers exactly these:
@@ -10,8 +10,8 @@ MAIN's size covers exactly these:
     MHDR   64 bytes: offsets of the others, counted from MHDR's data
     MCIN   256 x (offset, size, flags, async id); offsets are absolute in the file
     MTEX   texture names, NUL-terminated
-    MDDF   doodad placements, 36 bytes each (parsed in step 2.6)
-    MODF   WMO placements, 64 bytes each (parsed in step 2.6)
+    MDDF   doodad placements, 36 bytes each (libs/wdt/placement.py)
+    MODF   WMO placements, 64 bytes each
 
 The 256 MCNK chunks follow and are found through MCIN. Each is read on
 its own, so a tile costs about 2 MB of reads however large the WDT is.
@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from libs.wdt.chunks import Chunk, RandomAccess, WdtError, read_chunk, split_names
 from libs.wdt.geometry import CHUNKS_PER_SIDE, CHUNKS_PER_TILE
 from libs.wdt.mcnk import TerrainChunk, parse_chunk
+from libs.wdt.placement import DoodadPlacement, WmoPlacement, parse_doodads, parse_wmos
 
 MHDR_SIZE = 64
 MCIN_ENTRY = struct.Struct("<IIII")
@@ -44,12 +45,12 @@ class Tile:
     row: int
     col: int
     textures: tuple[str, ...]  # MTEX, as written (backslashes, mixed case)
-    doodad_count: int
-    wmo_count: int
+    doodads: tuple[DoodadPlacement, ...]
+    wmos: tuple[WmoPlacement, ...]
     chunks: tuple[TerrainChunk, ...]  # 256, chunk k at index_y = k // 16, index_x = k % 16
 
 
-def read_tile(source: RandomAccess, entry: TileEntry) -> Tile:
+def read_tile(source: RandomAccess, entry: TileEntry, doodad_names: list[str], wmo_names: list[str]) -> Tile:
     header = _read_header(source, entry)
     mcin, mtex, mddf, modf = header
     textures = tuple(split_names(source.read(mtex.data_offset, mtex.size)))
@@ -59,8 +60,8 @@ def read_tile(source: RandomAccess, entry: TileEntry) -> Tile:
         row=entry.row,
         col=entry.col,
         textures=textures,
-        doodad_count=mddf.size // MDDF_ENTRY_SIZE,
-        wmo_count=modf.size // MODF_ENTRY_SIZE,
+        doodads=tuple(parse_doodads(source.read(mddf.data_offset, mddf.size), doodad_names)),
+        wmos=tuple(parse_wmos(source.read(modf.data_offset, modf.size), wmo_names)),
         chunks=_read_chunks(source, mcin, entry, len(textures)),
     )
 

@@ -5,6 +5,10 @@
     read_chunk(source, offset, "MAIN") -> Chunk        from a random-access file
     chunk_in(data, offset, "MCLY") -> Chunk            from bytes already in memory
     split_names(data) -> list[str]                     NUL-separated name lists (MTEX, MDNM, MONM)
+    walk_chunks(data, start, end) -> list[Chunk]       every chunk in a range, in order
+    names_by_offset(data) -> dict[int, str]            name lists that are referenced by offset (WMO)
+
+Shared by the WDT and WMO readers, which use the same reversed tags.
 
 Every read names the tag it expects, so a wrong offset fails at once with
 the tag that was actually found, instead of being parsed as garbage.
@@ -78,6 +82,40 @@ def split_names(data: bytes) -> list[str]:
     if data[-1] != 0:
         raise WdtError("name list does not end with NUL")
     return [name.decode("latin-1") for name in data[:-1].split(b"\0")]
+
+
+def walk_chunks(data: bytes, start: int, end: int, max_chunks: int = 10_000) -> list[Chunk]:
+    """The chunks from start to end, which must cover the range exactly."""
+    if not 0 <= start <= end <= len(data):
+        raise WdtError(f"chunk range {start}..{end} is outside {len(data)} bytes")
+    chunks: list[Chunk] = []
+    offset = start
+    while offset < end:
+        if len(chunks) >= max_chunks:
+            raise WdtError(f"more than {max_chunks} chunks between {start} and {end}")
+        if offset + CHUNK_HEADER_SIZE > end:
+            raise WdtError(f"{end - offset} stray bytes at {offset}")
+        tag_bytes, size = _HEADER.unpack_from(data, offset)
+        chunk = Chunk(_tag(tag_bytes), offset, size)
+        if chunk.end > end:
+            raise WdtError(f"chunk {chunk.tag!r} at {offset} with size {size} runs past {end}")
+        chunks.append(chunk)
+        offset = chunk.end
+    return chunks
+
+
+def names_by_offset(data: bytes) -> dict[int, str]:
+    """NUL-terminated names keyed by their offset; empty padding strings are left out."""
+    names: dict[int, str] = {}
+    offset = 0
+    while offset < len(data):
+        end = data.find(b"\0", offset)
+        if end < 0:
+            raise WdtError(f"name at {offset} is not NUL-terminated")
+        if end > offset:
+            names[offset] = data[offset:end].decode("latin-1")
+        offset = end + 1
+    return names
 
 
 def _parse_header(raw: bytes, at: int, offset: int, expected_tag: str) -> Chunk:

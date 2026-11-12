@@ -96,13 +96,14 @@ AlphaMapsEdit/
 │   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
 │   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
 │   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas, layout och vätska
-│   ├── wmo/                 # v14
+│   ├── wmo/                 # v14: rot (MOMO) och grupper (MOGP)
 │   ├── mdx/                 # alphans modellformat
 │   └── gltf/                # skrivare för glTF/GLB
 ├── extractor/               # CLI-pipeline
 │   ├── main.py
 │   ├── pool.py              # processpool, en GameData per process
 │   ├── maps.py              # kartorna i Map.dbc som har en WDT
+│   ├── models/              # modell → GLB: paths.py, wmo.py (och mdx.py i 2.6c)
 │   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
 ├── app/                     # Flask
 │   ├── main.py
@@ -179,6 +180,10 @@ Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren �
 | Minimap | PNG-tilepyramid | Se Minimap |
 
 Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar filerna utan att komprimera i farten. PNG är redan komprimerat, och gzip eller brotli vinner bara ungefär 1 % på det. Brotli körs med kvalitet 11 upp till 256 KB och kvalitet 9 över det: för en terrängmesh på 1,1 MB tar kvalitet 11 2,5 s (341 KB) och kvalitet 9 0,05 s (421 KB).
+
+**Modellerna i cache.** `cache/models/v1/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) ligger i scenens `extras`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`, som klienten kan välja att använda.
+
+**Placeringarna i cache.** `cache/placements/v1/<karta>/<rad>_<kol>.json` listar tilens WMO- och doodad-placeringar med GLB-sökväg, världsposition och en färdig transform i glTF-axlar; `global.json` har en WMO-karta. Samma placering kan stå i flera tiles: klienten tar bort dubbletter via `unique_id`.
 
 **Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
 
@@ -290,7 +295,7 @@ Varje delsteg ska ge något som går att köra och se.
    5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter (klart).
    6. Modeller, i fyra delar med stopp efter varje:
       - 6a. `libs/gltf`: GLB-skrivare, validerad med glTF-Validator (`make validate-gltf`) (klart).
-      - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`).
+      - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`) (klart).
       - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning.
       - 6d. Instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`).
 

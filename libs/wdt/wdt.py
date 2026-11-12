@@ -6,7 +6,7 @@
     wdt.tiles() -> list[TileEntry]         tiles that exist, by row then column
     wdt.read_tile(row, col) -> Tile
     wdt.doodad_names, wdt.wmo_names        the map's MDNM and MONM lists
-    wdt.global_wmo                         the MODF chunk of a WMO-only map (dungeons), else None
+    wdt.global_wmo                         the WMO of a WMO-only map (dungeons), else None
 
 The file opens with MVER (18), MPHD, MAIN (64 x 64 x 16 bytes: tile
 offset, size, flags, padding), MDNM and MONM. MPHD holds the name counts
@@ -22,6 +22,7 @@ import struct
 
 from libs.wdt.chunks import Chunk, RandomAccess, WdtError, peek_tag, read_chunk, split_names
 from libs.wdt.geometry import MAP_TILES
+from libs.wdt.placement import WmoPlacement, parse_wmos
 from libs.wdt.tile import Tile, TileEntry, read_tile
 
 WDT_VERSION = 18
@@ -43,9 +44,13 @@ class WdtFile:
         self.doodad_names = split_names(source.read(mdnm.data_offset, mdnm.size))
         self.wmo_names = split_names(source.read(monm.data_offset, monm.size))
         self._check_mphd(mphd, mdnm, monm)
-        self.global_wmo: Chunk | None = None
+        self.global_wmo: WmoPlacement | None = None
         if peek_tag(source, monm.end) == "MODF":
-            self.global_wmo = read_chunk(source, monm.end, "MODF")
+            modf = read_chunk(source, monm.end, "MODF")
+            placements = parse_wmos(source.read(modf.data_offset, modf.size), self.wmo_names)
+            if len(placements) != 1:
+                raise WdtError(f"a global MODF with {len(placements)} placements")
+            self.global_wmo = placements[0]
         self._tiles = self._parse_main(main)
 
     def tiles(self) -> list[TileEntry]:
@@ -58,7 +63,7 @@ class WdtFile:
         entry = self._tiles.get((row, col))
         if entry is None:
             raise WdtError(f"no tile {row}_{col} in this map")
-        return read_tile(self._source, entry)
+        return read_tile(self._source, entry, self.doodad_names, self.wmo_names)
 
     def _check_mphd(self, mphd: Chunk, mdnm: Chunk, monm: Chunk) -> None:
         if mphd.size < MPHD_COUNTS.size:

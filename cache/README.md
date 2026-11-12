@@ -21,6 +21,11 @@ cache/
 ├── minimap/v1/
 │   ├── maps.json                koordinatöversättning och varje kartas tiles
 │   └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
+├── models/v1/
+│   ├── index.json               alla modeller: sökväg → typ och källnamn
+│   └── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
+├── placements/v1/
+│   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor)
 └── liquid/v1/
     ├── maps.json                kartor med vätska och vätsketyperna
     └── <karta>/
@@ -28,7 +33,7 @@ cache/
         └── <rad>_<kol>.liquid   ett ytnät per typ (libs/terrain/liquid.py)
 ```
 
-En full extrahering tar ungefär 5 GB: texturerna 0,7 GB, terrängen 4,2 GB minimap 0,1 GB och vätska 0,5 GB.
+En full extrahering tar ungefär 5 GB: texturerna 0,7 GB, terrängen 4,2 GB minimap 0,1 GB, vätska 0,5 GB, WMO-modeller 0,8 GB och placeringar 0,1 GB.
 
 Varje steg skriver under `<steg>/v<stegversion>/`. När versionen höjs byts
 sökvägen, så webbläsaren kan cacha filerna för alltid; den gamla katalogen tas

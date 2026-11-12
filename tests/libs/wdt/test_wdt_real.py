@@ -51,7 +51,7 @@ def test_azeroth_names(game_data: GameData) -> None:
 
 
 def test_goldshire_tile(goldshire: Tile) -> None:
-    assert (goldshire.doodad_count, goldshire.wmo_count) == (1252, 9)
+    assert (len(goldshire.doodads), len(goldshire.wmos)) == (1252, 9)
     assert len(goldshire.textures) == 8
     assert goldshire.textures[2] == "Tileset\\Elwynn\\ElwynnGrassBase.blp"
     assert [(chunk.index_x, chunk.index_y) for chunk in goldshire.chunks[:17:16]] == [(0, 0), (0, 1)]

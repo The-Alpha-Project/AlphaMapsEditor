@@ -114,3 +114,19 @@ def test_axes_are_a_rotation() -> None:
     basis = to_gltf(np.eye(3))
     assert np.linalg.det(basis) == pytest.approx(1.0)
     np.testing.assert_array_equal(to_gltf(np.array([[0.0, 0.0, 1.0]])), [[0.0, 1.0, 0.0]])  # up stays up
+
+
+def test_rotation_helpers_agree() -> None:
+    from libs.gltf.axes import quaternion_from_matrix, quaternion_to_gltf, rotation_to_gltf
+
+    angle = 0.7
+    game = np.array(
+        [[np.cos(angle), -np.sin(angle), 0.0], [np.sin(angle), np.cos(angle), 0.0], [0.0, 0.0, 1.0]]
+    )
+    x, y, z, w = quaternion_from_matrix(game)
+    assert (x, y) == pytest.approx((0.0, 0.0)) and (z, w) == pytest.approx((np.sin(0.35), np.cos(0.35)))
+    gltf = rotation_to_gltf(game)
+    np.testing.assert_allclose(
+        gltf @ to_gltf(np.array([[1.0, 0.0, 0.0]]))[0], to_gltf((game @ [1.0, 0, 0])[None])[0]
+    )
+    assert quaternion_from_matrix(gltf) == pytest.approx(quaternion_to_gltf((x, y, z, w)))

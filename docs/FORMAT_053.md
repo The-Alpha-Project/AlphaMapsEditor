@@ -35,7 +35,7 @@ Katalognamnen på disk stämmer inte alltid med namnen i datan. Till exempel lig
 | BLP | **BLP2**, inte BLP1 (palett och DXT) | `libs/blp` | Klart och testat |
 | WDT | MVER 18, monolitisk med inbäddade tiles | `libs/wdt` | Klart och testat |
 | WDL | MVER 18, `MAOF` och `MARE` | `libs/wdl` | Senare |
-| WMO | v14, rot och grupper i en enda fil | `libs/wmo` | Steg 2.6 |
+| WMO | v14, rot och grupper i en enda fil | `libs/wmo` | Klart och testat |
 | MDX | `MDLX`, VERS 1300 i alla 5 545 filer | `libs/mdx` | Steg 2.6 |
 | LIT | `lights.lit` per karta (dimma och ljus) | – | Senare |
 
@@ -178,7 +178,30 @@ Den tidigare räkningen mot den tillfälliga undersökningsdatabasen gav 2 390 m
 
 ### WMO v14
 
-Filen innehåller `MVER` (14) och `MOMO`, en behållare med rotdatan: `MOHD`, `MOTX`, `MOMT`, `MOGN`, `MOGI`, `MOPV`, `MOPT`, `MOPR`, `MOLT`, `MODS`, `MODN`, `MODD` och `MFOG`. Efter den kommer alla `MOGP`-grupper i samma fil; Goldshire Inn har 12 grupper och är 1,6 MB. 491 WMO ligger under `World/wmo/`, och en (`TheramoreDocks`) ligger under `World/Kalimdor/`.
+Filen innehåller `MVER` (14) och `MOMO`, en behållare med rotdatan: `MOHD`, `MOTX`, `MOMT`, `MOGN`, `MOGI`, `MOPV`, `MOPT`, `MOPR`, `MOLT`, `MODS`, `MODN`, `MODD` och `MFOG` (och i en fil `MCVP`). Efter den kommer alla `MOGP`-grupper i samma fil; Goldshire Inn har 12 grupper och är 1,6 MB. 491 WMO ligger under `World/wmo/`, och en (`TheramoreDocks`) ligger under `World/Kalimdor/`.
+
+Verifierat i steg 2.6b på alla 492 filer (491 går att läsa på 5 s):
+
+- **Rotens poster:** `MOHD` 64 byte (sju antal, ambientfärg, WMO-id). `MOMT` 44 byte per material: version (alltid 5), flaggor, blandningsläge, offset till textur 1 i `MOTX`, färg, ramfärg, offset till textur 2, diffusfärg, marktyp och 8 byte utfyllnad. `MOGI` 40 byte: offset och storlek för gruppens `MOGP` i filen (stämmer i alla filer), flaggor, gränsbox och namnoffset. `MODS` 32 byte. `MODD` 40 byte: namnoffset (24 bitar) och flaggor (8 bitar), position, kvaternion (x, y, z, w), skala och färg (BGRA).
+- **MOHD:s antal doodads** stämmer inte med `MODD` i 84 filer. Storleken på `MODD` avgör.
+- **Doodad-namn** i `MODN` slutar ofta på `.MDL` (16 877 av 59 468), men filerna i klienten heter `.mdx`. Två `.MDL`-namn och ett `.MDX`-namn saknas helt i klienten.
+- **Grupphuvudet** är 128 byte: namn- och beskrivningsoffset, flaggor, gränsbox, portalstart och antal (u32), fyra dim-id, vätsketyp, två tabeller med fyra batchintervall, grupp-id och 8 byte utfyllnad.
+- **Geometrin har inga delade punkter:** `MOVT` har exakt tre punkter per `MOPY`-triangel i alla 3 852 grupper. `MONR`, `MOTV`, `MOCV` och `MOLV` har en post per punkt.
+- **`MOPY`** är 4 byte per triangel: flaggor, utfyllnad, material och utfyllnad. 103 004 trianglar har material 0xFF och flaggan 0x08. De finns bara för kollision och ingår inte i `MOIN`.
+- **`MOIN`** är u16-index till de trianglar som ritas. **`MOBA`** är 24 byte per batch: ljuskarta, material, gränsbox (6 × int16), första index, antal index, lägsta och högsta punkt, flaggor och utfyllnad. Batchens material skiljer sig från `MOPY` i 3 964 batchar; klienten ritar med batchens.
+- **`MOCV`** (BGRA per punkt) är helt nollställd, även alfa, i ytterdelar och ligger runt 55/255 i övriga delar (inbakat ljus).
+- **Material:** blandningsläge 0 (ogenomskinligt) 5 899, 1 (alfatest) 269, 2 (alfablandning) 4. **Inga additiva material.** Flaggor: 0x04 (dubbelsidigt) 178, 0x01 (oskuggat) 73, 0x40/0x80 (klämd textur) 200, 0x10 (nattglöd) 105, 0x20 (fönster) 51.
+- **`OilPlatform.wmo` är trasig:** efter `MOMO` (10 572 byte) kommer skräp i stället för `MOGP`.
+- En textur som `MOMT` nämner saknas: `DUNGEONS\TEXTURES\LAVA\BURNINGSTEPPSLAVA02.BLP`.
+- Ljuskartorna (`MOLV`, `MOLM`, `MOLD`), BSP (`MOBN`, `MOBR`), portaler och WMO-vätska (`MLIQ`, 135 grupper) sparas oavkodade i `libs/wmo`.
+
+### Placeringar (MDDF och MODF)
+
+- `MDDF` är 36 byte: index i `MDNM`, unikt id, position (X, Y, Z), rotation i grader (a, b, c), skala (u16, 1024 = 1) och flaggor. `MODF` är 64 byte: index i `MONM`, unikt id, position, rotation, världsbox (min och max X, Y, Z), flaggor, doodad-set, namnset och utfyllnad.
+- **Världsposition:** x = 17 066,67 − Z, y = 17 066,67 − X, z = Y. **Rotation:** modellen vrids c grader kring x, sedan a kring y, sedan b + 180 kring z. Samma konvention som alpha-cores kartextractor.
+- **Verifierat mot den lagrade världsboxen i `MODF`:** gruppernas boxar, roterade och flyttade, ger samma box med 0,001 yards i median. 814 av 817 kontrollerade placeringar stämmer inom 0,1 yards. De tre som avviker har rotationer över 360° eller verkar ha en föråldrad box.
+- **Mot terrängen i Goldshire:** doodads står på marken (höjdavvikelse 0,00 i median, 90 % inom ±0,5 yards). Smedjans och värdshusets origo ligger exakt på terrängen. Ingen byggnad svävar; de lägsta delarna ligger 1–7 yards under marken (grunder, värdshusets källare). Byggnadernas fotavtryck hamnar där minimapen visar dem.
+- **En placering nära en tilekant finns i flera tiles** med samma unika id: i Azeroth gäller 1 902 WMO-referenser 1 584 placeringar och 155 913 doodad-referenser 148 824 placeringar. Klienten måste ta bort dubbletter via det unika id:t.
 
 ### MDX
 

@@ -14,6 +14,8 @@ Steps (extractor/steps/), added here by hand in order as they are built:
     terrain    WDT tiles -> mesh buffers, alpha and shadow atlases, height maps
     minimap    minimap tiles -> PNG tile pyramid per map
     liquid     MCLQ -> plain liquid surface meshes per kind
+    models     WMO (and later MDX) -> one GLB per model
+    placements MDDF / MODF -> placement manifest per tile, glTF transforms
 
 Run it with `make extract` (EXTRACT_ARGS="--workers 8 --png-level 1" to override).
 """
@@ -26,7 +28,7 @@ from pathlib import Path
 from extractor.manifest import remove_manifest, write_manifest
 from extractor.options import ExtractOptions, OptionsError, load_options
 from extractor.step import StepResult
-from extractor.steps import liquid, minimap, terrain, textures
+from extractor.steps import liquid, minimap, models, placements, terrain, textures
 from libs.mpq.game_data import GameData
 
 GAME_DATA_DIR = Path("/data/wow")
@@ -38,6 +40,8 @@ STEPS: list[tuple[str, Step]] = [
     ("terrain", terrain.run),
     ("minimap", minimap.run),
     ("liquid", liquid.run),
+    ("models", models.run),
+    ("placements", placements.run),
 ]
 
 log = logging.getLogger("extractor")

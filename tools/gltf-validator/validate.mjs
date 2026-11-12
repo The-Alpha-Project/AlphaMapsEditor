@@ -43,6 +43,7 @@ if (files.length === 0) {
 }
 let failed = 0;
 const totals = { errors: 0, warnings: 0, infos: 0 };
+const byCode = new Map();
 for (const file of files) {
   const report = await validate(file);
   const counts = report.issues;
@@ -50,6 +51,7 @@ for (const file of files) {
   totals.warnings += counts.numWarnings;
   totals.infos += counts.numInfos;
   if (counts.numErrors > 0) failed += 1;
+  for (const message of counts.messages) byCode.set(message.code, (byCode.get(message.code) ?? 0) + 1);
   if (counts.numErrors > 0 || counts.numWarnings > 0 || files.length <= 20) {
     console.log(`${file}: ${counts.numErrors} errors, ${counts.numWarnings} warnings, ${counts.numInfos} infos`);
     const shown = files.length <= 20 ? 3 : 2; // with few files, show infos too
@@ -59,5 +61,6 @@ for (const file of files) {
     }
   }
 }
+console.log(`issues by code: ${[...byCode].map(([code, count]) => `${code} ${count}`).join(", ") || "none"}`);
 console.log(`${files.length} files: ${failed} with errors; ${totals.errors} errors, ${totals.warnings} warnings, ${totals.infos} infos`);
 process.exit(failed > 0 ? 1 : 0);
