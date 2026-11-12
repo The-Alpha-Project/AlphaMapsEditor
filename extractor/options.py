@@ -17,9 +17,9 @@ from dataclasses import dataclass
 
 import pymysql
 
-from app.bootstrap.migrations import MigrationError, migrate
+from app.bootstrap.migrations import MIGRATION_CONNECTIONS, MigrationError, migrate
 from app.config import ConfigError, load_config
-from app.database.pool import ConnectionPool
+from app.database.pool import ConnectionPool, PoolExhaustedError
 from app.settings.owner import SettingNotFoundError, SettingsOwner
 
 log = logging.getLogger("extractor.options")
@@ -63,12 +63,18 @@ def load_options(argv: list[str]) -> ExtractOptions:
 def read_settings() -> dict[str, int]:
     try:
         config = load_config()
-        server_pool = ConnectionPool(config.database, database=None, max_size=1)
+        server_pool = ConnectionPool(config.database, database=None, max_size=MIGRATION_CONNECTIONS)
         migrate(config.database, server_pool, config.settings_sql_dir, create_if_missing=True)
         pool = ConnectionPool(config.database, database=config.database.settings_database, max_size=1)
         owner = SettingsOwner(pool)
         values = {key: owner.get_value(key) for key in (SETTING_WORKERS, SETTING_PNG_LEVEL)}
-    except (ConfigError, MigrationError, SettingNotFoundError, pymysql.MySQLError) as error:
+    except (
+        ConfigError,
+        MigrationError,
+        SettingNotFoundError,
+        PoolExhaustedError,
+        pymysql.MySQLError,
+    ) as error:
         raise OptionsError(
             f"cannot read extractor settings from the settings database ({error}); "
             "fix DB_* in .env, or pass --workers and --png-level"

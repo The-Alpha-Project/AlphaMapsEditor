@@ -104,11 +104,13 @@ För palettbilder bestäms alfaplanet alltså bara av alfadjupet. Alfakodningen 
 
 Det betyder att humanoida NPC kan få riktiga texturer utan att karaktärstexturer byggs ihop: ta basmodellen för ras och kön och lägg den bakade texturen på den.
 
-Täckningen för humanoida NPC är 100 %:
+Täckningen för humanoida NPC (`ExtendedDisplayInfoID` ≠ 0) är 100 %, räknat mot den riktiga servern 2026-11-12 (`alpha_dbc` och `alpha_world`, kontrollerat att filen finns i klienten):
 
-- **Displayer:** 2 153 av 2 157 humanoida displayer har en användbar bakad textur. De 4 som saknas pekar på en `CreatureDisplayInfoExtra`-rad som inte finns, och de används inte av någon mall.
-- **Mallar:** alla 2 390 humanoida `creature_template` (räknat på `display_id1`).
-- **Spawns:** alla 5 777 humanoida spawns som inte är ignorerade (räknat på `spawn_entry1`).
+- **Displayer:** 2 153 av 2 157 humanoida displayer har en bakad textur. De 4 som saknas (1644, 1759, 1760 och 2962) pekar på en `CreatureDisplayInfoExtra`-rad som inte finns, och ingen mall använder dem.
+- **Mallar:** alla 2 415 `creature_template` som har en humanoid display i någon av `display_id1`–`display_id4`.
+- **Spawns:** alla 6 283 humanoida spawns som inte är ignorerade, av 38 542 (räknat på `spawn_entry1`).
+
+Den tidigare räkningen mot den tillfälliga undersökningsdatabasen gav 2 390 mallar och 5 777 spawns, men räknade bara `display_id1`.
 
 **Färgexpansion.** DXT-färgerna är RGB565. `libs/blp` expanderar dem med bitreplikering (31 → 255), som en GPU gör. Pillow skiftar bara (31 → 248), så vitt blir något grått. Testerna jämför mot Pillow med `ColorExpansion.SHIFT`, som ger exakt samma pixlar.
 
@@ -212,7 +214,13 @@ Azeroth\map00_00.blp	c21521f5111a9b4446b52deb1fa9fe9d.blp
   - 955 för Kalimdor
   - 2 404 för WMO-minimaps (`dir: wmo\...`)
   - resten för instanser
-- Tilesen är 256×256 och DXT-kodade.
+- Tilesen är 256×256 och DXT-kodade, utan alfa.
+- **Verifierat i steg 2.5:**
+  - `mapCC_RR`: första talet är kolumnen, det andra raden. Alla 951 Kalimdor-namn stämmer med WDT:ns tiles så, mot 408 åt andra hållet.
+  - Bildens x går österut och y söderut (norr uppåt). Kanten mot grannen i nästa kolumn skiljer i snitt 14 per kanal, transponerat 85.
+  - Katalognamnen stämmer inte alltid med kartans: `RazorfenDownsInstance` är kartan RazorfenDowns och `RazorfenKraul` är RazorfenKraulInstance. Båda har exakt WDT:ns tiles.
+  - `WailingCavernsInstance` har en enda tile (0, 0) men kartan har ingen terräng; den används inte. Fyra `Kalimdor\Tanaris\PassiveDoodads\Ruins\...`-tiles är doodad-minimaps.
+  - Azeroth har 701 minimap-tiles mot 685 i WDT:n: 678 gemensamma, 23 utan terräng (enstaka testtiles och hörn) och 7 terrängtiles utan minimap. Kalidar har minimap för 16 av 56 tiles, PVPZone01 ingen alls.
 - Det finns också `World\Minimaps\wmo\...` med läsbara namn för en del WMO-minimaps.
 
 ## alpha_dbc

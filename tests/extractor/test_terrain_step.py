@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from extractor.maps import find_maps
 from extractor.options import ExtractOptions
 from extractor.steps import terrain
 from libs.mpq.game_data import GameData
@@ -77,7 +78,7 @@ def test_missing_textures_are_listed(game_data: GameData) -> None:
 
 
 def test_maps_from_map_dbc(game_data: GameData) -> None:
-    sources = terrain.find_maps(game_data, None)
+    sources = find_maps(game_data)
     by_key = {source.key: source for source in sources}
     assert by_key["test"].ids == (13, 29)  # two Map.dbc rows, one directory
     assert "scotttest" not in by_key  # no WDT

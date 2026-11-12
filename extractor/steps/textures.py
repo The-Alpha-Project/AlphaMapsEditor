@@ -9,7 +9,9 @@
 
 Minimap tiles (textures\\Minimap\\<md5>.blp and World\\Minimaps\\...) are left
 to the minimap step. A texture that cannot be decoded (BlpError) is logged,
-skipped and listed in the manifest; any other error stops the step.
+skipped and listed in the manifest; any other error stops the step. A
+skipped texture is remembered with the sha256 of its bytes and is not
+retried while they stay the same.
 
 Incremental: a texture is redone only if its source archive, the step
 VERSION or the PNG level changed (extractor/state.py). Raise VERSION when
@@ -29,7 +31,7 @@ from PIL import Image
 from extractor.options import ExtractOptions
 from extractor.output import remove_old_versions, write_atomic
 from extractor.pool import run_pool, worker_game
-from extractor.state import STATE_FILE, StepState, source_fingerprint
+from extractor.state import STATE_FILE, StepState, content_digest, source_fingerprint
 from extractor.step import SkippedSource, StepResult
 from libs.blp.decoder import decode
 from libs.blp.header import BlpError
@@ -43,7 +45,7 @@ BATCH = 16  # textures per worker hand-out: many small tasks
 log = logging.getLogger("extractor.textures")
 
 Task = tuple[str, str, int]  # texture name, absolute output path, PNG level
-Outcome = tuple[str, int, str | None]  # texture name, bytes written, skip reason
+Outcome = tuple[str, int, str | None, str]  # texture name, bytes written, skip reason, source sha256
 
 
 def select_textures(names: list[str]) -> list[str]:
@@ -76,20 +78,36 @@ def run(
         relative = output_relative(name)
         if state.is_current(output_dir, relative, fingerprints[name]):
             result.unchanged += 1
+            continue
+        known = None
+        if name in state.skipped:  # hash only the few known skips, not every texture
+            known = state.known_skip(name, content_digest(game.read(name)))
+        if known is not None:
+            result.skipped.append(SkippedSource(name, known))
         else:
             tasks.append((name, str(output_dir / relative), options.png_compress_level))
-    log.info("%d textures: %d unchanged, %d to bake", len(textures), result.unchanged, len(tasks))
+    log.info(
+        "%d textures: %d unchanged, %d known skips, %d to bake",
+        len(textures),
+        result.unchanged,
+        len(result.skipped),
+        len(tasks),
+    )
 
-    for name, size, reason in run_pool(_bake_one, tasks, options.workers, game.data_dir, "textures", BATCH):
+    for name, size, reason, digest in run_pool(
+        _bake_one, tasks, options.workers, game.data_dir, "textures", BATCH
+    ):
         if reason is not None:
             log.warning("skipped %s: %s", name, reason)
             result.skipped.append(SkippedSource(name, reason))
+            state.record_skip(name, digest, reason)
             continue
         state.record(output_relative(name), fingerprints[name])
         result.written += 1
         result.output_bytes += size
 
     state.prune(output_dir, {output_relative(name) for name in textures})
+    state.forget_skips(set(textures))
     state.save(output_dir / STATE_FILE)
     remove_old_versions(cache_dir / STEP, keep=output_dir.name)
     result.seconds = time.perf_counter() - started
@@ -113,12 +131,13 @@ def fingerprint_sources(game: GameData, textures: list[str]) -> dict[str, str]:
 
 def _bake_one(task: Task) -> Outcome:
     name, output_path, png_level = task
+    data = worker_game().read(name)
     try:
-        image = decode(worker_game().read(name))
+        image = decode(data)
     except BlpError as error:
-        return name, 0, str(error)
+        return name, 0, str(error), content_digest(data)
     buffer = io.BytesIO()
     Image.fromarray(image.rgba).save(buffer, "PNG", compress_level=png_level)
-    data = buffer.getvalue()
-    write_atomic(Path(output_path), data)
-    return name, len(data), None
+    encoded = buffer.getvalue()
+    write_atomic(Path(output_path), encoded)
+    return name, len(encoded), None, ""

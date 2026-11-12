@@ -2,12 +2,14 @@
 # -*- coding: utf-8 -*-
 """The textures step on a handful of real textures: output, skip list, incremental reruns."""
 
+import json
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 from extractor.options import ExtractOptions, load_options
+from extractor.state import content_digest
 from extractor.steps import textures
 from libs.blp.decoder import decode
 from libs.mpq.game_data import GameData
@@ -59,6 +61,8 @@ def test_bake_skip_and_rerun(game_data: GameData, tmp_path: Path) -> None:
 
     second = textures.run(game_data, tmp_path, options, names=SAMPLE)
     assert (second.written, second.unchanged, len(second.skipped)) == (0, 3, 1)
+    state = json.loads((tmp_path / first.path / ".state.json").read_text())
+    assert state["skipped"][EMPTY]["sha256"] == content_digest(game_data.read(EMPTY))  # not retried
 
     relevel = textures.run(game_data, tmp_path, ExtractOptions(workers=2, png_compress_level=6), names=SAMPLE)
     assert (relevel.written, relevel.unchanged) == (3, 0)

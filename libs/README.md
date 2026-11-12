@@ -12,12 +12,13 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 | `dbc/` | WDBC |
 | `blp/` | BLP2-texturer |
 | `wdt/` | Alpha-WDT med inbäddade ADT/MCNK; `geometry.py` vet var terrängens punkter ligger i världen |
+| `minimap/` | `md5translate.txt`: vilken hashad BLP som är vilken minimap-tile |
 | `terrain/` | Projektets egna terrängformat i `cache/`: mesh, höjdkarta, alfa- och skuggatlas, layout |
 | `wmo/` | WMO v14 |
 | `mdx/` | MDX-modeller |
 | `gltf/` | Skrivare för glTF/GLB |
 
-Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`.
+Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`, `wdt/`, `terrain/`, `minimap/`.
 
 `GameData` tar datakatalogen som argument; biblioteket vet inte var den är monterad.
 

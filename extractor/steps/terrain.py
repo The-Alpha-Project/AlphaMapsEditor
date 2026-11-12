@@ -35,14 +35,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from extractor.maps import MapSource, find_maps
 from extractor.options import ExtractOptions
 from extractor.output import remove_old_versions, write_served
 from extractor.pool import run_pool, worker_game
 from extractor.state import STATE_FILE, StepState, source_fingerprint
 from extractor.step import StepResult
 from extractor.steps.textures import output_relative as texture_output
-from libs.dbc.reader import DbcFile
-from libs.dbc.tables import read_map
 from libs.mpq.game_data import GameData
 from libs.terrain.heightmap import encode_heights
 from libs.terrain.layout import build_alpha_atlas, build_shadow_atlas, encode_layout
@@ -55,21 +54,8 @@ STEP = "terrain"
 VERSION = 1
 BATCH = 1  # tiles are large tasks
 TILE_SUFFIXES = (".mesh", ".json", ".alpha.png", ".shadow.png", ".height")
-MAP_DBC = "DBFilesClient\\Map.dbc"
 
 log = logging.getLogger("extractor.terrain")
-
-
-@dataclass(frozen=True, slots=True)
-class MapSource:
-    key: str  # output directory: the WDT directory in lower case
-    directory: str  # as written in Map.dbc
-    name: str
-    ids: tuple[int, ...]
-
-    @property
-    def wdt(self) -> str:
-        return f"World\\Maps\\{self.directory}\\{self.directory}.wdt"
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,26 +116,6 @@ def run(
     remove_old_versions(cache_dir / STEP, keep=output_dir.name)
     result.seconds = time.perf_counter() - started
     return result
-
-
-def find_maps(game: GameData, only: list[str] | None) -> list[MapSource]:
-    """Maps in Map.dbc whose WDT exists, one per directory (case-insensitive)."""
-    rows = read_map(DbcFile.parse(game.read(MAP_DBC)))
-    by_key: dict[str, MapSource] = {}
-    for row in sorted(rows, key=lambda item: item.id):
-        key = row.directory.lower()
-        if only is not None and key not in {name.lower() for name in only}:
-            continue
-        if key in by_key:
-            known = by_key[key]
-            by_key[key] = MapSource(key, known.directory, known.name, (*known.ids, row.id))
-            continue
-        source = MapSource(key, row.directory, row.name, (row.id,))
-        if not game.exists(source.wdt):
-            log.info("map %d %s has no WDT; skipped", row.id, row.directory)
-            continue
-        by_key[key] = source
-    return [by_key[key] for key in sorted(by_key)]
 
 
 def list_tiles(game: GameData, source: MapSource) -> tuple[list[tuple[int, int]], bool]:

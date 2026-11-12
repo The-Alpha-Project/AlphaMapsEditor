@@ -9,7 +9,7 @@ import brotli
 import pytest
 
 from extractor.output import remove_served, write_served
-from extractor.state import StateError, StepState, source_fingerprint
+from extractor.state import StateError, StepState, content_digest, source_fingerprint
 
 
 def test_served_text_gets_gz_and_br(tmp_path: Path) -> None:
@@ -58,3 +58,17 @@ def test_source_fingerprint_names_size_and_mtime(tmp_path: Path) -> None:
     source.write_bytes(b"12345")
     name, size, _mtime = source_fingerprint(source).split(":")
     assert (name, size) == ("texture.MPQ", "5")
+
+
+def test_known_skips_follow_the_source_hash(tmp_path: Path) -> None:
+    path = tmp_path / ".state.json"
+    state = StepState.load(path, "textures", 1, {})
+    state.record_skip("a.blp", content_digest(b"empty"), "no mip level 0")
+    state.record_skip("gone.blp", content_digest(b"x"), "broken")
+    state.forget_skips({"a.blp"})
+    state.save(path)
+
+    again = StepState.load(path, "textures", 1, {})
+    assert again.known_skip("a.blp", content_digest(b"empty")) == "no mip level 0"
+    assert again.known_skip("a.blp", content_digest(b"fixed")) is None  # new bytes: try again
+    assert again.known_skip("gone.blp", content_digest(b"x")) is None

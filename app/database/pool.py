@@ -63,6 +63,10 @@ class ConnectionPool:
     def database(self) -> str | None:
         return self._database
 
+    @property
+    def max_size(self) -> int:
+        return self._max_size
+
     @contextmanager
     def connection(self) -> Iterator[DbConnection]:
         """Borrow a connection. It goes back to the pool only if no error was raised."""

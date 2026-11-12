@@ -6,6 +6,8 @@
 
 Each worker opens its own GameData once (open_game_data), since archive
 handles cannot cross processes, and `work` reaches it via worker_game().
+Work that only reads the cache passes data_dir=None and skips that (about
+2 s per worker to index the archives).
 The pool uses forkserver, so workers start from a clean interpreter
 instead of a copy of the parent.
 """
@@ -17,21 +19,25 @@ from pathlib import Path
 
 from libs.mpq.game_data import GameData
 
+PROGRESS_MIN = 500  # no progress lines for small batches
+
 log = logging.getLogger("extractor.pool")
 
 _worker_game: GameData | None = None
 
 
 def run_pool[T, R](
-    work: Callable[[T], R], tasks: list[T], workers: int, data_dir: Path, label: str, batch: int
+    work: Callable[[T], R], tasks: list[T], workers: int, data_dir: Path | None, label: str, batch: int
 ) -> list[R]:
     """batch: tasks handed to a worker at a time; larger for many small tasks."""
     if not tasks:
         return []
     results: list[R] = []
-    progress_every = max(1, len(tasks) // 10)
+    progress_every = max(PROGRESS_MIN, len(tasks) // 10)
     context = multiprocessing.get_context("forkserver")
-    with context.Pool(workers, initializer=open_game_data, initargs=(str(data_dir),)) as pool:
+    initializer = None if data_dir is None else open_game_data
+    initargs = () if data_dir is None else (str(data_dir),)
+    with context.Pool(workers, initializer=initializer, initargs=initargs) as pool:
         for result in pool.imap_unordered(work, tasks, chunksize=batch):
             results.append(result)
             if len(results) % progress_every == 0:

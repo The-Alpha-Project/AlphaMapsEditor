@@ -12,6 +12,7 @@
 Steps (extractor/steps/), added here by hand in order as they are built:
     textures   BLP2 -> PNG
     terrain    WDT tiles -> mesh buffers, alpha and shadow atlases, height maps
+    minimap    minimap tiles -> PNG tile pyramid per map
 
 Run it with `make extract` (EXTRACT_ARGS="--workers 8 --png-level 1" to override).
 """
@@ -24,7 +25,7 @@ from pathlib import Path
 from extractor.manifest import remove_manifest, write_manifest
 from extractor.options import ExtractOptions, OptionsError, load_options
 from extractor.step import StepResult
-from extractor.steps import terrain, textures
+from extractor.steps import minimap, terrain, textures
 from libs.mpq.game_data import GameData
 
 GAME_DATA_DIR = Path("/data/wow")
@@ -34,6 +35,7 @@ Step = Callable[[GameData, Path, ExtractOptions], StepResult]
 STEPS: list[tuple[str, Step]] = [
     ("textures", textures.run),
     ("terrain", terrain.run),
+    ("minimap", minimap.run),
 ]
 
 log = logging.getLogger("extractor")

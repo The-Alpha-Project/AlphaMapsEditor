@@ -14,7 +14,7 @@ import sys
 
 import pymysql
 
-from app.bootstrap.migrations import MigrationError, migrate
+from app.bootstrap.migrations import MIGRATION_CONNECTIONS, MigrationError, migrate
 from app.config import ConfigError, load_config
 from app.database.pool import ConnectionPool
 
@@ -29,7 +29,7 @@ def main(argv: list[str]) -> int:
 
     try:
         config = load_config()
-        server_pool = ConnectionPool(config.database, database=None, max_size=2)
+        server_pool = ConnectionPool(config.database, database=None, max_size=MIGRATION_CONNECTIONS)
         result = migrate(
             config.database, server_pool, config.settings_sql_dir, create_if_missing=argv[0] == "init"
         )

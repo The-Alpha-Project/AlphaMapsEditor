@@ -26,6 +26,8 @@ MIGRATION_NAME = re.compile(r"^(\d{3})_[a-z0-9_]+\.sql$")
 MAX_MIGRATION_FILES = 999
 MIGRATION_LOCK_NAME = "alphamapsedit_migrate"
 MIGRATION_LOCK_TIMEOUT_SECONDS = 30
+# migrate() holds the lock on one connection and works on another: server pools need at least this.
+MIGRATION_CONNECTIONS = 2
 
 
 class MigrationError(Exception):
@@ -100,6 +102,7 @@ def migrate(
     Holds a MariaDB named lock while working, so two processes cannot run the
     same migration at once.
     """
+    assert server_pool.max_size >= MIGRATION_CONNECTIONS, "migrate() needs a lock and a work connection"
     files = list_migration_files(migrations_dir)
     with server_pool.connection() as lock_conn:
         with lock_conn.cursor() as cursor:

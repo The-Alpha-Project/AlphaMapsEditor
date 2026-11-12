@@ -18,9 +18,12 @@ cache/
         ├── <rad>_<kol>.alpha.png    alfaatlas, lager 1–3 i R, G, B (libs/terrain/layout.py)
         ├── <rad>_<kol>.shadow.png   skuggatlas
         └── <rad>_<kol>.height   kompakt höjdkarta för appen (libs/terrain/heightmap.py)
+└── minimap/v1/
+    ├── maps.json                koordinatöversättning och varje kartas tiles
+    └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
 ```
 
-En full extrahering tar ungefär 4,9 GB: texturerna 0,7 GB och terrängen 4,2 GB.
+En full extrahering tar ungefär 5 GB: texturerna 0,7 GB, terrängen 4,2 GB och minimap 0,1 GB.
 
 Varje steg skriver under `<steg>/v<stegversion>/`. När versionen höjs byts
 sökvägen, så webbläsaren kan cacha filerna för alltid; den gamla katalogen tas

@@ -94,6 +94,7 @@ AlphaMapsEdit/
 │   ├── dbc/
 │   ├── blp/
 │   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
+│   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
 │   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas och layout
 │   ├── wmo/                 # v14
 │   ├── mdx/                 # alphans modellformat
@@ -101,6 +102,7 @@ AlphaMapsEdit/
 ├── extractor/               # CLI-pipeline
 │   ├── main.py
 │   ├── pool.py              # processpool, en GameData per process
+│   ├── maps.py              # kartorna i Map.dbc som har en WDT
 │   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
 ├── app/                     # Flask
 │   ├── main.py
@@ -221,14 +223,17 @@ Följande värden hämtas från Dashboard-exemplet i PyPandariaEmu och blir star
 
 Minimappen är till för orientering och byggs som en tilepyramid, likt Google Maps.
 
-- **Nivå 0:** originaltiles, en per ADT, sparade som PNG.
-- **Nivå 1 och uppåt:** 2×2 tiles slås ihop och skalas ned till en, tills hela kartan ryms i en tile.
+Nivåerna numreras som Leaflets zoom:
+
+- **Zoom 6:** originaltiles, en per ADT-tile (256 px för 533,33 yards), sparade som PNG.
+- **Zoom 5 till 0:** fyra tiles slås ihop och halveras till en (2×2-medelvärde), tills zoom 0 rymmer hela kartan på 64×64 tiles i en enda tile. Där en del saknas är tilen genomskinlig.
+- **Sökväg:** `cache/minimap/v1/<karta>/<z>/<x>_<y>.png`, där x är kolumnen (österut) och y raden (söderut). `maps.json` anger koordinatöversättningen och varje kartas tiles.
 - **Visning:** Leaflet med `CRS.Simple`, så inget eget kartsystem behöver skrivas.
 - **Koordinater:** samma världskoordinater som 3D-vyn, så att ett klick på kartan kan flytta 3D-kameran (eller tvärtom) när UI:t bestäms.
 
 Samma tiles kan återanvändas som marktextur för avlägsen terräng i 3D-vyn, vilket ger en billig LOD.
 
-Minimap-tilesen i 0.5.3-klienten måste extraheras och sättas ihop till en sammanhängande karta innan pyramiden byggs. Det görs i extractorns minimap-steg.
+Minimap-tilesen i 0.5.3-klienten måste extraheras och sättas ihop till en sammanhängande karta innan pyramiden byggs. Det görs i extractorns minimap-steg (`extractor/steps/minimap.py`). Där läser `libs/minimap/translate.py` `md5translate.txt`. Pyramiden byggs för de 8 kartor som har minimap-tiles och terräng. Instansernas WMO-minimaps (`dir: wmo\...`) är inte med än.
 
 ### Placering i gränssnittet
 
@@ -279,11 +284,11 @@ Varje delsteg ska ge något som går att köra och se.
    2. `libs/mpq` och `libs/dbc`, med tester mot riktiga filer.
    3. `libs/blp` och extractorsteget för texturer till PNG.
    4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor (klart).
-   5. Minimap-pyramiden.
+   5. Minimap-pyramiden (klart).
+   5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter.
    6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget.
    7. Senare: `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
    8. Senare: `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
-   9. Förslag: vätska (`MCLQ`: hav, flod, magma) som eget delsteg. Formatet finns i varje MCNK men tolkas inte än.
 3. **Steg 3 – 3D-världen**
    1. Terräng och kamera i Goldshire med streaming och buffringsringar.
    2. WMO-byggnader.
@@ -304,7 +309,9 @@ Varje delsteg ska ge något som går att köra och se.
 | Mönster från `pandaria_548_docker` | Katalogstrukturen och framför allt Makefile tas över |
 | Omladdning av spawns | alpha-core saknar stöd; editorn ska själv ladda om så mycket som möjligt utan omstart. Ändringar i spelet kräver fortfarande omstart av alpha-core |
 | Wheels för Python 3.15 | Finns för Flask, gunicorn, PyMySQL, numpy, Pillow, brotli, pytest, ruff och mypy (kontrollerat i steg 1) |
-| Index för spawns | alpha-cores spawn-tabeller har bara index på karta. Editorn frågar per karta och filtrerar x/y utan index; alpha-cores schema ändras inte och ingen speglad tabell skapas. Blir det för långsamt föreslås ett rutnät per karta i minnet hos spawn-ägaren, först när mätningarna visat behovet |
+| Terrängens storlek på disk | `.mesh` behåller positionerna, och originalen ligger kvar bredvid `.gz` och `.br` (4,2 GB för terrängen). Diskutrymme är inget problem, och three.js klickträff mot terrängen ska fungera direkt |
+| Vätska | Eget delsteg 2.5b direkt efter minimap-pyramiden: platta ytor per typ först |
+| Index för spawns | alpha-cores spawn-tabeller har bara index på karta. Editorn frågar per karta och filtrerar x/y utan index; alpha-cores schema ändras inte och ingen speglad tabell skapas. Blir det för långsamt föreslås ett rutnät per karta i minnet hos spawn-ägaren, först när mätningarna visat behovet. Uppmätt mot den riktiga servern (MariaDB 13.0, över nätverket): 24 ms per tile, 26 ms för 3×3 tiles, 100–120 ms för en hel kontinent, 64 tiles på 0,3 s med 8 parallella frågor. Inget rutnät behövs |
 | Texturformat | 0.5.3 använder BLP2, inte BLP1. Cacheformat nu: PNG. DXT direkt till GPU:n är en möjlig senare optimering |
 | Ignorerade spawns (`ignored = 1`) | Innehåll som inte finns i 0.5.3. Dolda som standard; en live-inställning visar dem, och då ritas de nedtonade så att de syns som särskilda |
 | Spawns på kartor som saknas i 0.5.3 | Till exempel karta 289. Loggas och hoppas över |
