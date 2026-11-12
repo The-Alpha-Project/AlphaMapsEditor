@@ -34,7 +34,7 @@ Katalognamnen på disk stämmer inte alltid med namnen i datan. Till exempel lig
 | DBC | WDBC i alla 109 filer | `libs/dbc` | Klart och testat |
 | BLP | **BLP2**, inte BLP1 (palett och DXT) | `libs/blp` | Klart och testat |
 | WDT | MVER 18, monolitisk med inbäddade tiles | `libs/wdt` | Klart och testat |
-| WDL | MVER 18, `MAOF` och `MARE` | `libs/wdl` | Senare |
+| WDL | MVER 18, `MAOF` och `MARE` | `libs/wdl` | Klart och testat |
 | WMO | v14, rot och grupper i en enda fil | `libs/wmo` | Klart och testat |
 | MDX | `MDLX`, VERS 1300 i alla 5 545 filer | `libs/mdx` | Klart och testat (statisk geometri) |
 | LIT | `lights.lit` per karta (dimma och ljus) | – | Senare |
@@ -175,6 +175,16 @@ Den tidigare räkningen mot den tillfälliga undersökningsdatabasen gav 2 390 m
   - **Magma och slem finns inte i 0.5.3.** Alla chunkar har flod, hav, båda eller ingen vätska.
   - 1 249 tiles i fyra kartor har vätska: Azeroth 496, Kalimdor 705, DeadminesInstance 27 och Shadowfang 21.
 - **Läsning.** Parsern läser aldrig hela filen. Den hoppar via `MAIN` till en tile och läser bara den tilens chunkar. Att öppna `Azeroth.wdt` tar 13 ms och att läsa Goldshire-tilen 16 ms. Alla 1 872 tiles läses på 22,6 s i en process.
+
+### WDL
+
+Verifierat i steg 2.7.
+
+- **Layout:** `MVER` (18), `MAOF` med 64 × 64 absoluta offset (0 = ingen tile) och en `MARE` om 1 090 byte per tile. Den innehåller 545 int16: först 17 × 17 yttre punkter, sedan 16 × 16 inre. Inga `MAHO`. Azeroth har 685 tiles, lika många som WDT:n.
+- **Yttre punkt (i, j)** är hörnet på terrängchunk (i, j), med i söderut och j österut som i WDT:n. Mot terrängens höjd i samma punkt avviker de med 0,50 yards i median och högst 1,1 yards, alltså bara heltalsavrundning, på alla 541 008 punkter i alla kartor. Transponerat blir avvikelsen 8,8 yards.
+- **Inre punkt (i, j)** ligger nära chunkens medelhöjd (avvikelse 0,57 yards i median, 4,1 vid 95:e percentilen), inte mitthöjden (0,76 respektive 9,4).
+- **Hela WDL-ytan mot den fina terrängen**, mätt i alla yttre och inre punkter: 0,58 yards i median, 5,5 vid 95:e percentilen och 290 som max (vid stup). För Elwynn-området utvärderat på den fina terrängens rutnät: 0,85 i median, 10,7 vid 95:e percentilen och 147 som max.
+- **Sprickor:** längs tilekanterna interpoleras WDL var 33:e yard och den fina terrängen var 4:e. Den grova kanten ligger över den fina med 0,16 yards i median, 16 vid 99:e percentilen och upp till 496 vid stup. Därför väljs kjolarnas djup per tile.
 
 ### WMO v14
 

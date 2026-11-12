@@ -93,6 +93,7 @@ AlphaMapsEdit/
 │   ├── mpq/
 │   ├── dbc/
 │   ├── blp/
+│   ├── wdl/                 # WDL: grov höjdkarta och meshen för terräng på långt håll
 │   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
 │   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
 │   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas, layout och vätska
@@ -202,6 +203,8 @@ MOCV är verkligt inbakat ljus: 2 575 av 3 061 interiörgrupper har varierande l
 
 **WMO-minimaps i cache.** `cache/wmo_minimaps/v1/<wmo-sökväg>/<grupp>.png` är en bild per WMO-grupp, ihopsatt av klientens tiles, och `index.json` anger per WMO (nyckel: modellens GLB-sökväg) gruppernas bilder och gränsboxar. Pixel (kolumn, rad) motsvarar WMO-lokalt x = min x + kolumn/2, y = min y + (höjd − rad)/2; klienten placerar bilden med WMO:ns placering, som GLB:n. Visas när kameran är inne i en byggnad, eller som karta för RazorfenDowns.
 
+**Terräng på långt håll i cache.** `cache/wdl/v1/<karta>/<rad>_<kol>.glb` är en grov mesh per tile i glTF-axlar. Noden är förflyttad till tilens origo, precis som terrängen. Ytan och kjolarna är en enda dubbelsidig primitiv, texturerad med tilens minimap-bild (`cache/minimap/v<n>/<karta>/6/<kol>_<rad>.png`, relativ URI). `tiles.json` anger kjolarnas djup och om minimap-bilden finns; 72 tiles saknar den och är grå. Minimap- och terrängstegens versioner ingår i stegets parametrar.
+
 **Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
 
 **Terrängen i cache.** `cache/terrain/v1/` innehåller `layout.bin` (texturkoordinater och atlaskoordinater, samma för alla tiles), `maps.json` och per karta `tiles.json` samt fem filer per tile: `.mesh`, `.json`, `.alpha.png`, `.shadow.png` och `.height`. Formaten beskrivs i `libs/terrain/`. Appen läser `.height` för markhöjden, med samma triangelindelning som den ritade terrängen. Tile-JSON:en anger texturerna som sökvägar under texturstegets katalog, så terrängsteget beror inte på texturstegets version.
@@ -227,6 +230,18 @@ Tre zoner runt kameran:
 | 3. Utkastningsradie | Allt utanför en radie som är större än förladdningsradien | Släpps från minnet |
 
 Utkastningsradien är större än förladdningsradien (hysteres), så att tiles inte laddas och släpps om och om igen när kameran står på en gräns.
+
+**Terräng på långt håll (WDL).** Bortom förladdningsradien ritas en grov tile från `cache/wdl/` i stället för den fina terrängen. Den är 17 × 17 + 16 × 16 punkter (cirka 28 KB) mot 37 120 punkter (cirka 1,1 MB), och texturen är tilens minimap-bild.
+
+| Zon | Fin terräng | WDL-tile |
+| --- | --- | --- |
+| Ritbufferten | Ritas | Ritas inte |
+| Förladdningsringen | Laddad, ritas inte | Kan finnas kvar från tidigare och tas bort |
+| Bortom förladdningsradien | Ritas inte | Ritas inom ritavståndet för WDL (eget, större värde) |
+
+- **Övergång:** när en fin tile är laddad ersätter den WDL-tilen på samma plats. Kjolarna längs WDL-tilens kanter (djup per tile, minst 10 yards) döljer sprickan mot den fina grannen.
+- **Minne och laddning:** WDL-tiles är så små att alla tiles inom WDL-avståndet kan hållas laddade. Hela Azeroth är cirka 685 · 28 KB ≈ 19 MB okomprimerat.
+- **Inställningar:** WDL:s ritavstånd blir en live-inställning i steg 3.
 
 Laddkön sorteras efter avstånd viktat med vinkeln mot kamerans riktning: nära och framför först, nära och bakom sedan, långt bort sist. Kön räknas om när kameran flyttats eller vridits mer än en tröskel, inte varje bildruta. Antalet samtidiga hämtningar är begränsat.
 
@@ -318,7 +333,7 @@ Varje delsteg ska ge något som går att köra och se.
       - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b (klart).
 
       En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
-   7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
+   7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`) (klart).
    8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
 
    Hela steg 2 blir klart innan steg 3 påbörjas.

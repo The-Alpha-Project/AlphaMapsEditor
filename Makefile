@@ -54,7 +54,7 @@ help:
 	@echo "  make check          - Everything below in order: deps, test, lint, validate-gltf"
 	@echo "  make test           - Run pytest"
 	@echo "  make lint           - Run ruff and mypy (must be clean)"
-	@echo "  make validate-gltf  - Run glTF-Validator on sample GLBs and every GLB in cache/"
+	@echo "  make validate-gltf  - Run glTF-Validator on sample GLBs and every GLB in cache/ (models, wdl)"
 	@echo "  make shell          - Open a shell in the extractor (tool) container"
 
 # --- Guards ---
@@ -132,11 +132,12 @@ test: env
 lint: env
 	$(TOOLS_RUN) sh -c "ruff check . && ruff format --check . && mypy"
 
-# Samples from libs/gltf, plus cache/models once the extractor writes models.
+# Samples from libs/gltf, plus every GLB the extractor wrote (cache/models, cache/wdl).
 validate-gltf: env
 	$(TOOLS_RUN) sh -c "PYTHONPATH=. $(PYTHON) tools/gltf-validator/samples.py $(GLTF_SAMPLES)"
 	$(NODE_RUN) npm ci --silent --no-audit --no-fund
-	$(NODE_RUN) node validate.mjs /srv/$(GLTF_SAMPLES) $(if $(wildcard cache/models),/srv/cache/models)
+	$(NODE_RUN) node validate.mjs /srv/$(GLTF_SAMPLES) \
+		$(if $(wildcard cache/models),/srv/cache/models) $(if $(wildcard cache/wdl),/srv/cache/wdl)
 
 shell: env
 	$(TOOLS_RUN) /bin/bash

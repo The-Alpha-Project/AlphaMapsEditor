@@ -52,8 +52,3 @@ def texture_uri(model: str, texture: str, models_dir: str, textures_dir: str) ->
     source = posixpath.dirname(posixpath.join(models_dir, model))
     target = posixpath.join(textures_dir, texture_relative(texture))
     return quote(posixpath.relpath(target, source))
-
-
-def model_uri(model: str, other: str) -> str:
-    """URI of another model's GLB (both relative to the models directory) from model."""
-    return quote(posixpath.relpath(other, posixpath.dirname(model)))
