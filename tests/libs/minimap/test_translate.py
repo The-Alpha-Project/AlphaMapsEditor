@@ -71,3 +71,22 @@ def test_images_run_east_and_south(game_data: GameData) -> None:
     as_named = np.abs(here[:, -1] - east[:, 0]).mean() + np.abs(here[-1, :] - south[0, :]).mean()
     transposed = np.abs(here[-1, :] - east[0, :]).mean() + np.abs(here[:, -1] - south[:, 0]).mean()
     assert as_named < transposed / 2
+
+
+def test_wmo_tile_names() -> None:
+    from libs.minimap.translate import wmo_tiles
+
+    text = f"dir: wmo\\x\nwmo\\X\\Inn_012_01_02.blp\t{HASH}\n"
+    tiles = wmo_tiles(parse_translate(text))
+    assert list(tiles) == ["World\\wmo\\X\\Inn.wmo"]
+    (tile,) = tiles["World\\wmo\\X\\Inn.wmo"]
+    assert (tile.group, tile.x, tile.y) == (12, 1, 2)
+
+
+def test_real_wmo_tiles(game_data: GameData) -> None:
+    from libs.minimap.translate import wmo_tiles
+
+    tiles = wmo_tiles(parse_translate(game_data.read(TRANSLATE).decode("latin-1")))
+    existing = [path for path in tiles if game_data.exists(path)]
+    assert (len(tiles), len(existing)) == (182, 181)  # TanarisRuins03 is not a WMO
+    assert sum(len(items) for items in tiles.values()) == 2408

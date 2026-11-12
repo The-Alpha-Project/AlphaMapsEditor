@@ -26,6 +26,7 @@ cache/
 │   └── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
 ├── placements/v1/
 │   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor)
+├── wmo_minimaps/v1/             index.json och <wmo-sökväg>/<grupp>.png, en bild per WMO-grupp
 ├── lookups/v2/                  creature_displays.json, gameobject_displays.json,
 │                                creature_model_data.json, warnings.json
 └── liquid/v1/

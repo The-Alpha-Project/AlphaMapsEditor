@@ -4,7 +4,7 @@ CLI-pipeline som bakar speldatan till `cache/` innan arbetet börjar (`make extr
 
 - `main.py` – läses uppifrån och ned: läs inställningar, kontrollera indata, kör stegen i ordning, skriv `manifest.json` sist.
 - `options.py` – `extract.workers` och `extract.png_compress_level` från inställningsdatabasen; `--workers` och `--png-level` går före (`make extract EXTRACT_ARGS="--workers 8"`).
-- `steps/` – ett steg per fil. Klart: `textures.py` (BLP2 → PNG) `terrain.py` (WDT-tiles → mesh, alfa- och skuggatlas, höjdkarta) `minimap.py` (minimap-tiles → PNG-tilepyramid per karta) `liquid.py` (MCLQ → vätskeytor per typ), `models.py` (WMO och MDX → GLB) `placements.py` (MDDF/MODF → manifest per tile) och `lookups.py` (displayId → modell och texturer). Kommer: WDL, lights.lit.
+- `steps/` – ett steg per fil. Klart: `textures.py` (BLP2 → PNG) `terrain.py` (WDT-tiles → mesh, alfa- och skuggatlas, höjdkarta) `minimap.py` (minimap-tiles → PNG-tilepyramid per karta) `liquid.py` (MCLQ → vätskeytor per typ), `models.py` (WMO och MDX → GLB) `placements.py` (MDDF/MODF → manifest per tile) `lookups.py` (displayId → modell och texturer) och `wmo_minimaps.py` (WMO-minimap-tiles → en bild per grupp). Kommer: WMO-vätska, WDL, lights.lit.
 - `models/` – omvandling modell → GLB: `paths.py` (sökvägar och textur-URI), `wmo.py` och `mdx.py`.
 - `humanoid.py` – vilka geoset och vilken hårtextur en humanoid display visar (en portering av klientens logik).
 - `maps.py` – kartorna i Map.dbc som har en WDT; terräng och minimap namnger sina kataloger efter dem.

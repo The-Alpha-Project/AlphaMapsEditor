@@ -191,6 +191,8 @@ Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar fi
 
 **Placeringarna i cache.** `cache/placements/v1/<karta>/<rad>_<kol>.json` listar tilens WMO- och doodad-placeringar med GLB-sökväg, världsposition och en färdig transform i glTF-axlar; `global.json` har en WMO-karta. Samma placering kan stå i flera tiles: 3 240 WMO-referenser gäller 2 570 placeringar och 287 201 doodad-referenser 270 840. Alla 17 031 upprepningar har identisk modell och transform, så klienten tar bort dubbletter via `unique_id` för både WMO och doodads.
 
+**WMO-minimaps i cache.** `cache/wmo_minimaps/v1/<wmo-sökväg>/<grupp>.png` är en bild per WMO-grupp, ihopsatt av klientens tiles, och `index.json` anger per WMO (nyckel: modellens GLB-sökväg) gruppernas bilder och gränsboxar. Pixel (kolumn, rad) motsvarar WMO-lokalt x = min x + kolumn/2, y = min y + (höjd − rad)/2; klienten placerar bilden med WMO:ns placering, som GLB:n. Visas när kameran är inne i en byggnad, eller som karta för RazorfenDowns.
+
 **Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
 
 **Terrängen i cache.** `cache/terrain/v1/` innehåller `layout.bin` (texturkoordinater och atlaskoordinater, samma för alla tiles), `maps.json` och per karta `tiles.json` samt fem filer per tile: `.mesh`, `.json`, `.alpha.png`, `.shadow.png` och `.height`. Formaten beskrivs i `libs/terrain/`. Appen läser `.height` för markhöjden, med samma triangelindelning som den ritade terrängen. Tile-JSON:en anger texturerna som sökvägar under texturstegets katalog, så terrängsteget beror inte på texturstegets version.
@@ -303,7 +305,7 @@ Varje delsteg ska ge något som går att köra och se.
       - 6a. `libs/gltf`: GLB-skrivare, validerad med glTF-Validator (`make validate-gltf`) (klart).
       - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`) (klart).
       - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning (klart).
-      - 6d. Instansernas WMO-minimaps (`dir: wmo\...` i `md5translate.txt`).
+      - 6d. WMO-minimaps från klientens tiles för alla 181 WMO som har några: RazorfenDowns och byggnaderna i världen (klart). De tio instanser som saknar tiles: se Framtida steg.
       - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b.
 
       En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
@@ -328,6 +330,7 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 - **Animationer** för MDX-modeller. `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
 - **NPC-rörelse** längs waypoints (`creature_movement`).
 - **Waypoint-rutter** visade som linjer i 3D-vyn och på kartan.
+- **Egenrenderade minimaps för instanser utan minimap i klienten.** Tio av elva instans-WMO (bland annat Blackfathom, Gnomeregan, Scarlet Monastery, Uldaman, Wailing Caverns och Sunken Temple) saknar minimap-tiles. De kan renderas ovanifrån från WMO-geometrin och texturerna, per grupp, i samma format som klientens WMO-minimaps (128 yards per 256 px).
 
 ## Beslut och öppna frågor
 

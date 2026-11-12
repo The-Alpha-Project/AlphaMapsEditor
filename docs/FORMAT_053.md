@@ -284,6 +284,19 @@ Azeroth\map00_00.blp	c21521f5111a9b4446b52deb1fa9fe9d.blp
   - Azeroth har 701 minimap-tiles mot 685 i WDT:n: 678 gemensamma, 23 utan terräng (enstaka testtiles och hörn) och 7 terrängtiles utan minimap. Kalidar har minimap för 16 av 56 tiles, PVPZone01 ingen alls.
 - Det finns också `World\Minimaps\wmo\...` med läsbara namn för en del WMO-minimaps.
 
+### WMO-minimaps
+
+Verifierat i steg 2.6d.
+
+- **Namn:** `<katalog>\\<wmo>_<grupp>_<x>_<y>.blp` i `md5translate.txt`; samma bilder finns med läsbara namn under `World\\Minimaps\\wmo\\`. 2 404 tiles hör till **181 WMO**; fyra tiles hör till `TanarisRuins03`, som inte är någon WMO.
+- **Instanser:** bara en av elva instans-WMO, `RazorfenDowns_instance`, har minimap-tiles (24 st, i 11 av gruppernas). De andra 180 är byggnader i världen (kapell, slott, smedjor, värdshus, lador ...). Wailing Caverns och Orgrimmar har tiles för grupper som WMO:n inte har (16, 17 respektive 196, 197).
+- **Skala:** 2 px per yard; en hel tile är 256 px för 128 × 128 yards. Antalet tiles per grupp är ⌈gränsbox / 128⌉ i 99 % av grupperna. Kanttiles är beskurna till närmaste tvåpotens (32, 64, 128 px).
+- **Orientering:** tile (x, y) täcker gruppens gränsbox från (min x + 128x, min y + 128y). Bilden har x åt höger och **y uppåt**, och den är förankrad i cellens nedre vänstra hörn. Ihopsatt blir mappningen x = min x + kolumn/2, y = min y + (bildhöjd − rad)/2, i WMO-lokala spelaxlar. Kontrollerat mot gruppernas golvtrianglar:
+  - korskorrelation över 614 grupper och åtta orienteringar
+  - golvet ligger till 99–100 % inuti bilden i varje RazorfenDowns-grupp
+  - WMO-väggarna överlagrade på de ihopsatta bilderna följer bildernas väggar, för RazorfenDowns, Goldshire Inn och Duskwood Chapel
+- **Alfa:** tilesen har 1-bitars alfa; utanför golven är de genomskinliga.
+
 ## alpha_dbc
 
 62 av klientens 109 DBC-filer finns som tabeller, och radantalet stämmer exakt för alla 62. Utöver dem finns alpha-cores egna `applied_updates` och `mdx_models_data`. Den senare har 213 rader med kort modellnamn, skala, radie och höjd, men ingen sökväg.
