@@ -7,14 +7,16 @@ numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökväga
 
 | Katalog | Format |
 | --- | --- |
-| `mpq/` | MPQ-arkiv (0.5.3: ofta en fil per arkiv, t.ex. `*.wdt.MPQ`) |
+| `mpq/` | MPQ v0-arkiv och `GameData`, ägaren som hittar en fil oavsett arkiv |
 | `dbc/` | WDBC |
-| `blp/` | BLP1-texturer |
+| `blp/` | BLP2-texturer |
 | `wdt/` | Alpha-WDT med inbäddade ADT/MCNK |
 | `wmo/` | WMO v14 |
 | `mdx/` | MDX-modeller |
 | `gltf/` | Skrivare för glTF/GLB |
 
-Tomma i steg 1; byggs i steg 2, verifierade mot riktiga filer.
+Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, `dbc/`, `blp/`.
+
+`GameData` tar datakatalogen som argument; biblioteket vet inte var den är monterad.
 
 **Bor inte här:** filsökvägar, databasfrågor, HTTP.

@@ -144,14 +144,18 @@ Regeln för `libs/`: ett bibliotek tar emot bytes och returnerar enkel data (dat
 
 | Bibliotek | 0.5.3 | MoP 5.4.8 (PyPandariaEmu) | Återanvändning |
 | --- | --- | --- | --- |
-| `mpq` | Äldre, enklare MPQ; många filer ligger som en fil per arkiv (t.ex. `*.wdt.MPQ`) | Nyare MPQ-versioner med utökade tabeller | Delvis: grundläsning, hash och dekomprimering |
+| `mpq` | MPQ v0 med zlib; åtta basarkiv med krypterad listfile, plus en fil per arkiv (t.ex. `*.wdt.MPQ`) utan listfile | Nyare MPQ-versioner med utökade tabeller | Delvis: grundläsning, hash och dekomprimering |
 | `dbc` | WDBC | WDBC/WDB2 med andra fält | Hög: läsaren, nya fältdefinitioner |
-| `blp` | BLP1 | BLP2 | Låg: nytt avkodningsflöde |
-| `wdt` | Monolitisk WDT med inbäddade ADT/MCNK | Separata ADT-filer | Låg: chunkläsning kan återanvändas |
+| `blp` | BLP2 (palett och DXT1/3/5) | BLP2 | Medel: samma format, men alfavarianterna måste verifieras |
+| `wdt` | Monolitisk WDT (MVER 18) med inbäddade ADT/MCNK | Separata ADT-filer | Låg: chunkläsning kan återanvändas |
 | `wmo` | v14 | v17 | Låg |
-| `mdx` | MDX (Warcraft 3-släkt) | M2 | Ingen |
+| `mdx` | MDX (`MDLX`, VERS 1300, Warcraft 3-släkt) | M2 | Ingen |
 
-Innan `dbc` byggs: kontrollera om alpha-core redan har DBC-datan i en egen databas (`alpha_dbc`). Då kan editorn läsa uppslag därifrån och `dbc` behövs bara för det som saknas.
+Detaljerna om filerna, `alpha_dbc` och spawn-tabellerna står i [FORMAT_053.md](FORMAT_053.md).
+
+**Speldata-ägaren.** `libs/mpq/game_data.py` (`GameData`) är den enda vägen till spelets filer. Den svarar på ”ge mig fil X” oavsett om filen ligger i ett basarkiv (hittad via listfile), i ett enskilt `<namn>.MPQ` på disk (där filen bara heter `Azeroth.wdt`), eller som lös fil (`md5translate.txt`). Katalogträdet matchas skiftlägesokänsligt, som på Windows. Filer läses med slumpvis åtkomst: bara de sektorer som en läsning berör packas upp.
+
+**WDT läses per tile.** En kontinents WDT är ungefär 750 MB okomprimerat och läses aldrig in hel. Parsern hoppar till en tile via `MAIN`-offseten och läser bara den tilens chunkar, med begränsade loopar och assertions på chunk-taggar och storlekar.
 
 ## Förextrahering
 
@@ -159,16 +163,18 @@ Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren �
 
 | Data | Bakas till | Vinst |
 | --- | --- | --- |
-| Texturer (BLP1) | PNG (ev. WebP för storleken) | Webbläsaren kan läsa dem |
+| Texturer (BLP2) | PNG (ev. WebP för storleken) | Webbläsaren kan läsa dem. Möjlig senare optimering: lämna DXT-texturerna komprimerade och ladda dem direkt till GPU:n (`WEBGL_compressed_texture_s3tc`), vilket sparar avkodning och minne |
 | Modeller (MDX) och byggnader (WMO v14) | glTF/GLB | three.js laddar dem direkt; kan öppnas i Blender för felsökning |
 | Terräng | Binära vertex-, normal- och indexbuffrar per chunk | Laddas rakt in på GPU:n, ingen beräkning i klienten |
 | Terrängens texturlager | Alphamaps per chunk + en färdig sammansatt textur för långt håll | Billig LOD |
 | Doodad- och WMO-placeringar | Manifest per tile (JSON) | Klienten vet direkt vad som ska hämtas |
 | Höjddata | Kompakt höjdkarta per tile | Snabb markhöjd vid placering av spawns, även i Flask |
-| DBC-uppslag | JSON (displayId → modell, namn m.m.) | Inga DBC-frågor under arbete |
+| DBC-uppslag som saknas i `alpha_dbc` | JSON (t.ex. `CreatureModelData`: modell-id → `.mdx`) | Se Uppslag nedan |
 | Minimap | PNG-tilepyramid | Se Minimap |
 
 Allt komprimeras i förväg (gzip/brotli) så att nginx skickar filerna utan att komprimera i farten. Sökvägarna innehåller en versionshash från extractorn, så att webbläsaren kan cacha i princip för evigt.
+
+**Uppslag.** Appen har en enda ägare för alla uppslag (displayId → modell, modell → sökväg osv.). Den läser från `alpha_dbc` där tabellen finns och från extractorns JSON för resten. Ingen annan kod vet varifrån svaret kommer.
 
 Spawns förextraheras **inte**, eftersom de ändras. De hämtas per tile-område via Flask: frågan använder alpha-cores index på karta och filtrerar x/y utan index (se Beslut).
 
@@ -267,11 +273,13 @@ Varje delsteg ska ge något som går att köra och se.
    4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor.
    5. Minimap-pyramiden.
    6. `libs/wmo`, `libs/mdx`, `libs/gltf` och modellsteget.
+   7. Senare: `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`).
+   8. Senare: `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
 3. **Steg 3 – 3D-världen**
    1. Terräng och kamera i Goldshire med streaming och buffringsringar.
    2. WMO-byggnader.
    3. MDX-doodads (träd, staket), instansierade.
-   4. NPC och GO som enkla markörer från databasen. Riktiga animerade modeller är ett senare steg.
+   4. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) visas som markör eller basmodell; deras ihopbakade texturer är ett senare steg, liksom animationer.
 
 ## Beslut och öppna frågor
 
@@ -281,13 +289,17 @@ Varje delsteg ska ge något som går att köra och se.
 | --- | --- |
 | UI för minimap och 3D | 3D-vyn fyller sidan; liten kvadratisk minimap uppe till höger, `M` växlar till fullbild (se Minimap) |
 | Editeringsverktyg | Sparas tills gränssnittet är på plats |
-| alpha-cores DBC-databas | Innehåller mycket men inte allt; undersöks närmare i steg 2 |
+| alpha-cores DBC-databas | 62 av klientens 109 DBC-filer finns, med exakt samma radantal. Det som saknas och behövs (främst `CreatureModelData`) bakas av extractorn till JSON. En ägare i appen döljer varifrån uppslag kommer |
 | Minimap-tiles i 0.5.3 | Måste extraheras och sättas ihop innan de renderas |
 | Återanvändning från Dashboard-exemplet | Kamerahastighet, LOD, dimavstånd, spawnavstånd, markör eller textur, och vad som laddas (GO, NPC, doodads) blir standardinställningar (se Streaming) |
 | Mönster från `pandaria_548_docker` | Katalogstrukturen och framför allt Makefile tas över |
 | Omladdning av spawns | alpha-core saknar stöd; editorn ska själv ladda om så mycket som möjligt utan omstart. Ändringar i spelet kräver fortfarande omstart av alpha-core |
 | Wheels för Python 3.15 | Finns för Flask, gunicorn, PyMySQL, numpy, Pillow, brotli, pytest, ruff och mypy (kontrollerat i steg 1) |
 | Index för spawns | alpha-cores spawn-tabeller har bara index på karta. Editorn frågar per karta och filtrerar x/y utan index; alpha-cores schema ändras inte och ingen speglad tabell skapas. Blir det för långsamt föreslås ett rutnät per karta i minnet hos spawn-ägaren, först när mätningarna visat behovet |
+| Texturformat | 0.5.3 använder BLP2, inte BLP1. Cacheformat nu: PNG. DXT direkt till GPU:n är en möjlig senare optimering |
+| Ignorerade spawns (`ignored = 1`) | Innehåll som inte finns i 0.5.3. Dolda som standard; en live-inställning visar dem, och då ritas de nedtonade så att de syns som särskilda |
+| Spawns på kartor som saknas i 0.5.3 | Till exempel karta 289. Loggas och hoppas över |
+| Humanoida NPC | Markör eller basmodell i steg 3; riktiga texturer senare |
 | Inställningar som kräver omstart | Inga i nuläget; alla är live. Kolumnen `is_live` och markeringen ”väntar på omstart” finns för när det behövs |
 
 ### Kvar att besvara

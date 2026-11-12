@@ -179,7 +179,7 @@ Läs ut följande från Dashboard-exemplet i PPE och lägg dem som startvärden 
 | --- | --- | --- |
 | `mpq` | Äldre, enklare MPQ; många filer ligger som en fil per arkiv (t.ex. `*.wdt.MPQ`) | Nyare MPQ med utökade tabeller |
 | `dbc` | WDBC | WDBC/WDB2 med andra fält |
-| `blp` | BLP1 | BLP2 |
+| `blp` | BLP2 (rättat efter undersökningen i steg 2; först antaget BLP1) | BLP2 |
 | `wdt` | Monolitisk WDT med inbäddade ADT/MCNK | Separata ADT-filer |
 | `wmo` | v14 | v17 |
 | `mdx` | MDX (Warcraft 3-släkt) | M2 |
@@ -194,7 +194,7 @@ Allt som inte ändras under arbete bakas av extractorn till `cache/` och servera
 
 | Data | Bakas till |
 | --- | --- |
-| Texturer (BLP1) | PNG (ev. WebP) |
+| Texturer (BLP2) | PNG (ev. WebP); DXT direkt till GPU:n är en möjlig senare optimering |
 | Modeller (MDX) och byggnader (WMO v14) | glTF/GLB |
 | Terräng | Binära vertex-, normal- och indexbuffrar per chunk |
 | Terrängens texturlager | Alphamaps per chunk + sammansatt textur för långt håll |
