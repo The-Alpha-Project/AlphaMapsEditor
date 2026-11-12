@@ -37,7 +37,7 @@ Katalognamnen på disk stämmer inte alltid med namnen i datan. Till exempel lig
 | WDL | MVER 18, `MAOF` och `MARE` | `libs/wdl` | Klart och testat |
 | WMO | v14, rot och grupper i en enda fil | `libs/wmo` | Klart och testat |
 | MDX | `MDLX`, VERS 1300 i alla 5 545 filer | `libs/mdx` | Klart och testat (statisk geometri) |
-| LIT | `lights.lit` per karta (dimma och ljus) | – | Senare |
+| LIT | `lights.lit` per karta (dimma och ljus) | `libs/lit` | Klart och testat |
 
 ### MPQ
 
@@ -175,6 +175,18 @@ Den tidigare räkningen mot den tillfälliga undersökningsdatabasen gav 2 390 m
   - **Magma och slem finns inte i 0.5.3.** Alla chunkar har flod, hav, båda eller ingen vätska.
   - 1 249 tiles i fyra kartor har vätska: Azeroth 496, Kalimdor 705, DeadminesInstance 27 och Shadowfang 21.
 - **Läsning.** Parsern läser aldrig hela filen. Den hoppar via `MAIN` till en tile och läser bara den tilens chunkar. Att öppna `Azeroth.wdt` tar 13 ms och att läsa Goldshire-tilen 16 ms. Alla 1 872 tiles läses på 22,6 s i en process.
+
+### lights.lit
+
+Verifierat i steg 2.8, mot klientens egen kod (`Common/LightsAndFog.cpp`, `Common/DayNight.cpp`).
+
+- **Filer:** 11 kartor har `lights.lit` (Azeroth 56 ljus, Kalimdor 85, test 19, övriga 1–3). `UnderMine` har version 0x80000003, som klienten avvisar; där används inget ljus. `Azeroth/areatest.lit` (version 2) läses inte av klienten.
+- **Layout:** version (0x80000004) och antal ljus. Därefter 64 byte per ljus: chunk (2 int), chunkradie, position (3 float), radie, avtoningsavstånd och namn (32 byte). Därefter fyra block om 5 456 byte per ljus: normalt, storm, under vatten och storm under vatten. Varje block har 18 färgspår med upp till 32 nyckelpunkter (tid, BGRA), 32 dimslut, 32 dimstartsfaktorer, `highlightSky`, 4 × 32 himmelsvärden och molnmask. Alla filers storlek stämmer exakt.
+- **Spår:** 0 direktljus, 1 omgivningsljus, 2–7 himmel (sex färger, från zenit till horisont), 8 skuggans opacitet, 9–13 moln (9 är solens och månens färg), 14–17 vatten. Dimmans tider följer spår 7, himmelsvärdenas spår 9. Ett dygn är 2 880 enheter (halvminuter), och spåren går runt vid midnatt med heltalsinterpolering.
+- **Enhet:** position, radie, avtoningsavstånd och dimslut lagras i 1/36 yard. Världsposition: x = offset − z/36, y = offset − x/36, z = y/36, med samma offset som WMO-placeringar (17 066,67, eller 0 på dungeonkartor). Ljus 0 är det globala ljuset (chunk −1, −1).
+- **Verkan:** ett områdesljus gäller fullt inom sin radie och tonar ut linjärt till avtoningsavståndet. Flera ljus läggs på i avståndsordning ovanpå det globala.
+- **Kontroll:** Azeroths områdesljus ligger över sina områden (till exempel Duskwood, Westfall, Blasted Lands och Dun Morogh, ritade över minimapen). Himlen är blå vid middag, vilket bekräftar färgordningen BGRA.
+- **Instansernas filer är mallkopior:** Monastery och StormwindPrison innehåller "WestFall" och "WestFallDeadmines". Med dungeon-offset 0 hamnar de långt från instansen, så där verkar bara det globala ljuset, precis som i klienten. På DeadminesInstance, som har terräng, ligger "WestFallDeadmines" exakt över instansens spawns.
 
 ### WDL
 

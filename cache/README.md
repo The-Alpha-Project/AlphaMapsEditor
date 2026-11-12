@@ -27,6 +27,7 @@ cache/
 ├── placements/v2/
 │   └── <karta>/                 tiles.json, <rad>_<kol>.json och global.json (WMO-kartor)
 ├── wmo_minimaps/v1/             index.json och <wmo-sökväg>/<grupp>.png, en bild per WMO-grupp
+├── lights/v1/                   <karta>.json: ljus och dimma över dygnet, och maps.json
 ├── wdl/v1/                      <karta>/<rad>_<kol>.glb (terräng på långt håll) och tiles.json
 ├── lookups/v2/                  creature_displays.json, gameobject_displays.json,
 │                                creature_model_data.json, warnings.json

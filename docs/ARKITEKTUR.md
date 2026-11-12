@@ -93,6 +93,7 @@ AlphaMapsEdit/
 │   ├── mpq/
 │   ├── dbc/
 │   ├── blp/
+│   ├── lit/                 # lights.lit: globalt ljus och områdesljus, dimma och himmel över dygnet
 │   ├── wdl/                 # WDL: grov höjdkarta och meshen för terräng på långt håll
 │   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
 │   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
@@ -204,6 +205,10 @@ MOCV är verkligt inbakat ljus: 2 575 av 3 061 interiörgrupper har varierande l
 **WMO-minimaps i cache.** `cache/wmo_minimaps/v1/<wmo-sökväg>/<grupp>.png` är en bild per WMO-grupp, ihopsatt av klientens tiles, och `index.json` anger per WMO (nyckel: modellens GLB-sökväg) gruppernas bilder och gränsboxar. Pixel (kolumn, rad) motsvarar WMO-lokalt x = min x + kolumn/2, y = min y + (höjd − rad)/2; klienten placerar bilden med WMO:ns placering, som GLB:n. Visas när kameran är inne i en byggnad, eller som karta för RazorfenDowns.
 
 **Terräng på långt håll i cache.** `cache/wdl/v1/<karta>/<rad>_<kol>.glb` är en grov mesh per tile i glTF-axlar. Noden är förflyttad till tilens origo, precis som terrängen. Ytan och kjolarna är en enda dubbelsidig primitiv, texturerad med tilens minimap-bild (`cache/minimap/v<n>/<karta>/6/<kol>_<rad>.png`, relativ URI). `tiles.json` anger kjolarnas djup och om minimap-bilden finns; 72 tiles saknar den och är grå. Minimap- och terrängstegens versioner ingår i stegets parametrar.
+
+**Ljus och dimma i cache.** `cache/lights/v1/<karta>.json` innehåller det globala ljuset och områdesljusen, med världsposition, radie och avtoningsavstånd i yards, och för var och en de fyra varianterna (normalt, storm, under vatten, storm under vatten): 18 färgspår, dimslut, dimstart och himmelsvärden över dygnet. Klienten utvärderar spåren för vald tid på dygnet med klientens regler (`libs/lit/lit.py` visar dem) och lägger områdesljusen ovanpå det globala efter avstånd. En karta utan ljus får vitt ljus och ingen dimma.
+
+Förslag för steg 3: en live-inställning för tid på dygnet (standard middag) och en för att stänga av dimman i arbetsläge, på samma sätt som arbetsljuset för WMO-interiörer.
 
 **Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
 
@@ -334,7 +339,7 @@ Varje delsteg ska ge något som går att köra och se.
 
       En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
    7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`) (klart).
-   8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`).
+   8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`) (klart).
 
    Hela steg 2 blir klart innan steg 3 påbörjas.
 3. **Steg 3 – 3D-världen**

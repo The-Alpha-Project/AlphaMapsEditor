@@ -19,6 +19,7 @@ Steps (extractor/steps/), added here by hand in order as they are built:
     lookups    display ids -> model GLBs and textures (JSON)
     wmo_minimaps   WMO minimap tiles -> one image per WMO group
     wdl        WDL -> coarse far-terrain GLB per tile, minimap-textured, with skirts
+    lights     lights.lit -> global and area lights, fog and sky over the day (JSON)
 
 Run it with `make extract` (EXTRACT_ARGS="--workers 8 --png-level 1" to override).
 """
@@ -31,7 +32,18 @@ from pathlib import Path
 from extractor.manifest import remove_manifest, write_manifest
 from extractor.options import ExtractOptions, OptionsError, load_options
 from extractor.step import StepResult
-from extractor.steps import liquid, lookups, minimap, models, placements, terrain, textures, wdl, wmo_minimaps
+from extractor.steps import (
+    lights,
+    liquid,
+    lookups,
+    minimap,
+    models,
+    placements,
+    terrain,
+    textures,
+    wdl,
+    wmo_minimaps,
+)
 from libs.mpq.game_data import GameData
 
 GAME_DATA_DIR = Path("/data/wow")
@@ -48,6 +60,7 @@ STEPS: list[tuple[str, Step]] = [
     ("lookups", lookups.run),
     ("wmo_minimaps", wmo_minimaps.run),
     ("wdl", wdl.run),
+    ("lights", lights.run),
 ]
 
 log = logging.getLogger("extractor")
