@@ -7,7 +7,7 @@
 //
 // A line is ".<name> <arguments>"; the name is case-insensitive, arguments
 // are split on whitespace (`raw` keeps the text after the name as typed).
-// .help lists every command.
+// .help lists every command, then the sections added with addHelp() (the keys).
 
 export function info(text) {
   return { text, kind: 'info' };
@@ -20,11 +20,21 @@ export function error(text) {
 export class Commands {
   constructor() {
     this.commands = new Map();   // name -> {usage, help, run}
+    this.helpSections = [];      // functions returning lines, read when .help runs
     this.register('help', {
       usage: '.help',
-      help: 'list the commands',
-      run: async () => [...this.commands.entries()].map(([, command]) => info(`${command.usage} - ${command.help}`)),
+      help: 'list the commands and keys',
+      run: async () => [
+        info('Commands:'),
+        ...[...this.commands.values()].map((command) => info(`  ${command.usage} - ${command.help}`)),
+        ...this.helpSections.flatMap((section) => section().map(info)),
+      ],
     });
+  }
+
+  // section(): lines of text added after the commands in .help.
+  addHelp(section) {
+    this.helpSections.push(section);
   }
 
   register(name, command) {

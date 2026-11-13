@@ -52,6 +52,7 @@ async function startWorld(settings) {
     window.alphaMapsView = view;
     const commands = new Commands();
     registerTeleportCommands(commands, { view, settings });
+    commands.addHelp(() => keyHelp(settings));
     new CommandBox(document.body, commands, settings);
   } catch (error) {
     message.textContent = `The 3D view could not start: ${error.message || error}`;
@@ -69,6 +70,20 @@ function settingsLoaded(settings) {
     settings.onChange(check);
     settings.reload().then(check, showError(document.querySelector('#settings-message')));
   });
+}
+
+// The keys, for .help: letters that are settings are read now, so the list follows them.
+function keyHelp(settings) {
+  const key = (name) => String(settings.value(name));
+  const upper = (name) => key(name).toUpperCase();
+  return [
+    'Keys:',
+    '  WASD - move (hold the right mouse button to look)',
+    `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
+    `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map / hide minimap`,
+    `  ${upper('render.stats_toggle_key')} - stats box`,
+    '  Enter - command box',
+  ];
 }
 
 function wirePanel() {
