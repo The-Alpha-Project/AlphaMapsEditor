@@ -3,8 +3,10 @@
 // RenderLiquid_0), owned by LiquidMaterials: one material per rule, shared by
 // every tile and building. All opaque, fogged, seen from both sides.
 //
-//   terrain river   colour from the light's water colours 2 -> 3 by the distance from the camera
-//                   (squared / 225, so fully "deep" from 15 yards), lit by the sun from above,
+//   terrain river   colour from the light's water colours 2 -> 3: above water by the vertex's depth byte
+//                   (/ 9 * 0.2142857, capped at 1: fully "deep" from 42 depth units), with the camera
+//                   in river water by the distance from the camera (squared / 225, so fully "deep" from
+//                   15 yards) (MapWater.cpp RenderRiver0V: camLiquid); lit by the sun from above,
 //                   plus the lake texture at world x, y * 0.14 (texture blend Add)
 //   terrain ocean   colour from water colours 0 -> 1 by the vertex's depth byte (* 21/36 * 0.0375,
 //                   capped at 1; the deepest row darkened to 75 % brightness), lit, plus the ocean
@@ -19,8 +21,7 @@
 //
 // Textures: the client's 30 frames per liquid (XTextures\<set>\<name>.<1-30>.blp, 1.25 seconds a
 // loop); the still frame is frame 1. They are model textures: the texture pool and its KTX2/DXT path.
-// The client's specular water pixel shader (Ocean0.bls, an option) and the river's colour by depth
-// when the camera is under water are not done.
+// The client's specular water pixel shader (Ocean0.bls, an option) is not done.
 
 import { BufferAttribute, BufferGeometry, DoubleSide, GLSL3, Group, Mesh, ShaderMaterial, Vector3 } from 'three';
 import { FOG_GLSL } from '../renderer/scene_uniforms.js';
@@ -44,6 +45,7 @@ in vec2 liquidValue;
 uniform vec3 uAmbient;
 uniform vec3 uDirect;
 uniform vec3 uLightDirection;
+uniform float uRiverByDistance;
 out vec2 vUv;
 out float vDepth;
 out vec3 vLight;
@@ -58,7 +60,7 @@ void main() {
   vDepth = 0.0;
 #if defined(RIVER)
   vec3 toCamera = world.xyz - cameraPosition;
-  vDepth = dot(toCamera, toCamera) / 225.0;
+  vDepth = mix(liquidValue.x * (1.0 / 9.0) * 0.21428572, dot(toCamera, toCamera) / 225.0, uRiverByDistance);
   vUv = worldXY * 0.14;
 #elif defined(OCEAN)
   vDepth = liquidValue.x * (21.0 / 36.0) * 0.0375;
@@ -189,6 +191,7 @@ function createMaterial(shared, defines, entry, color) {
       uAmbient: shared.uAmbient,
       uDirect: shared.uDirect,
       uLightDirection: shared.uLightDirection,
+      uRiverByDistance: shared.uRiverByDistance,
       uFogEnabled: shared.uFogEnabled,
       uFogColor: shared.uFogColor,
       uFogNear: shared.uFogNear,

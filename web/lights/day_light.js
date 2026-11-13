@@ -8,7 +8,11 @@
 //      result: fully inside its radius, fading out linearly to its dropoff
 //      (DoAreaLights, ScaleOutputs);
 //   3. the light direction from the time (SetDirection), and the terrain
-//      shadow colour from the ambient colour (SetLightColors).
+//      shadow colour from the ambient colour (SetLightColors);
+//   4. with the camera in liquid (liquid/camera_liquid.js; SetColors): under river or
+//      ocean water the lights' water variant, and in the ocean darker with depth
+//      (darken = 1 - max(z, -30) / -30; fog colour and ambient x (darken + 1) / 2,
+//      direct x darken / 4 + 3/4); in magma or slime the client's fixed lights.
 //
 // Colours stay 0..255 integers here, as in the client; the renderer divides.
 
@@ -34,20 +38,32 @@ export class DayLight {
     this.document = document;
   }
 
-  // world: {x, y, z} of the camera; hours: 0..24. Returns a LightState.
-  evaluate(world, hours) {
+  // world: {x, y, z} of the camera; hours: 0..24; liquid: the camera's liquid (CAMERA_LIQUID, 15 none).
+  // Returns a LightState.
+  evaluate(world, hours, liquid = NONE) {
     const progression = ((hours / 24) % 1 + 1) % 1;
     const time = Math.trunc(progression * DAY);
-    const state = this.document === null ? whiteLight() : this.lightAt(world, time);
+    const water = liquid === RIVER || liquid === OCEAN;
+    let state;
+    if (this.document === null) state = whiteLight();
+    else if (liquid === MAGMA || liquid === SLIME) state = fixedLight(liquid === MAGMA ? MAGMA_LIGHT : SLIME_LIGHT);
+    else state = this.lightAt(world, time, water ? 'water' : 'normal');
+    if (liquid === OCEAN) {
+      const darken = 1 - Math.max(world.z, -30) * (-1 / 30);
+      const scale = (factor) => (color) => color.map((value) => Math.trunc(value * factor));
+      state.sky[5] = scale((darken + 1) / 2)(state.sky[5]);   // the fog colour
+      state.ambient = scale((darken + 1) / 2)(state.ambient);
+      state.direct = scale(darken * 0.25 + 0.75)(state.direct);
+    }
     state.direction = sunDirection(progression);
     state.shadowColor = state.ambient.map((value) => (85 * value + 255) >> 8);
     state.shadowOpacity = state.shadowBand[0] / 255;
     return state;
   }
 
-  lightAt(world, time) {
+  lightAt(world, time, variant = 'normal') {
     const lights = this.document.lights;
-    const state = trackValues(lights[0].variants.normal, time);
+    const state = trackValues(lights[0].variants[variant], time);
     const near = [];
     for (let index = 1; index < lights.length; index += 1) {
       const light = lights[index];
@@ -61,7 +77,7 @@ export class DayLight {
       if (distance > light.radius) {
         alpha = 1.0 - (distance - light.radius) / (light.dropoff - light.radius);
       }
-      blendInto(state, trackValues(light.variants.normal, time), alpha);
+      blendInto(state, trackValues(light.variants[variant], time), alpha);
     }
     state.lit = true;
     return state;
@@ -80,6 +96,29 @@ function trackValues(variant, time) {
     water: range(WATER_BANDS).map((index) => colorAt(bands[BAND.water0 + index], time)),
     fogEnd: valueAt(fogTimes, variant.fog.map((marker) => marker[1]), time),
     fogStartScalar: valueAt(fogTimes, variant.fog.map((marker) => marker[2]), time),
+  };
+}
+
+// The client's fixed lights in magma and slime (DayNightInitialize: s_magmaLight, s_slimeLight); the rest of
+// their fields are zero.
+const MAGMA_LIGHT = { ambient: [0x6f, 0x20, 0x00], direct: [0xff, 0x55, 0x00], fogEnd: 27, fogStartScalar: -2,
+  fog: [0xc8, 0x34, 0x00] };
+const SLIME_LIGHT = { ambient: [0x00, 0x60, 0x00], direct: [0x4e, 0x93, 0x14], fogEnd: 50, fogStartScalar: -1,
+  fog: [0x00, 0xff, 0x00] };
+const RIVER = 0;
+const OCEAN = 1;
+const MAGMA = 2;
+const SLIME = 3;
+const NONE = 15;
+const BLACK = [0, 0, 0];
+
+function fixedLight(light) {
+  return {
+    lit: true,
+    direct: light.direct, ambient: light.ambient, shadowBand: [0x80, 0x80, 0x80],
+    sky: range(SKY_BANDS).map((index) => (index === 5 ? light.fog : BLACK)),
+    water: range(WATER_BANDS).map(() => BLACK),
+    fogEnd: light.fogEnd, fogStartScalar: light.fogStartScalar,
   };
 }
 

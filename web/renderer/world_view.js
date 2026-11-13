@@ -30,6 +30,7 @@ import { markerProgramVariants } from '../spawns/spawn_markers.js';
 import { mdxProgramVariants } from '../mdx/mdx_material.js';
 import { ParticleMaterials } from '../particles/particle_material.js';
 import { PortalView, SKY_LAYER, TERRAIN_LAYER } from '../wmo/wmo_portals.js';
+import { CAMERA_LIQUID, CameraLiquid } from '../liquid/camera_liquid.js';
 import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
@@ -86,6 +87,7 @@ export class WorldView {
     this.sky.mesh.layers.set(SKY_LAYER);
     this.scene.add(this.sky.mesh);
     this.portalView = new PortalView();
+    this.cameraLiquid = new CameraLiquid();
     this.renderSize = new Vector2();
     this.insideGroup = null;   // the interior WMO group the camera is in, or null
     this.terrainRects = null;  // where the terrain is drawn while inside (null: everywhere)
@@ -284,8 +286,14 @@ export class WorldView {
     if (this.switching) return;
     const world = this.camera.world;
     this.minimap.follow(world, this.camera.facing);
-    const light = this.dayLight.evaluate(world, this.timeOverride ?? this.settings.value('render.time_of_day'));
+    // The camera's liquid (liquid/camera_liquid.js): the light's water variant, the river's colour by distance,
+    // no sky (the screen clears to the fog colour), as the client does under water.
+    this.camera.camera.updateMatrixWorld();
+    const liquid = this.cameraLiquid.update(this.camera.camera, this.streamer, this.wmos);
+    const light = this.dayLight.evaluate(world, this.timeOverride ?? this.settings.value('render.time_of_day'), liquid);
     this.shared.apply(light, this.settings);
+    this.shared.uniforms.uRiverByDistance.value = liquid === CAMERA_LIQUID.river ? 1 : 0;
+    this.sky.mesh.visible = liquid === CAMERA_LIQUID.none;
     this.camera.setFar(this.farPlane());
     this.renderer.setClearColor(this.shared.fog.color);
     const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };

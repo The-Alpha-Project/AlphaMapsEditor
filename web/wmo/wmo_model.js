@@ -87,7 +87,10 @@ export class WmoModel {
           ? this.material(fields)
           : this.liquidMaterials.wmo(extras);
         const mesh = new Mesh(geometry, material);
-        if (extras.liquid !== undefined) mesh.renderOrder = 1;
+        if (extras.liquid !== undefined) {
+          mesh.renderOrder = 1;
+          mesh.userData.liquidKind = extras.liquid;   // 'water', 'magma', 'slime' (liquid/camera_liquid.js)
+        }
         group.add(mesh);
       }
       group.userData.bounds = { min: bounds.min.toArray(), max: bounds.max.toArray() };

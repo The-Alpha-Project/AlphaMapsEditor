@@ -20,6 +20,7 @@ export class SceneUniforms {
       uSky: { value: Array.from({ length: 6 }, () => new Vector3(1, 1, 1)) },
       uWater: { value: Array.from({ length: 4 }, () => new Vector3(1, 1, 1)) },
       uFogEnabled: { value: 1.0 },
+      uRiverByDistance: { value: 0.0 },   // 1 with the camera in river water (liquid/liquid_material.js)
       uFogColor: { value: new Vector3(1, 1, 1) },
       uFogNear: { value: 0.0 },
       uFogFar: { value: 1.0 },

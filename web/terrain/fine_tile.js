@@ -39,6 +39,7 @@ export class FineTile {
     // The client draws no terrain slime (liquid/liquid_material.js): such surfaces get no mesh.
     this.liquids = data.liquid.filter((surface) => liquidMaterials.terrain(surface.kind) !== null).map((surface) => {
       const mesh = new Mesh(liquidGeometry(surface), liquidMaterials.terrain(surface.kind));
+      mesh.userData.liquidKind = surface.kind;   // LIQUID_KINDS: for the camera's liquid (liquid/camera_liquid.js)
       mesh.matrixAutoUpdate = false;
       mesh.renderOrder = 1;
       this.bytes += geometryBytes(mesh.geometry);
