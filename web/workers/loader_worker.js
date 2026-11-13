@@ -370,11 +370,12 @@ function decodeMesh(buffer) {
   };
 }
 
-// libs/terrain/liquid.py: 32-byte header, 16 bytes per section, then per section positions and indices.
+// libs/terrain/liquid.py (format 2): 32-byte header, 16 bytes per section, then per section positions,
+// two values per vertex (depth, or magma s and t) and indices.
 function decodeLiquid(buffer) {
   const view = new DataView(buffer);
   const magic = String.fromCharCode(...new Uint8Array(buffer, 0, 4));
-  if (magic !== LIQUID_MAGIC || view.getUint32(4, true) !== 1) throw new Error(`not a liquid file: ${magic}`);
+  if (magic !== LIQUID_MAGIC || view.getUint32(4, true) !== 2) throw new Error(`not a format 2 liquid file: ${magic}`);
   const count = view.getUint32(12, true);
   const surfaces = [];
   for (let index = 0; index < count; index += 1) {
@@ -383,10 +384,12 @@ function decodeLiquid(buffer) {
     const vertexCount = view.getUint32(at + 4, true);
     const indexCount = view.getUint32(at + 8, true);
     const offset = view.getUint32(at + 12, true);
-    const indicesAt = offset + vertexCount * 12;
+    const valuesAt = offset + vertexCount * 12;
+    const indicesAt = offset + vertexCount * 20;
     surfaces.push({
       kind,
       positions: positionsToThree(new Float32Array(buffer, offset, vertexCount * 3)),
+      values: new Float32Array(buffer.slice(valuesAt, valuesAt + vertexCount * 8)),
       indices: new Uint16Array(buffer.slice(indicesAt, indicesAt + indexCount * 2)),
     });
   }

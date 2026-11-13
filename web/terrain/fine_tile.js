@@ -36,8 +36,9 @@ export class FineTile {
     this.bytes += geometryBytes(this.terrain.geometry, new Set(Object.values(layout)));
     this.group.add(this.terrain);
 
-    this.liquids = data.liquid.map((surface) => {
-      const mesh = new Mesh(liquidGeometry(surface), liquidMaterials.get(surface.kind));
+    // The client draws no terrain slime (liquid/liquid_material.js): such surfaces get no mesh.
+    this.liquids = data.liquid.filter((surface) => liquidMaterials.terrain(surface.kind) !== null).map((surface) => {
+      const mesh = new Mesh(liquidGeometry(surface), liquidMaterials.terrain(surface.kind));
       mesh.matrixAutoUpdate = false;
       mesh.renderOrder = 1;
       this.bytes += geometryBytes(mesh.geometry);
@@ -82,6 +83,7 @@ function terrainGeometry(mesh, layout) {
 function liquidGeometry(surface) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(surface.positions, 3));
+  geometry.setAttribute('liquidValue', new BufferAttribute(surface.values, 2));   // depth, or magma s and t
   geometry.setIndex(new BufferAttribute(surface.indices, 1));
   geometry.computeBoundingSphere();
   return geometry;

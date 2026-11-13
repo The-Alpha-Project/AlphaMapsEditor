@@ -12,7 +12,7 @@ import { ColorManagement, LinearSRGBColorSpace, Scene, WebGLRenderer } from 'thr
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
 import { SkyDome } from '../lights/sky_dome.js';
-import { createLiquidMaterials, liquidProgramVariants } from '../liquid/liquid_material.js';
+import { LiquidMaterials } from '../liquid/liquid_material.js';
 import { ModelTextures } from '../models/model_textures.js';
 import { MinimapView } from '../minimap/minimap_view.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
@@ -98,8 +98,6 @@ export class WorldView {
       ['RGBA8', 256, 256, true, REPEAT, REPEAT, 1],
     ]);
     this.wmoLight = new WmoLightUniforms();
-    const liquidMaterials = createLiquidMaterials(this.shared.uniforms);
-    this.liquidMaterials = liquidMaterials;
     this.catalog = catalog;
     this.elements = elements;
     this.terrainShared = createTerrainShared({ loader, catalog, memory: this.memory, renderer: this.renderer });
@@ -107,6 +105,7 @@ export class WorldView {
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
       pool: this.pool, gpuUrl: gpuTextureUrl(catalog),
     });
+    this.liquidMaterials = new LiquidMaterials(this.shared.uniforms, this.modelTextures, catalog.base('textures'));
     this.firstDraws = new FirstDrawBudget(settings);
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
@@ -117,7 +116,7 @@ export class WorldView {
     this.applySettings();
     // Every program the view can need, used once now (see renderer/gpu_uploader.js).
     this.warmPrograms = [wmoProgramVariants(this.shared.uniforms, this.wmoLight),
-      mdxProgramVariants(this.shared.uniforms, this.wmoLight), liquidProgramVariants(this.liquidMaterials),
+      mdxProgramVariants(this.shared.uniforms, this.wmoLight), this.liquidMaterials.programVariants(),
       markerProgramVariants(this.shared.uniforms)];
     for (const variants of this.warmPrograms) this.uploader.warmUp(variants.group, this.camera.camera);
     this.pool.warmUp();

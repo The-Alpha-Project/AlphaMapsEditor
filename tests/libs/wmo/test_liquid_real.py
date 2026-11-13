@@ -67,3 +67,24 @@ def _floor_below(triangles: np.ndarray, x: float, y: float, surface: float) -> b
     inside = valid & (u >= 0) & (v >= 0) & (u + v <= 1)
     z = a[:, 2] + u * (c[:, 2] - a[:, 2]) + v * (b[:, 2] - a[:, 2])
     return bool((inside & (z < surface + 0.2)).any())
+
+
+def test_texture_sets_follow_the_liquid_type(game_data: GameData) -> None:
+    """Fast water only in one Stormwind group (type 8); lava in Ironforge; slime in Undercity."""
+    found: dict[str, set[str]] = {}
+    for name in (
+        "World\\wmo\\Azeroth\\Buildings\\Stormwind\\Stormwind.wmo",
+        "World\\wmo\\KhazModan\\Cities\\Ironforge\\ironforge.wmo",
+        "World\\wmo\\Lorderon\\Undercity\\Undercity.wmo",
+    ):
+        if not game_data.exists(name):
+            continue
+        for group in read_wmo(game_data.read(name)).groups:
+            liquid = parse_liquid(group)
+            if liquid is not None and liquid.drawn.any():
+                found.setdefault(name.split("\\")[-1].lower(), set()).add(liquid.texture)
+                _positions, _triangles, uv = liquid.surface_with_uv()
+                assert np.isfinite(uv).all()
+    assert "fast" in found.get("stormwind.wmo", set())
+    assert found.get("ironforge.wmo") == {"lava"}
+    assert found.get("undercity.wmo") == {"slime"}

@@ -39,3 +39,6 @@ def test_round_trip(goldshire: Tile) -> None:
         assert before.kind == after.kind
         np.testing.assert_array_equal(before.positions, after.positions)
         np.testing.assert_array_equal(before.indices, after.indices)
+        np.testing.assert_array_equal(before.values, after.values)
+    river = next(mesh for mesh in meshes if mesh.kind == 0x04)
+    assert river.values[:, 0].max() > 0 and not river.values[:, 1].any()  # depth bytes, nothing else

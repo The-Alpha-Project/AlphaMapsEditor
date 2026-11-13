@@ -13,14 +13,12 @@
 //   model.dispose()
 
 import { Box3, Group, Matrix4, Mesh, Quaternion, Sphere, Vector3 } from 'three';
-import { LIQUID_KINDS } from '../liquid/liquid_material.js';
 import { DOODAD_FLOATS } from '../models/mesh_table.js';
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { createWmoMaterial } from './wmo_material.js';
 
-const LIQUID_KIND_OF = { water: LIQUID_KINDS.river, magma: LIQUID_KINDS.magma, slime: LIQUID_KINDS.slime };
 
 export class WmoModel {
   // data: {buffer, table, bounds, meta (JSON string), doodads, doodadModel} from the loader worker.
@@ -84,7 +82,7 @@ export class WmoModel {
         bounds.union(geometry.boundingBox);
         const material = extras.liquid === undefined
           ? this.material(fields)
-          : this.liquidMaterials.get(LIQUID_KIND_OF[extras.liquid] || LIQUID_KINDS.river);
+          : this.liquidMaterials.wmo(extras);
         const mesh = new Mesh(geometry, material);
         if (extras.liquid !== undefined) mesh.renderOrder = 1;
         group.add(mesh);

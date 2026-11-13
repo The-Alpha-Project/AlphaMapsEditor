@@ -17,10 +17,14 @@ x from corner_x - r * UNIT down and y from corner_y + q * UNIT up, with
 UNIT = 533.33 / 128. Verified on all 135: with this layout 63 % of the
 liquid cells lie over a floor of their group, against 4 % with x running up.
 
-The type follows the client (CMapObj::RenderLiquid, as reversed in
-alpha-core's extractor): the first cell of the first row that has liquid
-decides it, nibble 0 / 4 / 8 water (interior unless the group has flag
-0x08 or 0x40), 3 slime, 2 / 6 / 7 magma.
+The type follows the client (MapObjRender.cpp: CMapObj::RenderLiquid_0):
+the first cell of the first row that has liquid decides it, nibble 0 / 4 / 8
+water (interior unless the group has flag 0x08 or 0x40), 3 slime, 2 / 6 / 7
+magma. The nibble also picks the texture set (CMap::liquidTexBaseName):
+0 and 4 the lake texture, 8 the fast water texture, 2 and 6 lava, 3 and 7
+slime. Texture coordinates as the client: water one texture per cell (the
+vertex's column and row), magma and slime the vertex's own s and t (signed
+16-bit) / 256 (CMapObj::RenderMagma).
 """
 
 import struct
@@ -38,6 +42,7 @@ GROUP_HAS_LIQUID = 0x1000
 GROUP_EXTERIOR_LIT = 0x08 | 0x40
 WATER, MAGMA, SLIME = "water", "magma", "slime"
 KINDS = {0: WATER, 4: WATER, 8: WATER, 3: SLIME, 2: MAGMA, 6: MAGMA, 7: MAGMA}
+TEXTURE_SETS = {0: "lake", 4: "lake", 8: "fast", 2: "lava", 6: "lava", 3: "slime", 7: "slime"}
 
 
 @dataclass(frozen=True)
@@ -48,6 +53,8 @@ class WmoLiquid:
     cells: np.ndarray  # (rows, columns) uint8 as stored
     kind: str  # water, magma or slime
     interior: bool
+    texture: str = "lake"  # lake, fast, lava or slime (TEXTURE_SETS)
+    vertex_data: np.ndarray | None = None  # (rows + 1, columns + 1, 4) uint8: flow bytes, or s and t (i16)
 
     @property
     def drawn(self) -> np.ndarray:
@@ -55,19 +62,33 @@ class WmoLiquid:
 
     def surface(self) -> tuple[np.ndarray, np.ndarray]:
         """(V, 3) float32 positions and (T, 3) int64 triangles of the drawn cells."""
+        positions, triangles, _uv = self.surface_with_uv()
+        return positions, triangles
+
+    def surface_with_uv(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """surface() and (V, 2) float32 texture coordinates, as the client gives them (module docstring)."""
         rows, columns = np.nonzero(self.drawn)
         corners = [(rows, columns), (rows, columns + 1), (rows + 1, columns), (rows + 1, columns + 1)]
         positions = np.empty((len(rows) * 4, 3), dtype=np.float32)
+        uv = np.empty((len(rows) * 4, 2), dtype=np.float32)
+        st = None
+        if self.kind != WATER and self.vertex_data is not None:
+            st = np.ascontiguousarray(self.vertex_data).view("<i2").astype(np.float32)  # (rows+1, cols+1, 2)
         for index, (row, column) in enumerate(corners):
             positions[index::4, 0] = self.corner[0] - row * UNIT
             positions[index::4, 1] = self.corner[1] + column * UNIT
             positions[index::4, 2] = self.heights[row, column]
+            if st is None:
+                uv[index::4, 0] = column
+                uv[index::4, 1] = row
+            else:
+                uv[index::4] = st[row, column] / 256.0
         base = np.arange(len(rows)) * 4
         # Corners 0 (r, q), 1 (r, q+1), 2 (r+1, q), 3 (r+1, q+1): counter-clockwise from above.
         triangles = np.concatenate(
             [np.stack([base, base + 1, base + 3], 1), np.stack([base, base + 3, base + 2], 1)]
         )
-        return positions, triangles
+        return positions, triangles, uv
 
 
 def parse_liquid(group: WmoGroup) -> WmoLiquid | None:
@@ -87,12 +108,23 @@ def parse_liquid(group: WmoGroup) -> WmoLiquid | None:
     cells = np.frombuffer(raw, np.uint8, cells_x * cells_y, HEADER.size + vertex_bytes).reshape(
         cells_y, cells_x
     )
-    kind = _kind(cells)
+    nibble = _nibble(cells)
+    kind = KINDS[nibble]
     interior = kind == WATER and not group.flags & GROUP_EXTERIOR_LIT
-    return WmoLiquid((corner_x, corner_y, corner_z), material, heights, cells.copy(), kind, interior)
+    vertex_data = np.ascontiguousarray(vertices[..., :4]).copy()
+    return WmoLiquid(
+        (corner_x, corner_y, corner_z),
+        material,
+        heights,
+        cells.copy(),
+        kind,
+        interior,
+        TEXTURE_SETS[nibble],
+        vertex_data,
+    )
 
 
-def _kind(cells: np.ndarray) -> str:
+def _nibble(cells: np.ndarray) -> int:
     """The client's rule: the first liquid cell of the first row; if that row has none, the first anywhere."""
     for row in (cells[0], cells.ravel()):
         for value in row:
@@ -100,5 +132,5 @@ def _kind(cells: np.ndarray) -> str:
             if nibble != NO_LIQUID:
                 if nibble not in KINDS:
                     raise WmoError(f"liquid type {nibble} is unknown")
-                return KINDS[nibble]
+                return nibble
     raise WmoError("MLIQ has no liquid cell")

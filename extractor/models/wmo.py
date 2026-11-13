@@ -21,9 +21,11 @@ Layout of the GLB:
                     doodad exists only through a group's MODR, interior-lit if
                     any referencing group is interior, sun-lit otherwise
 
-      a child node "liquid" for a group with MLIQ (libs/wmo/liquid.py): plain
-      flat cells, one material per kind (water, magma, slime), extras.liquid
-      and extras.interior, like the terrain's liquid in step 2.5b
+      a child node "liquid" for a group with MLIQ (libs/wmo/liquid.py): its
+      cells with the client's texture coordinates (TEXCOORD_0), one material
+      per kind, extras liquid (water, magma, slime), texture (lake, fast,
+      lava, slime), interior, material and color (the liquid material's
+      diffuse colour, which interior water takes)
 
 Collision-only triangles are not in any batch and are left out.
 Materials (MOMT) translate as:
@@ -49,6 +51,8 @@ Light, as the 0.5.3 client (WorldClient/MapObjRender.cpp):
     multiply into everything): the client's vertex-light option draws
     texture x MOCV instead, and the view offers that as a setting.
 """
+
+import struct
 
 import numpy as np
 
@@ -114,7 +118,7 @@ def build_wmo_glb(
             "baked_light": bool(group.colors.any()),
         }
         mesh = builder.add_mesh(name, primitives) if primitives else None
-        children = _liquid_nodes(builder, group, liquid_materials)
+        children = _liquid_nodes(builder, group, liquid_materials, wmo.root.materials)
         nodes.append(builder.add_node(name, mesh=mesh, children=children, extras=extras))
     root = builder.add_node("wmo", children=tuple(nodes))
     return builder.build([root], extras=_doodad_extras(wmo, links, warnings)), warnings, files
@@ -128,21 +132,28 @@ LIQUID_COLORS = {
 
 
 def _liquid_nodes(
-    builder: GltfBuilder, group: WmoGroup, made: dict[tuple[str, bool], int]
+    builder: GltfBuilder,
+    group: WmoGroup,
+    made: dict[tuple[str, bool], int],
+    wmo_materials: tuple[WmoMaterial, ...],
 ) -> tuple[int, ...]:
     liquid = parse_liquid(group)
     if liquid is None or not liquid.drawn.any():
         return ()
     material = _liquid_material(builder, liquid, made)
-    positions, triangles = liquid.surface()
+    positions, triangles, uv = liquid.surface_with_uv()
     normals = np.tile(np.array([[0.0, 1.0, 0.0]]), (len(positions), 1))  # up, in glTF axes
     gltf_positions = to_gltf(positions.astype(np.float64)).astype(np.float32)
-    mesh = builder.add_mesh("liquid", [Primitive(gltf_positions, triangles, material, normals)])
+    mesh = builder.add_mesh("liquid", [Primitive(gltf_positions, triangles, material, normals, uv0=uv)])
     extras: dict[str, object] = {
         "liquid": liquid.kind,
+        "texture": liquid.texture,
         "interior": liquid.interior,
         "material": liquid.material,
     }
+    if 0 <= liquid.material < len(wmo_materials):  # interior water takes its material's diffuse colour
+        blue, green, red, alpha = struct.pack("<I", wmo_materials[liquid.material].diffuse_color)
+        extras["color"] = [red, green, blue, alpha]
     return (builder.add_node("liquid", mesh=mesh, extras=extras),)
 
 

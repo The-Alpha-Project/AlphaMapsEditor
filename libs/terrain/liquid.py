@@ -7,18 +7,21 @@
     decode_liquid(data) -> (row, col, origin, meshes)
 
 Each drawn 8 x 8 cell of a chunk's liquid is a quad of two triangles over
-its four corner heights. Plain surfaces, no flow or waves: the client
-colours them by kind. Vertices are tile-local like the terrain mesh
-(libs/terrain/mesh.py), so the same tile transform places them.
+its four corner heights. Vertices are tile-local like the terrain mesh
+(libs/terrain/mesh.py), so the same tile transform places them. Each vertex
+also carries two values the client draws with (WorldClient/MapWater.cpp):
+river and ocean their depth byte (and 0), magma and slime their texture
+coordinates s and t (raw u16; the client scales them by 3/256).
 
 File layout (little-endian), header 32 bytes plus 16 per section:
 
-    0   magic "AMTQ"           4   u32 format version (1)
+    0   magic "AMTQ"           4   u32 format version (2)
     8   u16 row                10  u16 col            12  u32 section count
     16  f64 origin x           24  f64 origin y
     32  per section: u32 kind (0x04 river, 0x08 ocean, 0x10 magma, 0x20 slime),
                      u32 vertex count, u32 index count, u32 offset
-        at offset: f32 x 3 per vertex, then u16 x 3 per triangle (counter-clockwise from above)
+        at offset: f32 x 3 per vertex, then f32 x 2 per vertex (the values above),
+                   then u16 x 3 per triangle (counter-clockwise from above)
 """
 
 import struct
@@ -31,7 +34,7 @@ from libs.wdt.mcnk import LIQUID_KINDS, Liquid
 from libs.wdt.tile import Tile
 
 MAGIC = b"AMTQ"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 HEADER = struct.Struct("<4sIHHIdd")
 SECTION = struct.Struct("<IIII")
 KIND_NAMES = {0x04: "river", 0x08: "ocean", 0x10: "magma", 0x20: "slime"}
@@ -43,6 +46,7 @@ class LiquidMesh:
     kind: int
     positions: np.ndarray  # (V, 3) float32, tile-local x, y and absolute z
     indices: np.ndarray  # (T, 3) uint16
+    values: np.ndarray  # (V, 2) float32: depth and 0 (river, ocean), or s and t (magma, slime)
 
 
 def build_liquid_meshes(tile: Tile) -> list[LiquidMesh]:
@@ -64,6 +68,7 @@ def build_liquid_meshes(tile: Tile) -> list[LiquidMesh]:
 def _kind_mesh(kind: int, parts: list[tuple[int, Liquid]]) -> LiquidMesh:
     """All drawn cells of one kind; only corners that a cell uses become vertices."""
     positions: list[np.ndarray] = []
+    values: list[np.ndarray] = []
     triangles: list[np.ndarray] = []
     count = 0
     for chunk_index, liquid in parts:
@@ -90,11 +95,30 @@ def _kind_mesh(kind: int, parts: list[tuple[int, Liquid]]) -> LiquidMesh:
         triangles.append(np.stack([north_west, south_west, south_east], axis=1))
         triangles.append(np.stack([north_west, south_east, north_east], axis=1))
         positions.append(local)
+        values.append(_vertex_values(kind, liquid, corners))
         count += len(corners)
     assert count < 65536, count
     if not positions:
-        return LiquidMesh(kind, np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint16))
-    return LiquidMesh(kind, np.concatenate(positions), np.concatenate(triangles).astype(np.uint16))
+        return LiquidMesh(
+            kind, np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint16), np.zeros((0, 2), np.float32)
+        )
+    return LiquidMesh(
+        kind, np.concatenate(positions), np.concatenate(triangles).astype(np.uint16), np.concatenate(values)
+    )
+
+
+def _vertex_values(kind: int, liquid: Liquid, corners: np.ndarray) -> np.ndarray:
+    data = liquid.vertex_data
+    out = np.zeros((len(corners), 2), dtype=np.float32)
+    if data is None:
+        return out
+    picked = data[corners[:, 0], corners[:, 1]]  # (n, 4) uint8
+    if kind in (0x10, 0x20):  # magma, slime: s and t, u16 each
+        st = np.ascontiguousarray(picked).view("<u2").reshape(-1, 2)
+        out[:] = st
+    else:  # river, ocean: the depth byte
+        out[:, 0] = picked[:, 0]
+    return out
 
 
 def encode_liquid(row: int, col: int, meshes: list[LiquidMesh]) -> bytes:
@@ -104,7 +128,11 @@ def encode_liquid(row: int, col: int, meshes: list[LiquidMesh]) -> bytes:
     sections = []
     bodies = []
     for mesh in meshes:
-        body = mesh.positions.astype("<f4").tobytes() + mesh.indices.astype("<u2").tobytes()
+        body = (
+            mesh.positions.astype("<f4").tobytes()
+            + mesh.values.astype("<f4").tobytes()
+            + mesh.indices.astype("<u2").tobytes()
+        )
         body += bytes(-len(body) % 4)  # keep the next section 4-byte aligned
         sections.append(SECTION.pack(mesh.kind, len(mesh.positions), mesh.indices.size, offset))
         bodies.append(body)
@@ -120,6 +148,7 @@ def decode_liquid(data: bytes) -> tuple[int, int, tuple[float, float], list[Liqu
     for index in range(count):
         kind, vertices, indices, offset = SECTION.unpack_from(data, HEADER.size + SECTION.size * index)
         positions = np.frombuffer(data, "<f4", vertices * 3, offset).reshape(-1, 3)
-        triangles = np.frombuffer(data, "<u2", indices, offset + vertices * 12).reshape(-1, 3)
-        meshes.append(LiquidMesh(kind, positions, triangles))
+        values = np.frombuffer(data, "<f4", vertices * 2, offset + vertices * 12).reshape(-1, 2)
+        triangles = np.frombuffer(data, "<u2", indices, offset + vertices * 20).reshape(-1, 3)
+        meshes.append(LiquidMesh(kind, positions, triangles, values))
     return row, col, (origin_x, origin_y), meshes

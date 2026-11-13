@@ -33,7 +33,7 @@ from libs.terrain.liquid import KIND_NAMES, build_liquid_meshes, encode_liquid
 from libs.wdt.wdt import WdtFile
 
 STEP = "liquid"
-VERSION = 1
+VERSION = 2  # 2: per-vertex depth (river, ocean) and texture coordinates (magma, slime)
 BATCH = 4
 INDEX = "tiles.json"
 

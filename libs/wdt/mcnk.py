@@ -74,6 +74,9 @@ class Liquid:
     max_height: float
     heights: np.ndarray  # (9, 9) float32, rows south and columns east like the outer terrain vertices
     cells: np.ndarray  # (8, 8) uint8 as stored
+    vertex_data: np.ndarray | None = None  # (9, 9, 4) uint8: the 4 bytes before each height. River:
+    #   depth, flow 0 %, flow 1 %, filler; ocean: depth, foam, wet, filler; magma: s, t (u16 each)
+    #   (the client's SWVert, SOVert and SMVert, Common/MapDefs.h)
 
     @property
     def drawn(self) -> np.ndarray:
@@ -246,5 +249,6 @@ def _liquids(body: bytes, header: _Header) -> tuple[Liquid, ...]:
         vertices = np.frombuffer(body, np.uint8, 81 * 8, start + LIQUID_VERTICES_OFFSET).reshape(81, 8)
         heights = np.ascontiguousarray(vertices[:, 4:]).view("<f4").reshape(9, 9).astype(np.float32)
         cells = np.frombuffer(body, np.uint8, 64, start + LIQUID_CELLS_OFFSET).reshape(8, 8).copy()
-        liquids.append(Liquid(kind, low, high, heights, cells))
+        vertex_data = np.ascontiguousarray(vertices[:, :4]).reshape(9, 9, 4).copy()
+        liquids.append(Liquid(kind, low, high, heights, cells, vertex_data))
     return tuple(liquids)
