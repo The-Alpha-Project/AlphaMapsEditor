@@ -6,8 +6,9 @@
 //
 // Measured practical per-tab limits (one tab allocating 256 MB ArrayBuffers
 // until it failed): Chromium 157 about 16 GB (the renderer's limit), Waterfox
-// 6.6 more than the 48 GB tried. The default budget, 8 GB, is half of
-// Chromium's, leaving room for everything else in the tab.
+// 6.6 more than the 48 GB tried. The default budget is automatic
+// (streaming.ram_budget_mb = 0): 32 GB in Firefox-based browsers, 8 GB (half
+// of the limit) in Chromium, leaving room for everything else in the tab.
 //
 // Results are shared, not copied: whoever receives one must only read it
 // (geometry views, texture levels); no consumer writes into them.

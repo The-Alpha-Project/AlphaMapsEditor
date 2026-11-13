@@ -12,10 +12,17 @@ import { RamTier } from './ram_tier.js';
 const MAX_WORKERS = 8;
 const CACHED_JOBS = new Set(['terrain', 'wdl', 'model', 'texture', 'texture2d']);
 const MB = 1024 * 1024;
+// streaming.ram_budget_mb = 0 means automatic: what this browser holds per tab (measured, workers/ram_tier.js).
+const AUTO_RAM_MB = { firefox: 32768, other: 8192 };
+
+export function ramBudgetMb(setting) {
+  if (setting > 0) return setting;
+  return /Firefox\//.test(navigator.userAgent) ? AUTO_RAM_MB.firefox : AUTO_RAM_MB.other;
+}
 
 export class LoaderPool {
-  constructor(workerUrl, size, ramBudgetMb = 8192) {
-    this.ram = new RamTier(ramBudgetMb * MB);
+  constructor(workerUrl, size, ramSetting = 0) {
+    this.ram = new RamTier(ramBudgetMb(ramSetting) * MB);
     this.sharing = new Map();   // cache key -> promise of a job in flight
     this.workerUrl = workerUrl;
     this.workers = [];          // {worker, inFlight}
@@ -67,8 +74,9 @@ export class LoaderPool {
     return shared;
   }
 
-  setRamBudget(megabytes) {
-    this.ram.setBudget(megabytes * MB);
+  // setting: streaming.ram_budget_mb (0 = automatic for this browser).
+  setRamBudget(setting) {
+    this.ram.setBudget(ramBudgetMb(setting) * MB);
   }
 
   dispatch(job, args) {
