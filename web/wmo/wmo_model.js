@@ -119,7 +119,7 @@ export class WmoModel {
         const matrix = new Matrix4().compose(new Vector3(v[0], v[1], v[2]), new Quaternion(v[3], v[4], v[5], v[6]),
           new Vector3(v[7], v[7], v[7]));
         result.push({ model: this.meta.doodadModels[model], matrix, color: [v[8], v[9], v[10], v[11]],
-          interior: v[12] > 0.5, index });
+          interior: v[12] > 0.5, index, groups: (this.meta.doodadGroups || [])[index] || [] });
       }
     }
     return result;

@@ -30,6 +30,9 @@ export class WmoStreamer {
     this.modelQueue = new LoadQueue('wmo', 1);
     this.seenVersion = -1;
     this.instances = new Map();     // unique_id -> {placement, distance, group, model path}
+    // Portal culling (wmo/wmo_portals.js): whether a group of a placed WMO is reached; set by the WorldView.
+    this.groupShown = () => true;
+    this.version = 0;   // grows whenever a placed building appears or goes (units are linked to groups again)
     this.models = new Map();        // path -> {state, model, data, instances: Set, distance, lastUsed}
     this.building = [];             // model records being built, oldest first
     this.placing = [];              // instances being copied from their model, oldest first
@@ -171,6 +174,7 @@ export class WmoStreamer {
     instance.parts = parts;
     instance.group.visible = false;
     this.scene.add(instance.group);
+    this.version += 1;
     const placement = instance.placement;
     this.doodads.addWmoDoodads(placement.unique_id, group.matrixWorld, instance.record.model.doodads(placement.doodad_set));
   }
@@ -190,7 +194,11 @@ export class WmoStreamer {
       const reach = Math.min(radius, fogFar);
       for (const part of instance.parts) {
         const sphere = part.sphere;
-        part.object.visible = this.frustum.intersectsSphere(sphere)
+        // Portal culling per WMO group; a group's liquid is a node of its own without a group index and goes
+        // with its group (hidden with it as its child).
+        const group = part.object.userData.wmoGroup;
+        part.object.visible = (group === undefined || this.groupShown(instance.placement.unique_id, group))
+          && this.frustum.intersectsSphere(sphere)
           && camera.position.distanceTo(sphere.center) - sphere.radius <= reach
           && this.firstDraws.allow(part.object, part.bytes);
       }
@@ -199,6 +207,7 @@ export class WmoStreamer {
 
   // Called by the Residency: the model and all its instances go.
   release(record) {
+    this.version += 1;
     for (const instance of record.instances) {
       if (instance.group !== null) {
         this.scene.remove(instance.group);

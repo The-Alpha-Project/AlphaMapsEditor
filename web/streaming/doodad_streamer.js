@@ -73,8 +73,15 @@ export class DoodadStreamer {
       const scale = new Vector3().setFromMatrixScale(matrix).x;
       const light = doodad.interior ? [doodad.color[0] / 255, doodad.color[1] / 255, doodad.color[2] / 255, 1]
         : [...LIGHT_OUTSIDE];
-      this.models.addInstance(`w${wmoId}:${doodad.index}`, this.variant(doodad.model), 'wmo', matrix, scale, light);
+      // cull: the building and the groups that hold the doodad (MODR), for portal culling (wmo/wmo_portals.js).
+      this.models.addInstance(`w${wmoId}:${doodad.index}`, this.variant(doodad.model), 'wmo', matrix, scale, light,
+        { wmo: wmoId, groups: doodad.groups });
     }
+  }
+
+  // Portal culling of WMO doodads: isShown(cull, position, radius) per drawn WMO doodad (wmo/wmo_portals.js).
+  cull(isShown) {
+    this.models.cull(isShown);
   }
 
   removeWmoDoodads(wmoId) {

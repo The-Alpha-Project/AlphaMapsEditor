@@ -1,14 +1,28 @@
-// What the 0.5.3 client lets the camera see of the outside while it is inside a
-// building (WorldClient/WorldScene.cpp: Render, LocateViewer3; Map.cpp:
-// LocateViewerMapObjs; MapObjRender.cpp: IntRender, RRenderThruPortals,
-// RTransformPortal; WorldScene.cpp: ClipPortal). Owned by PortalView, asked
-// once per frame:
+// What the 0.5.3 client draws of buildings through their portals (WorldClient/WorldScene.cpp:
+// Render, LocateViewer3, CullMapObjDefGroup; Map.cpp: LocateViewerMapObjs; MapObjRender.cpp:
+// IntRender, ExtRender, RRenderThruPortals, RTransformPortal; WorldScene.cpp: ClipPortal).
+// Owned by PortalView, asked once per frame before the streamers:
 //
 //   const rects = portalView.update(camera, instances, terrain)      terrain: the TerrainStreamer
-//     null      the camera is outside: everything is drawn as usual
+//     null      the camera is outside: the terrain is drawn as usual
 //     [rects]   the camera is inside an interior WMO group: the terrain (fine, WDL and
 //               terrain liquid) is drawn only inside these screen rectangles, the portals
 //               into outdoor groups seen through the building's portals; none: no terrain
+//   portalView.groupShown(uniqueId, group)     whether a WMO group is reached this frame
+//   portalView.doodadShown(cull, position, radius)   whether a doodad of the groups in cull is seen
+//   portalView.locateAt(position, instances, terrain)  -> {wmo, groups: [group]} or null: the interior WMO
+//                                                         group a unit stands in (its floor straight below
+//                                                         before the terrain), for culling units like doodads
+//
+// What each building shows (its reached groups, each with the screen rectangles it is seen through):
+//   outside   (ExtRender) every outdoor group in the view frustum, seen whole, and from each the
+//             walk through its portals into the interior groups behind them
+//   inside    (IntRender) the camera's building: the walk from the camera's group (seen whole); then,
+//             through every outdoor portal's rectangle, its outdoor groups and the walk from them;
+//             every other building only through those rectangles (none: not at all)
+//   groups with flag 0x10000 are always drawn. A group not reached is not drawn, and neither is a
+//   doodad (whose groups are its MODR references) unless one of its groups is reached and its
+//   bounding sphere overlaps a rectangle of that group (CullDoodads with the portal's frustum).
 //
 // The client's rules:
 //   viewer   a ray from the camera 1 760 yards straight down. If it meets a WMO group
@@ -20,6 +34,8 @@
 //            under the terrain (Orgrimmar's Cleft of Shadow: the terrain runs 1-4 yards above its
 //            floor, under its roof and where it is open to the canyon; in the game a player there is
 //            always below it).
+//            The ray also meets the portals: one crossed before the floor puts the camera in that
+//            portal's two groups (VectorIntersectPortals), and the walk starts from both.
 //   walk     from the camera's group through its portal references, at most 10 deep, never
 //            straight back: a portal counts when the camera is on its side of the plane
 //            ((normal . camera + d) x side >= 0, not checked when the portal reaches behind
@@ -32,12 +48,10 @@
 // camera never leaves the ground, so there that only limits what is seen from the streets; this view's
 // camera flies, and over Stormwind the whole of Elwynn vanished. Here a group is outdoor with 0x08 or
 // 0x40, the test the client uses for lighting (flags & 0x48), for the viewer and for the portals' far side.
-// Not done (the client does them): the outside's WMOs, doodads and spawns are not limited to
-// the rectangles (they are depth-tested against the building, which hides them where the
-// terrain needed hiding), the ray through portal polygons (VectorIntersectPortals), and groups
-// of the building itself are still drawn by distance and frustum rather than by the walk.
+// Not done (the client does them): the terrain's own doodads and the units are not limited to the
+// rectangles yet.
 
-import { Matrix4, Raycaster, Vector3, Vector4 } from 'three';
+import { Frustum, Matrix4, Raycaster, Vector3, Vector4 } from 'three';
 
 export const TERRAIN_LAYER = 1;
 export const SKY_LAYER = 2;
@@ -50,6 +64,8 @@ const EDGE = 0.019444443;   // the client's ClipPortal tolerance
 const DOWN = new Vector3(0, -1, 0);
 const UP = new Vector3(0, 1, 0);
 const SUNKEN_FLOOR = 6;   // yards; see locate()
+const MAX_STEPS = 20000;   // portal steps per building and frame, against runaway walks in dense cities
+const FULL = Object.freeze({ l: -1, r: 1, t: -1, b: 1 });
 
 export class PortalView {
   constructor() {
@@ -60,14 +76,101 @@ export class PortalView {
     this.localCamera = new Vector3();
     this.inverse = new Matrix4();
     this.point = new Vector4();
+    this.viewProjection = new Matrix4();
+    this.frustum = new Frustum();
+    this.reach = new Map();   // WMO unique id -> Map(group index -> [rects])
+    this.near = 0.1;
   }
 
-  // camera: the three.js camera (world matrices current); instances: placed WMOs ({group, placement, record});
-  // terrain: the TerrainStreamer, for the ground under the camera (groundBelow).
+  // camera: the three.js camera (world matrices current); instances: placed WMOs ({group, parts, placement,
+  // record}); terrain: the TerrainStreamer, for the ground under the camera (groundBelow).
   update(camera, instances, terrain) {
-    this.viewer = this.locate(camera, instances, terrain);
-    if (this.viewer === null) return null;
-    return this.walk(camera, this.viewer);
+    const placed = [...instances].filter((instance) => instance.group !== null && instance.parts !== null);
+    this.viewer = this.locate(camera, placed, terrain);
+    this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.viewProjection);
+    this.near = camera.near;
+    this.reach = new Map();
+    const shown = placed.filter((instance) => instance.group.visible);
+    const states = new Map();
+    const stateOf = (instance) => {
+      if (!states.has(instance)) states.set(instance, this.state(camera, instance));
+      return states.get(instance);
+    };
+    if (this.viewer === null) {
+      for (const instance of shown) this.extRender(stateOf(instance), FULL);
+      return null;
+    }
+    const own = stateOf(this.viewer.instance);
+    own.collect = true;
+    for (const group of this.viewer.groups || [this.viewer.group]) {   // IntRender: every group of the camera
+      mark(own, group, FULL);
+      this.through(own, group, -1, FULL, 0);
+    }
+    own.collect = false;
+    const rects = own.rects.length <= MAX_RECTS ? own.rects : [union(own.rects)];
+    for (const rect of rects) {
+      for (const instance of shown) this.extRender(stateOf(instance), rect);
+    }
+    if (!this.reach.has(own.id)) this.reach.set(own.id, own.groups);
+    // Seen from inside, a building no outdoor portal shows is not drawn at all.
+    for (const instance of shown) {
+      if (instance.record.model.meta.portals && !this.reach.has(instance.placement.unique_id)) {
+        this.reach.set(instance.placement.unique_id, new Map());
+      }
+    }
+    return rects;
+  }
+
+  // The group a unit at position (three.js world) stands in: the nearest WMO floor within a yard above and
+  // anywhere below it, before the terrain.
+  locateAt(position, instances, terrain) {
+    const origin = this.point3 || (this.point3 = new Vector3());
+    origin.set(position.x, position.y + 1, position.z);
+    this.raycaster.set(origin, DOWN);
+    this.raycaster.far = DOWN_YARDS;
+    const ground = terrain.groundBelow(this.raycaster);
+    const within = ground === undefined ? DOWN_YARDS : ground.distance + 0.01;
+    const candidates = this.candidates(origin, instances);
+    // Only an interior floor matters (outdoor groups are reached whenever they are in view); an outdoor floor
+    // above it puts the unit outside.
+    const floor = this.nearestHit(candidates, false, within);
+    if (floor === null || this.nearestHit(candidates, true, floor.distance) !== null) return null;
+    return { wmo: floor.at.instance.placement.unique_id, groups: [floor.at.group] };
+  }
+
+  groupShown(uniqueId, group) {
+    const groups = this.reach.get(uniqueId);
+    return groups === undefined || groups.has(group);
+  }
+
+  // cull: {wmo, groups} (streaming/model_streamer.js); position: three.js world; radius: yards.
+  doodadShown(cull, position, radius) {
+    const groups = this.reach.get(cull.wmo);
+    if (groups === undefined) return true;
+    let screen = null;
+    for (const group of cull.groups) {
+      const rects = groups.get(group);
+      if (rects === undefined) continue;
+      if (screen === null) screen = this.sphereOnScreen(position, radius);
+      if (screen === true) return true;
+      for (const rect of rects) {
+        if (screen.l <= rect.r && screen.r >= rect.l && screen.t <= rect.b && screen.b >= rect.t) return true;
+      }
+    }
+    return false;
+  }
+
+  // The sphere's rectangle on screen (normalised device coordinates), or true when it reaches the camera.
+  sphereOnScreen(position, radius) {
+    const p = this.point.set(position.x, position.y, position.z, 1).applyMatrix4(this.viewProjection);
+    if (p.w - radius <= this.near) return true;
+    const e = this.viewProjection.elements;
+    const rx = (radius * Math.hypot(e[0], e[4], e[8])) / (p.w - radius);
+    const ry = (radius * Math.hypot(e[1], e[5], e[9])) / (p.w - radius);
+    const x = p.x / p.w;
+    const y = p.y / p.w;
+    return { l: x - rx, r: x + rx, t: y - ry, b: y + ry };
   }
 
   // --- The camera's group (LocateViewer3) ------------------------------------------------
@@ -81,7 +184,14 @@ export class PortalView {
     const candidates = this.candidates(origin, instances);
     // The nearest interior floor below, wherever the ground is (the outdoor groups are only tested up to it:
     // most of a city is outdoor groups, and only an interior group can put the camera inside).
-    const floor = this.nearestHit(candidates, false, DOWN_YARDS);
+    let floor = this.nearestHit(candidates, false, DOWN_YARDS);
+    // VectorIntersectPortals: a portal the ray crosses before the floor puts the camera in the portal's
+    // groups (a stairwell, a balcony over a hall).
+    const portal = this.nearestPortal(candidates, origin, floor === null ? groundDistance : floor.distance);
+    if (portal !== null) {
+      if (portal.outdoor) return null;
+      floor = { distance: portal.distance, at: portal.at, inBox: true };
+    }
     if (floor === null) return null;
     if (floor.distance < groundDistance) {
       const outdoor = this.nearestHit(candidates, true, floor.distance);
@@ -100,6 +210,51 @@ export class PortalView {
       DOWN_YARDS);
     this.raycaster.set(origin, DOWN);
     return roof === null ? null : floor.at;
+  }
+
+  // The nearest portal polygon the downward ray crosses within `within` yards, with the client's choice of its
+  // two groups (the first is where the camera is): {distance, at: {instance, group, groups}, outdoor} or null.
+  nearestPortal(candidates, origin, within) {
+    let nearest = null;
+    const seen = new Set();
+    for (const { instance, index } of candidates) {
+      const model = instance.record.model;
+      const portals = model.meta.portals;
+      const info = model.portalGroups[index];
+      if (!portals || info === undefined) continue;
+      if (!seen.has(instance)) {
+        seen.add(instance);
+        this.inverse.copy(instance.group.matrixWorld).invert();
+        this.localOrigin = (this.localOrigin || new Vector3()).copy(origin).applyMatrix4(this.inverse);
+        this.localDown = (this.localDown || new Vector3()).copy(DOWN).transformDirection(this.inverse);
+        this.localScale = new Vector3().setFromMatrixScale(instance.group.matrixWorld).x;
+      }
+      for (let k = 0; k < info.portalCount; k += 1) {
+        const reference = portals.references[info.portalStart + k];
+        if (reference === undefined) continue;
+        const [portalIndex, toIndex, side] = reference;
+        const [start, count, nx, ny, nz, d] = portals.portals[portalIndex];
+        const o = this.localOrigin;
+        const v = this.localDown;
+        const facing = nx * v.x + ny * v.y + nz * v.z;
+        if (Math.abs(facing) < 1e-6) continue;
+        const startDistance = nx * o.x + ny * o.y + nz * o.z + d;
+        const t = -startDistance / facing;
+        const distance = t * this.localScale;
+        if (t < 0 || distance > (nearest === null ? within : nearest.distance)) continue;
+        const point = [o.x + v.x * t, o.y + v.y * t, o.z + v.z * t];
+        if (!insidePolygon(point, portals.vertices, start, count, [nx, ny, nz])) continue;
+        let first = index;
+        let second = toIndex;
+        if ((startDistance >= 0) === (side <= 0)) { first = toIndex; second = index; }
+        const groups = [first, second].filter((group) => group !== 0xffff && model.portalGroups[group] !== undefined
+          && !(model.portalGroups[group].flags & OUTDOOR));
+        const firstInfo = model.portalGroups[first];
+        nearest = { distance, outdoor: firstInfo === undefined || Boolean(firstInfo.flags & OUTDOOR),
+          at: { instance, group: first, groups } };
+      }
+    }
+    return nearest;
   }
 
   // The nearest hit of the raycaster in the interior (outdoor false) or outdoor groups, closer than `within`.
@@ -143,24 +298,38 @@ export class PortalView {
     return found;
   }
 
-  // --- The walk through the portals (IntRender, RRenderThruPortals) ------------------------
+  // --- The walk through the portals (IntRender, ExtRender, RRenderThruPortals) --------------
 
-  walk(camera, { instance, group }) {
+  state(camera, instance) {
     const model = instance.record.model;
-    const portals = model.meta.portals;
-    if (!portals) return [];
-    this.toClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(instance.group.matrixWorld);
-    this.localCamera.copy(camera.position).applyMatrix4(this.inverse.copy(instance.group.matrixWorld).invert());
-    const state = { model, portals, near: camera.near, screen: new Map(), visited: new Set(), rects: [] };
-    this.through(state, group, -1, { l: -1, r: 1, t: -1, b: 1 }, 0);
-    return state.rects.length <= MAX_RECTS ? state.rects : [union(state.rects)];
+    const toClip = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      .multiply(instance.group.matrixWorld);
+    const localCamera = camera.position.clone().applyMatrix4(new Matrix4().copy(instance.group.matrixWorld).invert());
+    const id = instance.placement.unique_id;
+    return { id, instance, model, portals: model.meta.portals, toClip, localCamera, near: camera.near,
+      screen: new Map(), visited: new Set(), rects: [], groups: new Map(), collect: false, steps: 0 };
+  }
+
+  // ExtRender: the building's outdoor groups in the frustum, seen through rect, and the walk from each.
+  extRender(state, rect) {
+    if (!state.portals) return;   // no portal data: every group is drawn as before
+    this.reach.set(state.id, state.groups);
+    for (const { object, sphere } of state.instance.parts) {
+      const index = object.userData.wmoGroup;
+      const info = state.model.portalGroups[index];
+      if (info === undefined || !(info.flags & (OUTDOOR | ALWAYS_DRAWN))) continue;
+      if (!this.frustum.intersectsSphere(sphere)) continue;
+      mark(state, index, rect);
+      if (!(info.flags & ALWAYS_DRAWN)) this.through(state, index, -1, rect, 0);
+    }
   }
 
   through(state, groupIndex, parentIndex, viewRect, level) {
-    if (level > MAX_LEVEL) return;
+    if (level > MAX_LEVEL || state.steps > MAX_STEPS || !state.portals) return;
     const info = state.model.portalGroups[groupIndex];
     if (info === undefined || info.flags & ALWAYS_DRAWN) return;
     for (let k = 0; k < info.portalCount; k += 1) {
+      state.steps += 1;
       const reference = state.portals.references[info.portalStart + k];
       if (reference === undefined) continue;
       const [portalIndex, toIndex, side] = reference;
@@ -169,7 +338,8 @@ export class PortalView {
       if (screen.empty) continue;
       if (!screen.behind) {
         const [, , nx, ny, nz, d] = state.portals.portals[portalIndex];
-        let distance = nx * this.localCamera.x + ny * this.localCamera.y + nz * this.localCamera.z + d;
+        const c = state.localCamera;
+        let distance = nx * c.x + ny * c.y + nz * c.z + d;
         if (side < 0) distance = -distance;
         if (distance < 0) continue;
       }
@@ -179,10 +349,11 @@ export class PortalView {
         t: Math.max(rect.t, viewRect.t), b: Math.min(rect.b, viewRect.b) };
       if (Math.abs(overlap.r - overlap.l) < 0.001 || Math.abs(overlap.b - overlap.t) < 0.001) continue;
       const to = state.model.portalGroups[toIndex];
-      if (to !== undefined && to.flags & OUTDOOR && !state.visited.has(portalIndex)) {
+      if (state.collect && to !== undefined && to.flags & OUTDOOR && !state.visited.has(portalIndex)) {
         state.rects.push(overlap);
         state.visited.add(portalIndex);
       }
+      mark(state, toIndex, overlap);
       this.through(state, toIndex, groupIndex, overlap, level + 1);
     }
   }
@@ -197,7 +368,7 @@ export class PortalView {
     let behind = false;
     for (let i = 0; i < count; i += 1) {
       const v = (start + i) * 3;
-      this.point.set(vertices[v], vertices[v + 1], vertices[v + 2], 1).applyMatrix4(this.toClip);
+      this.point.set(vertices[v], vertices[v + 1], vertices[v + 2], 1).applyMatrix4(state.toClip);
       if (this.point.w < state.near) behind = true;
       polygon.push([this.point.x, this.point.y, this.point.w]);
     }
@@ -242,6 +413,30 @@ function clipToView(polygon) {
     current = next;
   }
   return current;
+}
+
+// Whether a point in a portal's plane lies inside its polygon, tested in the plane of the normal's two minor axes.
+function insidePolygon(point, vertices, start, count, normal) {
+  const major = Math.abs(normal[0]) >= Math.abs(normal[1]) && Math.abs(normal[0]) >= Math.abs(normal[2]) ? 0
+    : Math.abs(normal[1]) >= Math.abs(normal[2]) ? 1 : 2;
+  const a = major === 0 ? 1 : 0;
+  const b = major === 2 ? 1 : 2;
+  let inside = false;
+  for (let i = 0, j = count - 1; i < count; j = i, i += 1) {
+    const pi = (start + i) * 3;
+    const pj = (start + j) * 3;
+    const ai = vertices[pi + a]; const bi = vertices[pi + b];
+    const aj = vertices[pj + a]; const bj = vertices[pj + b];
+    if ((bi > point[b]) !== (bj > point[b]) && point[a] < ((aj - ai) * (point[b] - bi)) / (bj - bi) + ai) inside = !inside;
+  }
+  return inside;
+}
+
+function mark(state, group, rect) {
+  const rects = state.groups.get(group);
+  if (rects === undefined) state.groups.set(group, [rect]);
+  else if (rects.length < 8) rects.push(rect);
+  else rects[7] = union([rects[7], rect]);
 }
 
 function union(rects) {

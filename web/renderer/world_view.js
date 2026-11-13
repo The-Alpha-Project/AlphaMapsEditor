@@ -88,6 +88,7 @@ export class WorldView {
     this.portalView = new PortalView();
     this.renderSize = new Vector2();
     this.insideGroup = null;   // the interior WMO group the camera is in, or null
+    this.terrainRects = null;  // where the terrain is drawn while inside (null: everywhere)
     this.residency = new Residency(this.memory, settings);
     this.uploader = new GpuUploader(this.renderer);
     this.pool = new TexturePool(this.renderer, this.memory);
@@ -149,6 +150,7 @@ export class WorldView {
       particles: this.particleMaterials, firstDraws: this.firstDraws };
     this.doodads = new DoodadStreamer(models);
     this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
+    this.wmos.groupShown = (uniqueId, group) => this.portalView.groupShown(uniqueId, group);
     this.spawnStore = new SpawnStore({ loader, map });
     this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
     this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
@@ -245,8 +247,7 @@ export class WorldView {
     this.renderer.info.reset();
     camera.layers.enableAll();
     camera.updateMatrixWorld();
-    const rects = this.portalView.update(camera, this.wmos.instances.values(), this.streamer);
-    this.insideGroup = this.portalView.viewer;
+    const rects = this.terrainRects;
     if (rects === null) {
       this.renderer.render(this.scene, camera);
       return;
@@ -292,15 +293,22 @@ export class WorldView {
     this.firstDraws.startFrame();
     this.pool.startFrame();
     this.streamer.update(eye);
+    // The portal walk (wmo/wmo_portals.js) before the buildings and doodads use it.
+    this.camera.camera.updateMatrixWorld();
+    this.terrainRects = this.portalView.update(this.camera.camera, this.wmos.instances.values(), this.streamer);
+    this.insideGroup = this.portalView.viewer;
     this.placements.request(eye, Math.max(this.settings.value('lod.wmo_preload_radius'),
       this.settings.value('lod.doodad_preload_radius')));
     this.placements.update();
     this.wmos.update(eye, this.camera.camera, fogFar);
     this.doodads.update(eye, fogFar);
+    this.doodads.cull((cull, position, radius) => this.portalView.doodadShown(cull, position, radius));
     this.spawnStore.request(eye, Math.max(this.settings.value('lod.marker_radius'),
       this.settings.value('lod.model_preload_radius')));
     this.spawnStore.update();
     this.spawns.update(eye, fogFar);
+    this.spawns.cull((position) => this.portalView.locateAt(position, this.wmos.instances.values(), this.streamer),
+      (cull, position, radius) => this.portalView.doodadShown(cull, position, radius), this.wmos.version);
     this.modelTextures.update(this.settings);
     this.residency.enforce();
     // Firefox runs WebGL in another process and each paint waits for it: a smaller budget there.

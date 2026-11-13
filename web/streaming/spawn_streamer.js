@@ -36,6 +36,7 @@ import { SpawnMarkers } from '../spawns/spawn_markers.js';
 import { ModelStreamer } from './model_streamer.js';
 
 const GRID_CELL = 64;            // yards, for the marker plan
+const LINK_BUDGET_MS = 0.5;   // linking units to WMO groups, per frame
 const MARKER_REPLAN_MS = 150;    // at most this often while models come and go
 const TINT = { creature: [1.0, 0.82, 0.2], gameobject: [0.3, 0.8, 1.0], invisible: [0.92, 0.92, 1.0] };
 const INVISIBLE_SIZE = 0.6;      // of spawns.marker_size
@@ -275,6 +276,20 @@ export class SpawnStreamer {
   }
 
   // A map switch: models and markers of this map go.
+  // Portal culling of units inside buildings, as the client links a unit to the WMO group it stands in:
+  // locate(position) -> {wmo, groups} or null per drawn instance (LINK_BUDGET_MS per frame, again whenever the
+  // buildings changed: version), then isShown(cull, position, radius) as for doodads.
+  cull(locate, isShown, version) {
+    const started = performance.now();
+    for (const instance of this.models.instances.values()) {
+      if (!instance.drawn || instance.cullVersion === version) continue;
+      if (performance.now() - started > LINK_BUDGET_MS) break;
+      instance.cull = locate(instance.position);
+      instance.cullVersion = version;
+    }
+    this.models.cull(isShown);
+  }
+
   dispose() {
     this.models.dispose();
     for (const markers of [this.markers, this.faintMarkers]) markers.dispose();

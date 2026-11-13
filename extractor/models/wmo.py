@@ -13,7 +13,7 @@ Layout of the GLB:
         extras.light "interior" or "exterior" (below)
     scene extras:
       doodad_sets   [{name, start, count}]                    MODS
-      doodads       [{model, exists, translation, rotation, scale, color, lit}]   MODD
+      doodads       [{model, exists, translation, rotation, scale, color, lit, groups}]   MODD
                     model: the doodad's GLB path under the models directory;
                     transform in glTF axes, relative to the WMO;
                     lit: "interior" when an interior group references it (MODR),
@@ -25,7 +25,10 @@ Layout of the GLB:
                     from inside a group (web/wmo/wmo_portals.js)
                     As the client (MapLoad.cpp: CreateMapObjDefGroupDoodads): a
                     doodad exists only through a group's MODR, interior-lit if
-                    any referencing group is interior, sun-lit otherwise
+                    any referencing group is interior, sun-lit otherwise.
+                    groups: the groups whose MODR references it; the view draws a
+                    doodad only while the portal walk reaches one of them
+                    (web/wmo/wmo_portals.js), as the client culls doodads per group
 
       a child node "liquid" for a group with MLIQ (libs/wmo/liquid.py): its
       cells with the client's texture coordinates (TEXCOORD_0), one material
@@ -310,9 +313,19 @@ def _doodad_lighting(wmo: Wmo) -> dict[int, str]:
     return lit
 
 
+def _doodad_groups(wmo: Wmo) -> dict[int, list[int]]:
+    """Doodad index -> the groups whose MODR references it (the client culls a doodad with its groups)."""
+    groups: dict[int, list[int]] = {}
+    for group_index, group in enumerate(wmo.groups):
+        for index in np.frombuffer(group.raw.get("MODR", b""), dtype="<u2"):
+            groups.setdefault(int(index), []).append(group_index)
+    return groups
+
+
 def _doodad_extras(wmo: Wmo, links: Links, warnings: list[str]) -> dict[str, object]:
     doodads = []
     lighting = _doodad_lighting(wmo)
+    referenced = _doodad_groups(wmo)
     for index, doodad in enumerate(wmo.root.doodads):
         source = mdx_name(doodad.model)
         exists = links.model_exists(source)
@@ -329,6 +342,7 @@ def _doodad_extras(wmo: Wmo, links: Links, warnings: list[str]) -> dict[str, obj
                 "scale": round(doodad.scale, 4),
                 "color": [red, green, blue, alpha],
                 "lit": lighting.get(index),
+                "groups": referenced.get(index, []),
             }
         )
     sets = [{"name": item.name, "start": item.start, "count": item.count} for item in wmo.root.doodad_sets]

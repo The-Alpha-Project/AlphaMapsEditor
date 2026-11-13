@@ -192,6 +192,7 @@ async function loadModel({ url }) {
     boundsMax: sceneExtras.bounds_max || null,
     doodadSets: sceneExtras.doodad_sets || [],
     doodadModels: doodads.models,
+    doodadGroups: (sceneExtras.doodads || []).map((doodad) => doodad.groups || []),   // MODR, per doodad
     materials: json.materials || [],
     textures: (json.textures || []).map((texture) => {
       const sampler = texture.sampler === undefined ? {} : json.samplers[texture.sampler];

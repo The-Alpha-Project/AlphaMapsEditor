@@ -4,11 +4,15 @@
 // feeders (the DoodadStreamer, the SpawnStreamer) add and remove instances;
 // this owns everything after that:
 //
-//   streamer.addInstance(key, variant, kind, matrix, scale, light)
+//   streamer.addInstance(key, variant, kind, matrix, scale, light, cull)
 //       variant  {key, url, textures, geosets}: the same key means the same model, textures and geosets
 //       kind     the feeder's kind of instance, shown or hidden as a whole (config.shows(kind))
 //       matrix   world matrix (three.js axes); scale its uniform scale
 //       light    instanceLight: [r, g, b, inside ? 1 : 0] (mdx/mdx_material.js)
+//       cull     null, or {wmo, groups}: the instance belongs to these groups of a placed WMO and is drawn
+//                only while the portal walk shows one of them (wmo/wmo_portals.js, applied by cull())
+//   streamer.cull(isShown)               once per frame, isShown(cull, position, radius): hides or shows drawn instances that have `cull`
+//                                        in place (a zero matrix in their slot), without a rewrite
 //   streamer.removeInstance(key), streamer.removeInstances(prefix)
 //   streamer.update(eye, fogFar)        once per frame
 //   streamer.invalidate()               replan on the next frame (settings or kinds changed)
@@ -30,13 +34,14 @@
 // 6-12 ms in one frame). Loaded variants stay; the Residency releases them past
 // the memory budget.
 
-import { Box3, InstancedBufferAttribute, InstancedMesh, Sphere, Vector3 } from 'three';
+import { Box3, InstancedBufferAttribute, InstancedMesh, Matrix4, Sphere, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 import { MdxModel } from '../mdx/mdx_model.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { LoadQueue } from './load_queue.js';
 
 const MIN_CAPACITY = 16;
+const HIDDEN = new Matrix4().makeScale(0, 0, 0);   // a culled instance's slot: nothing is rasterised
 const GRID_CELL = 64;   // yards
 
 export class ModelStreamer {
@@ -83,11 +88,12 @@ export class ModelStreamer {
 
   // --- Instances ---------------------------------------------------------------
 
-  addInstance(key, variant, kind, matrix, scale, light) {
+  addInstance(key, variant, kind, matrix, scale, light, cull = null) {
     if (this.instances.has(key)) return;
     const position = new Vector3().setFromMatrixPosition(matrix);
     const cell = cellKey(Math.floor(position.x / GRID_CELL), Math.floor(position.z / GRID_CELL));
-    const instance = { key, variant, kind, matrix, position, scale, light, distance: Infinity, cell, drawn: false };
+    const instance = { key, variant, kind, matrix, position, scale, light, distance: Infinity, cell, drawn: false,
+      cull, hidden: false, slot: -1 };
     this.instances.set(key, instance);
     if (!this.grid.has(cell)) this.grid.set(cell, []);
     this.grid.get(cell).push(instance);
@@ -208,7 +214,8 @@ export class ModelStreamer {
     for (const mesh of record.meshes) {
       const light = mesh.geometry.getAttribute('instanceLight');
       drawn.forEach((instance, index) => {
-        mesh.setMatrixAt(index, instance.matrix);
+        instance.slot = index;
+        mesh.setMatrixAt(index, instance.hidden ? HIDDEN : instance.matrix);
         light.setXYZW(index, ...instance.light);
       });
       mesh.count = drawn.length;
@@ -221,6 +228,23 @@ export class ModelStreamer {
     }
     record.shown = drawn.length;
     if (drawn.length > 0) record.lastUsed = performance.now();
+  }
+
+  // Portal culling: isShown(instance) for every drawn instance with `cull`; a change rewrites only its slot.
+  cull(isShown) {
+    for (const record of this.models.values()) {
+      if (record.state !== 'ready' || record.drawn.length === 0) continue;
+      let changed = false;
+      for (const instance of record.drawn) {
+        if (instance.cull === null) continue;
+        const hidden = !isShown(instance.cull, instance.position, record.model.radius * instance.scale);
+        if (hidden === instance.hidden) continue;
+        instance.hidden = hidden;
+        changed = true;
+        for (const mesh of record.meshes) mesh.setMatrixAt(instance.slot, hidden ? HIDDEN : instance.matrix);
+      }
+      if (changed) for (const mesh of record.meshes) mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   setDrawn(record, drawn) {
