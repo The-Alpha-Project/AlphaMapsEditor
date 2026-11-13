@@ -3,11 +3,16 @@
 // closes it. While open, the input has the focus, so every other key handler
 // ignores the keys (they all skip events typed into an input). Up and down
 // walk the history of sent lines. Output lines show above the box for
-// ui.command_output_seconds, open or not.
+// ui.command_output_seconds, open or not. On every page load a short welcome
+// says how to open the box and that .help lists the commands.
 //
 //   new CommandBox(document.body, commands, settings)
 
 const HISTORY = 100;
+const WELCOME = [
+  'Welcome to AlphaMapsEdit.',
+  'Press Enter to type a command; .help lists the commands (e.g. .tel goldshire).',
+];
 
 export class CommandBox {
   constructor(parent, commands, settings) {
@@ -29,6 +34,7 @@ export class CommandBox {
     window.addEventListener('keydown', (event) => this.onWindowKey(event));
     this.input.addEventListener('keydown', (event) => this.onInputKey(event));
     this.input.addEventListener('blur', () => this.close());
+    this.show(WELCOME.map((text) => ({ text, kind: 'welcome' })));
   }
 
   get isOpen() {

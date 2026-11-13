@@ -162,6 +162,7 @@ tr.invalid input { border-color: var(--error); }
   overflow-wrap: anywhere;
 }
 .command-echo { color: var(--muted); }
+.command-welcome { color: #ffd479; }
 .command-error { color: #ff8a80; }
 .command-input {
   width: 100%;
