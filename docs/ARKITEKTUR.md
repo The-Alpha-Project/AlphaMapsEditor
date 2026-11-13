@@ -296,9 +296,9 @@ Minimap-tilesen i 0.5.3-klienten måste extraheras och sättas ihop till en samm
 ### Placering i gränssnittet
 
 - **Normalläge:** en liten kvadratisk minimap i övre högra hörnet, minimalistisk, likt spelets men kvadratisk. Den följer kameran och visar kamerans position och riktning.
-- **Fullbild:** tangenten `M` växlar mellan liten minimap och fullbildskarta. Ett nytt tryck på `M` (eller `Esc`) går tillbaka.
+- **Full screen:** `m` switches between the small minimap and the full-screen map; `m` again (or `Esc`) goes back. `M` (Shift+m) hides and shows the small minimap; the full-screen map still opens while it is hidden. The keys are compared case-sensitively.
 - Båda lägena använder samma tilepyramid; den lilla kartan visar en närmare zoomnivå, fullbild tillåter fri zoom och panorering.
-- Storlek, zoomnivå och snabbtangent är inställningar i databasen (`minimap.size_px`, `minimap.zoom`, `minimap.toggle_key`), liksom fullbildens startzoom (`minimap.full_zoom`). Alla är live.
+- Storlek, zoomnivå och snabbtangent är inställningar i databasen (`minimap.size_px`, `minimap.zoom`, `minimap.toggle_key`, `minimap.hide_key`), liksom fullbildens startzoom (`minimap.full_zoom`). Alla är live.
 - Kartor utan minimap-tiles (instanserna) visar ingen minimap.
 
 ## Databaser, inställningar och uppstart
@@ -488,7 +488,7 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 
 | Fråga | Beslut |
 | --- | --- |
-| UI för minimap och 3D | 3D-vyn fyller sidan; liten kvadratisk minimap uppe till höger, `M` växlar till fullbild (se Minimap) |
+| UI för minimap och 3D | 3D-vyn fyller sidan; liten kvadratisk minimap uppe till höger, `m` växlar till fullbild, `M` döljer den lilla (se Minimap). Kameran: W/A/S/D, Q (eller Space) upp, E (eller C) ned (`camera.up_key`, `camera.down_key`) |
 | Editeringsverktyg | Sparas tills gränssnittet är på plats |
 | alpha-cores DBC-databas | 62 av klientens 109 DBC-filer finns, med exakt samma radantal. Det som saknas och behövs (främst `CreatureModelData`) bakas av extractorn till JSON. En ägare i appen döljer varifrån uppslag kommer |
 | Minimap-tiles i 0.5.3 | Måste extraheras och sättas ihop innan de renderas |

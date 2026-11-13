@@ -6,7 +6,8 @@
 //   x camera.sprint_multiplier while Shift is held; keys 1-9 pick the level.
 //   camera.fov, camera.mouse_sensitivity (degrees per pixel).
 //
-// Keys: W/S forward/back along the view, A/D sideways, Space/E up, Q/C down.
+// Keys: W/S forward/back along the view, A/D sideways, camera.up_key (Q) or Space up,
+// camera.down_key (E) or C down.
 // Hold the right mouse button and move to look around. Keys typed into form
 // fields (the settings panel) are not camera keys.
 //
@@ -17,8 +18,7 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 
 const MAX_PITCH = Math.PI / 2 - 0.01;
-const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyC', 'Space',
-  'ShiftLeft', 'ShiftRight']);
+const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight']);
 
 export class FlyCamera {
   constructor(canvas, settings, start) {
@@ -77,8 +77,8 @@ export class FlyCamera {
     if (this.held.has('KeyS')) along -= 1;
     if (this.held.has('KeyD')) side += 1;
     if (this.held.has('KeyA')) side -= 1;
-    if (this.held.has('Space') || this.held.has('KeyE')) up += 1;
-    if (this.held.has('KeyQ') || this.held.has('KeyC')) up -= 1;
+    if (this.held.has('Space') || this.held.has(keyCode(this.settings.value('camera.up_key')))) up += 1;
+    if (this.held.has('KeyC') || this.held.has(keyCode(this.settings.value('camera.down_key')))) up -= 1;
     if (along === 0 && side === 0 && up === 0) return;
     const step = this.speed() * seconds;
     this.world.x += (forward.x * along + right.x * side) * step;
@@ -105,9 +105,10 @@ export class FlyCamera {
         this.level = Number(event.code.slice(5));
         return;
       }
-      if (MOVE_KEYS.has(event.code)) {
+      const vertical = [keyCode(this.settings.value('camera.up_key')), keyCode(this.settings.value('camera.down_key'))];
+      if (MOVE_KEYS.has(event.code) || vertical.includes(event.code)) {
         this.held.add(event.code);
-        event.preventDefault();
+        if (!event.ctrlKey && !event.metaKey && !event.altKey) event.preventDefault();
       }
     });
     window.addEventListener('keyup', (event) => this.held.delete(event.code));
@@ -136,4 +137,9 @@ export class FlyCamera {
 function isTyping(event) {
   const tag = event.target && event.target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
+// The KeyboardEvent.code of a letter setting ('q' -> 'KeyQ'), so the key works whatever Shift does.
+function keyCode(letter) {
+  return `Key${String(letter).trim().toUpperCase()}`;
 }

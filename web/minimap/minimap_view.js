@@ -7,7 +7,9 @@
 //   full   the whole page, opened at minimap.full_zoom centred on the
 //          camera, then free to pan and zoom; the arrow keeps following.
 //
-// minimap.toggle_key (M) switches mode, Esc goes back to small. Tiles are
+// minimap.toggle_key (m) switches between small and full screen, Esc goes
+// back; minimap.hide_key (M, i.e. Shift+m) hides and shows the small one. The
+// keys are compared case-sensitively, so m and M are different keys. Tiles are
 // fetched and decoded by the loader workers and drawn on canvases; only tiles
 // the minimap step wrote are requested.
 //
@@ -25,6 +27,7 @@ export class MinimapView {
     this.container = container;
     this.settings = settings;
     this.full = false;
+    this.userHidden = false;
     this.scale = index.yards_per_pixel * 2 ** index.native_zoom;   // yards per zoom-0 pixel
     this.xMax = index.x_max;
     this.lastCentre = null;
@@ -83,6 +86,16 @@ export class MinimapView {
     return [-(this.xMax - x) / this.scale, (this.xMax - y) / this.scale];
   }
 
+  // The small minimap hidden by the user (minimap.hide_key); the full-screen map still opens.
+  setHidden(hidden) {
+    this.userHidden = hidden;
+    this.updateVisibility();
+  }
+
+  updateVisibility() {
+    this.container.style.visibility = this.userHidden && !this.full ? 'hidden' : '';
+  }
+
   setFull(full) {
     if (full === this.full || this.container.hidden) return;
     this.full = full;
@@ -99,14 +112,16 @@ export class MinimapView {
     }
     this.applySettings();
     if (full) this.map.setView(this.arrow.getLatLng(), this.settings.value('minimap.full_zoom'), { animate: false });
+    this.updateVisibility();
   }
 
   listenForKeys() {
     window.addEventListener('keydown', (event) => {
       const tag = event.target && event.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const toggle = String(this.settings.value('minimap.toggle_key')).toLowerCase();
-      if (event.key.toLowerCase() === toggle) this.setFull(!this.full);
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === String(this.settings.value('minimap.toggle_key'))) this.setFull(!this.full);
+      else if (event.key === String(this.settings.value('minimap.hide_key'))) this.setHidden(!this.userHidden);
       else if (event.key === 'Escape') this.setFull(false);
     });
     for (const handler of [this.map.dragging, this.map.scrollWheelZoom, this.map.doubleClickZoom,
