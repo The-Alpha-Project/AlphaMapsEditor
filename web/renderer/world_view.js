@@ -44,6 +44,7 @@ import { SceneUniforms } from './scene_uniforms.js';
 
 ColorManagement.enabled = false;
 
+const SKELETON_BUDGET_MS = 2;   // ms per frame for posing skeletons while playing (mdx/mdx_model.js)
 const MAX_FRAME_SECONDS = 0.25;     // a long pause (tab hidden) does not throw the camera far
 const FAR_PLANE_MARGIN = TILE_SIZE * Math.SQRT2;   // a tile within the WDL distance may reach this much further
 
@@ -285,8 +286,9 @@ export class WorldView {
     if (clock.seconds > 0) this.liquidMaterials.animate(clock.seconds);
     if (!clock.playing) return;
     const radius = this.settings.value('render.play_radius');
-    this.doodads.models.animate(clock.seconds, frameSeconds, radius);
-    this.spawns.models.animate(clock.seconds, frameSeconds, radius);
+    const budget = { left: SKELETON_BUDGET_MS };   // posing skeletons, shared by spawns and doodads, nearest kind first
+    this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget);
+    this.doodads.models.animate(clock.seconds, frameSeconds, radius, budget);
   }
 
   frame(now) {

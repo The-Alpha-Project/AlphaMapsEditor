@@ -46,6 +46,13 @@ uniform vec3 uUvRow1;
 #ifdef BILLBOARD
 in vec4 pivot;
 #endif
+#ifdef SKINNED
+// The play key (mdx/mdx_model.js animateSkeleton): per matrix group and phase clock the group's matrix now
+// times the inverse of its still matrix, three texels (its rows) per group, one texture row per clock.
+in float group;
+in float instancePhase;
+uniform highp sampler2D uBones;
+#endif
 out vec2 vUv;
 out vec3 vLight;
 out float vDistance;
@@ -56,18 +63,34 @@ void main() {
 #else
   mat4 placed = modelMatrix;
 #endif
-  vec4 viewPosition = viewMatrix * placed * vec4(position, 1.0);
+  vec3 pos = position;
+  vec3 nor = normal;
+#ifdef SKINNED
+  int column = int(group) * 3;
+  int row = int(instancePhase);
+  vec4 r0 = texelFetch(uBones, ivec2(column, row), 0);
+  vec4 r1 = texelFetch(uBones, ivec2(column + 1, row), 0);
+  vec4 r2 = texelFetch(uBones, ivec2(column + 2, row), 0);
+  mat4 skin = mat4(r0.x, r1.x, r2.x, 0.0, r0.y, r1.y, r2.y, 0.0, r0.z, r1.z, r2.z, 0.0, r0.w, r1.w, r2.w, 1.0);
+  pos = (skin * vec4(pos, 1.0)).xyz;
+  nor = mat3(skin) * nor;
+#endif
+  vec4 viewPosition = viewMatrix * placed * vec4(pos, 1.0);
 #ifdef BILLBOARD
   if (pivot.w > 0.5) {
+    vec3 center = pivot.xyz;
+#ifdef SKINNED
+    center = (skin * vec4(center, 1.0)).xyz;
+#endif
     // Model axes (glTF): x is minus the client's y, y up, z minus forward; forward faces the camera.
     vec3 local = (position - pivot.xyz) * length(placed[0].xyz);
-    viewPosition = viewMatrix * placed * vec4(pivot.xyz, 1.0) + vec4(-local.x, local.y, -local.z, 0.0);
+    viewPosition = viewMatrix * placed * vec4(center, 1.0) + vec4(-local.x, local.y, -local.z, 0.0);
   }
 #endif
   gl_Position = projectionMatrix * viewPosition;
   vDistance = length(viewPosition.xyz);
   vUv = vec2(dot(uUvRow0, vec3(uv, 1.0)), dot(uUvRow1, vec3(uv, 1.0)));
-  vec3 n = normalize(mat3(placed) * normal);
+  vec3 n = normalize(mat3(placed) * nor);
   if (instanceLight.a > 0.5) {
     vec3 color = instanceLight.rgb;
     vec3 lit = min(color * 0.5 + color * max(dot(n, -uInteriorDirection), 0.0), vec3(1.0));
@@ -128,9 +151,10 @@ export function blendOf(gltf) {
 // shared: SceneUniforms.uniforms; wmoLight: WmoLightUniforms (its work light); gltf: the GLB's material;
 // map: a ModelTextures entry or null; billboard: the geometry has per-vertex pivots;
 // uv: the layer's texture transform [a, b, c, d, e, f] (mdx/mdx_tracks.js textureMatrix), identity by default.
-// tint: the geoset's colour and alpha [r, g, b, a] (GEOA at the frozen pose), multiplying the layer's colour.
+// tint: the geoset's colour and alpha [r, g, b, a] (GEOA at the frozen pose), multiplying the layer's colour;
+// bones: the model's bones texture uniform ({value: DataTexture}) for a part skinned by the play key, or null.
 export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false, uv = [1, 0, 0, 0, 1, 0],
-  tint = null) {
+  tint = null, bones = null) {
   const blend = blendOf(gltf);
   const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
   const defines = {};
@@ -140,6 +164,7 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false
   if (blend === 'add' || blend === 'add_alpha') defines.ADDITIVE = '';
   if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
   if (billboard) defines.BILLBOARD = '';
+  if (bones !== null) defines.SKINNED = '';
   const base = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
   const color = tint === null ? base : base.map((value, index) => value * tint[index]);
   const material = new ShaderMaterial({
@@ -163,6 +188,7 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false
       uColor: { value: new Vector4(...color) },
       uUvRow0: { value: new Vector3(uv[0], uv[1], uv[2]) },
       uUvRow1: { value: new Vector3(uv[3], uv[4], uv[5]) },
+      uBones: bones !== null ? bones : { value: null },
     },
   });
   applyBlend(material, blend);
@@ -196,6 +222,13 @@ export function mdxProgramVariants(shared, wmoLight) {
   geometry.setAttribute('instanceLight', new InstancedBufferAttribute(new Float32Array(4), 4));
   const billboardGeometry = geometry.clone();   // the attributes must match: they are part of the program key
   billboardGeometry.setAttribute('pivot', new BufferAttribute(new Float32Array(12), 4));
+  const skinnedGeometry = geometry.clone();
+  skinnedGeometry.setAttribute('group', new BufferAttribute(new Float32Array(3), 1));
+  skinnedGeometry.setAttribute('instancePhase', new InstancedBufferAttribute(new Float32Array(1), 1));
+  const skinnedBillboardGeometry = billboardGeometry.clone();
+  skinnedBillboardGeometry.setAttribute('group', new BufferAttribute(new Float32Array(3), 1));
+  skinnedBillboardGeometry.setAttribute('instancePhase', new InstancedBufferAttribute(new Float32Array(1), 1));
+  const bones = { value: null };
   const map = { map: { value: null }, layer: { value: 0 } };   // stands in for a ModelTextures entry
   const group = new Group();
   const materials = [];
@@ -212,16 +245,28 @@ export function mdxProgramVariants(shared, wmoLight) {
       for (const unlit of [false, true]) combinations.push({ texture: map, blend, doubleSided, unlit, billboard: true });
     }
   }
-  for (const { texture, blend, doubleSided, unlit, billboard } of combinations) {
+  for (const blend of MDX_BLENDS) {   // skinned by the play key: textured, with and without billboards
+    for (const doubleSided of [false, true]) {
+      for (const unlit of [false, true]) {
+        for (const billboard of [false, true]) {
+          combinations.push({ texture: map, blend, doubleSided, unlit, billboard, skinned: true });
+        }
+      }
+    }
+  }
+  for (const { texture, blend, doubleSided, unlit, billboard, skinned = false } of combinations) {
     const gltf = {
       alphaMode: { mask: 'MASK', opaque: 'OPAQUE' }[blend] || 'BLEND',
       extras: ['add', 'add_alpha', 'modulate', 'modulate2x'].includes(blend) ? { blend } : {},
       doubleSided,
       extensions: unlit ? { KHR_materials_unlit: {} } : undefined,
     };
-    const material = createMdxMaterial(shared, wmoLight, gltf, texture, billboard);
+    const material = createMdxMaterial(shared, wmoLight, gltf, texture, billboard, undefined, null,
+      skinned ? bones : null);
     materials.push(material);
-    group.add(new InstancedMesh(billboard ? billboardGeometry : geometry, material, 1));
+    const shape = skinned ? (billboard ? skinnedBillboardGeometry : skinnedGeometry)
+      : (billboard ? billboardGeometry : geometry);
+    group.add(new InstancedMesh(shape, material, 1));
   }
   return { group, materials };
 }

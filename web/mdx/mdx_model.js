@@ -21,20 +21,23 @@
 // one part per emitter, drawn after the model's own layers (particles/particle_material.js). The same
 // seed per model and emitter makes every load and every instance look the same.
 
-import { Matrix4 } from 'three';
+import { DataTexture, FloatType, Matrix4, NearestFilter, RGBAFormat } from 'three';
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_material.js';
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { createMdxMaterial } from './mdx_material.js';
+import { groupMatrices, nodePose } from './mdx_pose.js';
 import { playClock, stillClock, textureMatrix } from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
 
 export class MdxModel {
-  constructor({ path, data, textures, shared, wmoLight, memory, particles, category = 'doodads', variant = null }) {
-    Object.assign(this, { path, data, textures, shared, wmoLight, memory, particles, category });
+  // clocks: the play key's phase clocks per model (render.play_clocks), rows of the bones texture.
+  constructor({ path, data, textures, shared, wmoLight, memory, particles, category = 'doodads', variant = null,
+    clocks = 4 }) {
+    Object.assign(this, { path, data, textures, shared, wmoLight, memory, particles, category, clocks });
     this.replaceable = (variant && variant.textures) || {};
     this.geosets = (variant && variant.geosets) || null;
     const { rows, meta } = unpackModel(data);
@@ -46,6 +49,13 @@ export class MdxModel {
     this.acquired = [];
     this.particleParts = [];
     this.textureAnimated = [];   // {material, animation}: layers with a texture animation
+    // Skinning for the play key (mdx/mdx_material.js SKINNED): a model the loader worker posed keeps each
+    // vertex's matrix group; the bones texture holds per group and clock its matrix relative to the still pose
+    // (identity until it plays), the tracks come from the worker on the first play (animation).
+    this.bones = (meta.groupCount || 0) > 0 && data.stillInverse ? { value: bonesTexture(meta.groupCount, clocks) } : null;
+    this.animation = null;
+    this.lastAnimated = 0;
+    this.usedClocks = null;   // the clocks drawn instances use (streaming/model_streamer.js)
     this.emitters = [...(meta.emitters || [])];
     this.bytes = 0;
     this.ready = null;
@@ -63,7 +73,9 @@ export class MdxModel {
       const nodeExtras = (this.meta.nodes[fields.node] || {}).extras || {};
       const tint = nodeExtras.still_color !== undefined
         ? [...nodeExtras.still_color, nodeExtras.still_alpha] : null;
-      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0, tint), renderOrder: layer });
+      const skinned = this.bones !== null && geometry.getAttribute('group') !== undefined;
+      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0, tint, skinned),
+        renderOrder: layer, skinned });
       if (performance.now() >= deadline) break;
     }
     if (this.pending.length > 0) return false;
@@ -102,6 +114,41 @@ export class MdxModel {
     return this.textureAnimated.length > 0 || this.particleParts.length > 0;
   }
 
+  // The play key's bones (needs this.animation, the 'animation' job's result): for each phase clock the pose at
+  // its time, each matrix group's matrix times the inverse of its still matrix, written as the bones texture's
+  // rows. All instances on one clock move together; instances are spread over the clocks.
+  // clocks: the phase clocks drawn instances use (all when not known).
+  animateSkeleton(seconds, clocks = null) {
+    const animation = this.animation;
+    const texture = this.bones.value;
+    const pixels = texture.image.data;
+    const width = texture.image.width;
+    const inverse = this.data.stillInverse;
+    const product = new Array(16);
+    for (let clock = 0; clock < this.clocks; clock += 1) {
+      if (clocks !== null && clocks !== undefined && !clocks.has(clock)) continue;
+      const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks));
+      const groups = groupMatrices(pose, animation.groups);
+      groups.forEach((g, index) => {
+        const s = inverse.subarray(index * 16, index * 16 + 16);
+        for (let column = 0; column < 4; column += 1) {
+          for (let row = 0; row < 4; row += 1) {
+            product[column * 4 + row] = g[row] * s[column * 4] + g[4 + row] * s[column * 4 + 1]
+              + g[8 + row] * s[column * 4 + 2] + g[12 + row] * s[column * 4 + 3];
+          }
+        }
+        const at = (clock * width + index * 3) * 4;
+        for (let row = 0; row < 3; row += 1) {
+          pixels[at + row * 4] = product[row];
+          pixels[at + row * 4 + 1] = product[4 + row];
+          pixels[at + row * 4 + 2] = product[8 + row];
+          pixels[at + row * 4 + 3] = product[12 + row];
+        }
+      });
+    }
+    texture.needsUpdate = true;
+  }
+
   // The attachment points at the frozen pose: attachment id -> Matrix4 (model space, glTF axes), as the
   // client places an attached model (posed by the loader worker, mdx/mdx_pose.js).
   attachments() {
@@ -135,8 +182,9 @@ export class MdxModel {
 
   // billboard: the part has per-vertex pivots (GLB _PIVOT) and turns to face the camera; tint: the geoset's
   // colour and alpha at the frozen pose [r, g, b, a] (GEOA, posed by the loader worker), or null.
-  material(index, billboard = false, tint = null) {
-    const key = `${index}|${billboard ? 'billboard' : ''}|${tint === null ? '' : tint.map((v) => v.toFixed(3)).join(',')}`;
+  material(index, billboard = false, tint = null, skinned = false) {
+    const key = `${index}|${billboard ? 'billboard' : ''}|${tint === null ? '' : tint.map((v) => v.toFixed(3)).join(',')}`
+      + (skinned ? '|skinned' : '');
     let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[index];
@@ -154,13 +202,15 @@ export class MdxModel {
     // A texture animation (TXAN): its transform at the still pose, the start of the Stand sequence.
     const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
     const uv = animation ? textureMatrix(animation, stillClock(this.meta)) : undefined;
-    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint);
+    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint,
+      skinned ? this.bones : null);
     if (animation) this.textureAnimated.push({ material, animation });
     this.materials.set(key, material);
     return material;
   }
 
   dispose() {
+    if (this.bones !== null) this.bones.value.dispose();
     for (const part of this.parts) part.geometry.dispose();
     for (const material of this.materials.values()) material.dispose();
     for (const part of this.particleParts) this.particles.release(part);   // its texture too
@@ -173,4 +223,19 @@ export class MdxModel {
     this.particleParts = [];
     this.textureAnimated = [];
   }
+}
+
+// A float texture of `groups` x 3 texels (a matrix's three rows) by `clocks` rows, every matrix the identity.
+function bonesTexture(groups, clocks) {
+  const data = new Float32Array(groups * 3 * clocks * 4);
+  for (let clock = 0; clock < clocks; clock += 1) {
+    for (let group = 0; group < groups; group += 1) {
+      for (let row = 0; row < 3; row += 1) data[((clock * groups + group) * 3 + row) * 4 + row] = 1;
+    }
+  }
+  const texture = new DataTexture(data, groups * 3, clocks, RGBAFormat, FloatType);
+  texture.minFilter = NearestFilter;
+  texture.magFilter = NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
 }

@@ -50,6 +50,7 @@ import { LoadQueue } from './load_queue.js';
 const MIN_CAPACITY = 16;
 const HIDDEN = new Matrix4().makeScale(0, 0, 0);   // a culled instance's slot: nothing is rasterised
 const LINK_BUDGET_MS = 0.5;   // linking instances to WMO groups, per frame and streamer
+const SKELETON_INTERVAL_MS = 33;   // a skeleton is posed at most 30 times a second while playing
 const GRID_CELL = 64;   // yards
 
 export class ModelStreamer {
@@ -221,13 +222,18 @@ export class ModelStreamer {
       && this.instances.get(instance.key) === instance);
     this.setDrawn(record, drawn);
     if (drawn.length > record.capacity) this.grow(record, drawn.length);
+    const clocks = record.model.clocks;
+    record.model.usedClocks = new Set(drawn.map((instance) => phaseOf(instance.key, clocks)));
     for (const mesh of record.meshes) {
       const light = mesh.geometry.getAttribute('instanceLight');
+      const phase = mesh.geometry.getAttribute('instancePhase');
       drawn.forEach((instance, index) => {
         instance.slot = index;
         mesh.setMatrixAt(index, instance.hidden ? HIDDEN : instance.matrix);
         light.setXYZW(index, ...instance.light);
+        if (phase !== undefined) phase.setX(index, phaseOf(instance.key, clocks));
       });
+      if (phase !== undefined) phase.needsUpdate = true;
       mesh.count = drawn.length;
       mesh.instanceMatrix.needsUpdate = true;
       light.needsUpdate = true;
@@ -260,10 +266,34 @@ export class ModelStreamer {
 
   // The play key: every ready variant with something to move and drawn within `radius` yards moves (texture
   // animations, particles; mdx/mdx_model.js animate).
-  animate(seconds, step, radius) {
+  // budget: {left: ms}, shared by the streamers this frame, for posing skeletons.
+  animate(seconds, step, radius, budget) {
+    const skeletons = [];
+    const now = performance.now();
     for (const record of this.models.values()) {
-      if (record.state !== 'ready' || record.shown === 0 || !record.model.moves || record.distance > radius) continue;
-      record.model.animate(seconds, step);
+      if (record.state !== 'ready' || record.shown === 0 || record.distance > radius) continue;
+      const model = record.model;
+      if (model.moves) model.animate(seconds, step);
+      if (model.bones === null) continue;
+      if (model.animation === null) {
+        if (!model.animationRequested) {
+          model.animationRequested = true;
+          this.loader.request('animation', { url: record.variant.url })
+            .then((animation) => { model.animation = animation; }, () => {});
+        }
+        continue;
+      }
+      if (now - model.lastAnimated >= SKELETON_INTERVAL_MS) skeletons.push(model);
+    }
+    // Skeletons within the frame's shared budget, the longest waiting first; the rest keep their last pose a frame
+    // longer. Only the clocks drawn instances use are posed.
+    skeletons.sort((a, b) => a.lastAnimated - b.lastAnimated);
+    for (const model of skeletons) {
+      if (budget.left <= 0) break;
+      const started = performance.now();
+      model.animateSkeleton(seconds, model.usedClocks);
+      model.lastAnimated = now;
+      budget.left -= performance.now() - started;
     }
   }
 
@@ -319,6 +349,9 @@ export class ModelStreamer {
     this.removeMeshes(record);
     record.meshes = record.model.parts.map((part) => {
       part.geometry.setAttribute('instanceLight', new InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+      if (part.skinned) {
+        part.geometry.setAttribute('instancePhase', new InstancedBufferAttribute(new Float32Array(capacity), 1));
+      }
       const mesh = new InstancedMesh(part.geometry, part.material, capacity);
       mesh.userData.bytes = geometryBytes(part.geometry) + capacity * 80;   // geometry, matrices and light
       mesh.renderOrder = part.renderOrder;
@@ -349,7 +382,7 @@ export class ModelStreamer {
     if (this.models.get(record.key) !== record) return;
     record.model = new MdxModel({ path: record.variant.url, data, textures: this.textures,
       shared: this.shared.uniforms, wmoLight: this.wmoLight, memory: this.memory, particles: this.particles,
-      category: this.config.category,
+      category: this.config.category, clocks: this.settings.value('render.play_clocks'),
       variant: record.variant });
     record.state = 'building';
     this.building.push(record);
@@ -444,6 +477,13 @@ function boundsOf(drawn, geometry) {
     low[2] = Math.min(low[2], centre.z - r); high[2] = Math.max(high[2], centre.z + r);
   }
   return new Box3(new Vector3(...low), new Vector3(...high)).getBoundingSphere(new Sphere());
+}
+
+// An instance's phase clock (0 .. clocks - 1), stable for its key, so a crowd is spread over the clocks.
+function phaseOf(key, clocks) {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
+  return (hash >>> 0) % Math.max(1, clocks);
 }
 
 function cellKey(x, z) {

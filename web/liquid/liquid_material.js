@@ -41,6 +41,9 @@ const TEXTURES = {
   slime: 'xtextures/slime/slime',
 };
 const FRAMES = 30;
+// Frames 0.5.3 has per texture set: all 30, but fast water has 16 (fast_a.1-16); its later frames repeat the
+// first 16 (the client asks for 30 and would find nothing for 17-30).
+const FRAMES_PRESENT = { fast: 16 };
 const LOOP_SECONDS = 1.25;
 const MAGMA_SCROLL = 0.025;
 
@@ -142,6 +145,8 @@ export class LiquidMaterials {
   }
 
   frameEntry(set, frame) {
+    const present = FRAMES_PRESENT[set] || FRAMES;
+    frame = ((frame - 1) % present) + 1;
     if (frame === 1) return this.entries.get(set);
     const url = new URL(`${this.texturesBase}/${TEXTURES[set]}.${frame}.png`, self.location.href).href;
     return this.textures.acquire(url, REPEAT, REPEAT, -1);

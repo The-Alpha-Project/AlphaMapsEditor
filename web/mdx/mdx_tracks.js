@@ -37,7 +37,13 @@ export function evaluateTrack(track, clock, fallback) {
     time = length ? clock.globalTime % length : 0;
     endTime = length;
   } else {
-    keys = track.keys.filter((key) => key[0] >= clock.sequence.start && key[0] <= clock.sequence.end);
+    // The sequence's keys, cached on the track per sequence (bones evaluate every frame while playing).
+    const cacheKey = clock.sequence.start * 100003 + clock.sequence.end;
+    if (track.cachedFor !== cacheKey) {
+      track.cachedFor = cacheKey;
+      track.cachedKeys = track.keys.filter((key) => key[0] >= clock.sequence.start && key[0] <= clock.sequence.end);
+    }
+    keys = track.cachedKeys;
     time = clock.time;
     endTime = clock.sequence.end;
   }

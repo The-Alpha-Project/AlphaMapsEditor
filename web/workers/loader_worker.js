@@ -28,7 +28,7 @@
 
 import { DOODAD_FLOATS, MESH_FIELDS } from '../models/mesh_table.js';
 import { sizeClass } from '../models/texture_sizes.js';
-import { animated, attachmentMatrices, geosetStill, groupMatrices, nodePose, posedPivot, posePoints }
+import { animated, attachmentMatrices, geosetStill, groupMatrices, invert, nodePose, posedPivot, posePoints }
   from '../mdx/mdx_pose.js';
 import { stillClock } from '../mdx/mdx_tracks.js';
 
@@ -41,6 +41,7 @@ const JOBS = {
   image: loadDisplayImage,
   texture2d: loadModelTexture,
   model: loadModel,
+  animation: loadAnimation,
   ktx2: loadKtx2,
 };
 
@@ -200,13 +201,30 @@ async function loadModel({ url }) {
     groups.push(...byKey.values());
   });
   const pose = mdxNodes.length > 0 ? nodePose(mdxNodes, clock, hiddenGeosets) : null;
-  const poser = pose !== null && animated(mdxNodes) ? (node, arrays) => {
+  // Animated models keep each vertex's matrix group, numbered across the model (groupOffsets), and the inverse
+  // of every group's still matrix, so the play key skins the posed vertices (mdx/mdx_material.js SKINNED).
+  const skinned = pose !== null && animated(mdxNodes);
+  const groupOffsets = new Map();
+  let groupCount = 0;
+  if (skinned) {
+    (json.nodes || []).forEach((node, index) => {
+      const matrixGroups = (node.extras || {}).matrix_groups;
+      if (!matrixGroups || matrixGroups.length === 0) return;
+      groupOffsets.set(index, groupCount);
+      groupCount += matrixGroups.length;
+    });
+  }
+  const stillInverse = new Float32Array(groupCount * 16);
+  const poser = skinned ? (node, arrays) => {
     const matrixGroups = ((json.nodes[node] || {}).extras || {}).matrix_groups;
     if (!matrixGroups || matrixGroups.length === 0 || !arrays._GROUP) return false;
     const matrices = groupMatrices(pose, matrixGroups);
+    const offset = groupOffsets.get(node);
+    matrices.forEach((matrix, group) => stillInverse.set(invert(matrix), (offset + group) * 16));
     posePoints(arrays.POSITION, 3, arrays._GROUP, matrices, false, arrays._PIVOT);
     if (arrays.NORMAL) posePoints(arrays.NORMAL, 3, arrays._GROUP, matrices, true);
     if (arrays._PIVOT) posePoints(arrays._PIVOT, 4, arrays._GROUP, matrices);
+    for (let v = 0; v < arrays._GROUP.length; v += 1) arrays._GROUP[v] += offset;   // numbered across the model
     return true;
   } : null;
   const packed = packMeshes(json, binary, groups, poser);
@@ -229,21 +247,39 @@ async function loadModel({ url }) {
         wrapS: sampler.wrapS || 10497, wrapT: sampler.wrapT || 10497 };
     }),
     lightmaps,
-    portals: sceneExtras.portals || null,
+    portals: sceneExtras.portals || null,   // WMO portals (extractor/models/wmo.py)
     sequences: sceneExtras.sequences || [],             // MDX: [name, start, end]
     globalSequences: sceneExtras.global_sequences || [],
-    textureAnimations: sceneExtras.texture_animations || [],   // WMO portals (extractor/models/wmo.py)
+    textureAnimations: sceneExtras.texture_animations || [],
     // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
     emitters: (sceneExtras.emitters || []).map((emitter) => ({ ...emitter,
       position: pose !== null && poser !== null ? posedPivot(pose, emitter.id, emitter.position) : emitter.position,
       texture: new URL(emitter.texture, base).href })),
     attachments: pose !== null ? attachmentMatrices(mdxNodes, pose) : {},   // MDX: attachment id -> 16 numbers
+    groupCount,   // MDX: matrix groups across the model (0: nothing to skin)
   };
   return {
     result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta),
-      doodads: doodads.values, doodadModel: doodads.model },
-    transfer: [packed.buffer, packed.table.buffer, packed.bounds.buffer, doodads.values.buffer, doodads.model.buffer],
+      doodads: doodads.values, doodadModel: doodads.model, stillInverse },
+    transfer: [packed.buffer, packed.table.buffer, packed.bounds.buffer, doodads.values.buffer, doodads.model.buffer,
+      stillInverse.buffer],
   };
+}
+
+// The tracks an MDX model needs to play (mdx/mdx_model.js, asked for the first time it plays): its nodes,
+// sequences, global sequences and matrix groups across the model (in the loadModel numbering). Kept out of the
+// 'model' job so the page never parses them for models that only stand still.
+async function loadAnimation({ url }) {
+  const buffer = await (await fetchOk(url)).arrayBuffer();
+  const { json } = splitGlb(buffer);
+  const sceneExtras = (json.scenes[json.scene || 0] || {}).extras || {};
+  const groups = [];
+  for (const node of json.nodes || []) {
+    const matrixGroups = (node.extras || {}).matrix_groups;
+    if (matrixGroups && matrixGroups.length > 0) groups.push(...matrixGroups);
+  }
+  return { result: { nodes: sceneExtras.nodes || [], sequences: sceneExtras.sequences || [],
+    globalSequences: sceneExtras.global_sequences || [], groups } };
 }
 
 // DOODAD_FLOATS per doodad (models/mesh_table.js). A doodad no group references (lit null) is not
@@ -296,7 +332,7 @@ function packMeshes(json, binary, groups, poser = null) {
       position: at('POSITION'), normal: at('NORMAL'), uv: at('TEXCOORD_0'), uv1: at('TEXCOORD_1'),
       mocv: at('_MOCV'), indices: indices.length, indexOffset: place(indices), wide: wide ? 1 : 0,
       pivot: at('_PIVOT'),
-      group: -1,   // MDX matrix groups stay here until the play key needs them (mdx/mdx_pose.js)
+      group: posed ? at('_GROUP') : -1,   // MDX: each vertex's matrix group across the model, for the play key
     };
     MESH_FIELDS.forEach((field, column) => { table[row * MESH_FIELDS.length + column] = fields[field]; });
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
