@@ -107,6 +107,7 @@ export class WorldView {
       pool: this.pool, gpuUrl: gpuTextureUrl(catalog),
     });
     this.liquidMaterials = new LiquidMaterials(this.shared.uniforms, this.modelTextures, catalog.base('textures'));
+    this.timeOverride = null;   // hours set with .time (commands/time_commands.js), or null: render.time_of_day
     this.particleMaterials = new ParticleMaterials(this.shared.uniforms, this.wmoLight, this.modelTextures);
     this.firstDraws = new FirstDrawBudget(settings);
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
@@ -241,7 +242,7 @@ export class WorldView {
     if (this.switching) return;
     const world = this.camera.world;
     this.minimap.follow(world, this.camera.facing);
-    const light = this.dayLight.evaluate(world, this.settings.value('render.time_of_day'));
+    const light = this.dayLight.evaluate(world, this.timeOverride ?? this.settings.value('render.time_of_day'));
     this.shared.apply(light, this.settings);
     this.camera.setFar(this.farPlane());
     this.renderer.setClearColor(this.shared.fog.color);

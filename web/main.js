@@ -8,6 +8,7 @@ import { readStart } from './camera/address.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
+import { registerTimeCommands } from './commands/time_commands.js';
 import { EventStream } from './events/event_stream.js';
 import { WorldView } from './renderer/world_view.js';
 import { LiveSettings } from './settings/live_settings.js';
@@ -52,6 +53,7 @@ async function startWorld(settings) {
     window.alphaMapsView = view;
     const commands = new Commands();
     registerTeleportCommands(commands, { view, settings });
+    registerTimeCommands(commands, { view, settings });
     commands.addHelp(() => keyHelp(settings));
     new CommandBox(document.body, commands, settings);
   } catch (error) {
