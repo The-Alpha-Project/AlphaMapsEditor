@@ -13,6 +13,9 @@
 //                only while the portal walk shows one of them (wmo/wmo_portals.js, applied by cull());
 //                or 'link': the instance is linked to the WMO group it stands in by link() (units, terrain
 //                doodads: the client's CMap::LinkEntity)
+//   streamer.modelOf(variantKey)         the variant's MdxModel once it is ready, else null
+//   streamer.readyVersion                grows whenever a variant becomes ready
+//   streamer.moveInstance(key, matrix)   a new world matrix for one instance, written in place if drawn
 //   streamer.link(locate, version)       once per frame: links drawn 'link' instances, LINK_BUDGET_MS a frame,
 //                                        again whenever version (the placed buildings) changed
 //   streamer.cull(isShown)               once per frame, isShown(cull, position, radius): hides or shows drawn instances that have `cull`
@@ -67,6 +70,7 @@ export class ModelStreamer {
     this.reach = 0;
     this.planning = null;   // a plan in progress
     this.drawVersion = 0;
+    this.readyVersion = 0;
   }
 
   invalidate() {
@@ -236,6 +240,24 @@ export class ModelStreamer {
     if (drawn.length > 0) record.lastUsed = performance.now();
   }
 
+  modelOf(variantKey) {
+    const record = this.models.get(variantKey);
+    return record !== undefined && record.state === 'ready' ? record.model : null;
+  }
+
+  moveInstance(key, matrix) {
+    const instance = this.instances.get(key);
+    if (instance === undefined) return;
+    instance.matrix = matrix;
+    instance.position.setFromMatrixPosition(matrix);
+    const record = this.models.get(instance.variant.key);
+    if (!instance.drawn || record === undefined || record.drawn[instance.slot] !== instance) return;
+    for (const mesh of record.meshes) {
+      mesh.setMatrixAt(instance.slot, instance.hidden ? HIDDEN : matrix);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   // locate(position) -> {wmo, groups} or null: the group a drawn 'link' instance stands in.
   link(locate, version) {
     const started = performance.now();
@@ -338,6 +360,7 @@ export class ModelStreamer {
   ready(record) {
     if (this.models.get(record.key) !== record) return;
     record.state = 'ready';
+    this.readyVersion += 1;
     this.residency.add(record.residencyKey, { wanted: true, distance: record.distance, lastUsed: performance.now(),
       release: () => this.release(record) });
     this.redraw.add(record);

@@ -12,6 +12,14 @@ Layout of the GLB:
         one primitive per layer of the geoset's material (multi-pass); a geoset with
         vertices on billboarded bones carries _PIVOT (VEC4 float): per vertex the pivot
         it turns around to face the camera (glTF axes) and 1, or zeros (libs/mdx/bones.py)
+    The GLBs carry no glTF skins or animations (decided for 3.7b): three.js skins at most 4 bones
+    per vertex while the client averages up to 7 per matrix group, glTF has no bezier keys and its
+    cubic spline is not the client's squad for rotations, and three.js cannot instance skinned
+    meshes. Instead the raw tracks travel in the extras and the view poses with the client's rules:
+    each geoset node has extras.matrix_groups (per group the bone object ids, MTGC over MATS) and
+    each vertex _GROUP (its group, GNDX, as a float); the scene's extras.nodes hold every bone,
+    helper, attachment and emitter node (libs/mdx/nodes.py) with its parent, flags, pivot (model
+    axes), attachment id and tracks (web/mdx/mdx_pose.js).
     scene extras: name, bounds (glTF axes), which raw chunks the model
     has (BONE, SEQS, ...) for later steps, and its particle emitters
     (libs/mdx/particles.py) as the web simulates them: "emitters", one
@@ -63,7 +71,8 @@ from libs.gltf.builder import (
     Wrap,
 )
 from libs.mdx.bones import vertex_pivots
-from libs.mdx.model import MdxError, MdxLayer, MdxModel
+from libs.mdx.model import MdxError, MdxGeoset, MdxLayer, MdxModel
+from libs.mdx.nodes import read_nodes
 from libs.mdx.particles import SPLINE, ParticleEmitter, read_emitters
 from libs.mdx.texture_animations import read_texture_animations
 from libs.mdx.tracks import Track, global_sequences, sequences
@@ -160,6 +169,7 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
             "alpha": alpha,
             "alpha_animated": animated,
             "hidden": alpha == 0.0 and not animated,
+            "matrix_groups": _matrix_groups(geoset),
         }
         mesh = None
         if len(geoset.indices) and model.materials[geoset.material].layers:
@@ -173,6 +183,32 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     emitters = _emitters(model, links, warnings)
     if emitters:
         extras["emitters"] = emitters
+    try:
+        model_nodes = read_nodes(model)
+    except MdxError as error:
+        warnings.append(f"nodes: {error}")
+        model_nodes = []
+    if model_nodes:
+        extras["nodes"] = [
+            {
+                "id": node.object_id,
+                "kind": node.kind,
+                "parent": node.parent,
+                "flags": node.flags,
+                "pivot": [round(value, 5) for value in node.pivot],
+                "attachment": node.attachment_id,
+                **{
+                    name: _track_extras(track)
+                    for name, track in (
+                        ("translation", node.translation),
+                        ("rotation", node.rotation),
+                        ("scale", node.scale),
+                    )
+                    if track is not None
+                },
+            }
+            for node in model_nodes
+        ]
     try:
         animations = read_texture_animations(model)
         extras["sequences"] = [[sequence.name, sequence.start, sequence.end] for sequence in sequences(model)]
@@ -213,6 +249,11 @@ def _primitives(
         extra["_PIVOT"] = builder.add_accessor(
             np.ascontiguousarray(pivots, dtype="<f4"), Component.FLOAT, "VEC4", Target.VERTICES
         )
+    groups = geoset.arrays.get("GNDX")
+    if groups is not None and len(groups) == len(positions):
+        extra["_GROUP"] = builder.add_accessor(
+            np.ascontiguousarray(groups.reshape(-1).astype("<f4")), Component.FLOAT, "SCALAR", Target.VERTICES
+        )
     primitives = []
     for layer_index, layer in enumerate(model.materials[geoset.material].layers):
         if geoset.uv_sets:
@@ -243,6 +284,19 @@ def _scene_extras(model: MdxModel) -> dict[str, object]:
         "bounds_max": [round(float(value), 4) for value in corners.max(axis=0)],
         "raw_chunks": [tag for tag in RAW_CHUNKS_OF_INTEREST if tag in model.chunks],
     }
+
+
+def _matrix_groups(geoset: MdxGeoset) -> list[list[int]]:
+    """The geoset's matrix groups (MTGC sizes over MATS): per group the object ids of its bones."""
+    sizes, mats = geoset.arrays.get("MTGC"), geoset.arrays.get("MATS")
+    if sizes is None or mats is None:
+        return []
+    flat = [int(value) for value in mats.reshape(-1)]
+    groups, start = [], 0
+    for size in sizes.reshape(-1):
+        groups.append(flat[start : start + int(size)])
+        start += int(size)
+    return groups
 
 
 def _track_extras(track: Track) -> dict[str, object]:

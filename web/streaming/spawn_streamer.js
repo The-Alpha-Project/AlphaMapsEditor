@@ -46,6 +46,8 @@ export class SpawnStreamer {
   constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
     spawns }) {
     Object.assign(this, { settings, spawns });
+    this.worn = [];        // worn items still at their bind-pose points: {key, hostKey, hostMatrix, attachment}
+    this.seenReady = -1;
     this.models = new ModelStreamer({ scene, loader, settings, shared, wmoLight, memory, residency, textures,
       particles, firstDraws, config: {
         name: 'spawns',
@@ -81,6 +83,7 @@ export class SpawnStreamer {
   }
 
   update(eye, fogFar) {
+    this.poseWorn();
     if (this.spawns.version !== this.seenVersion) this.addSpawns();
     this.models.update(eye, fogFar);
     if (this.needsMarkers(eye, fogFar)) this.planMarkers(eye, fogFar);
@@ -145,14 +148,33 @@ export class SpawnStreamer {
       invisible });
   }
 
-  // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling).
+  // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling): the
+  // bind-pose points from the lookups until the creature's model is loaded, then the points of its frozen
+  // pose (mdx/mdx_model.js attachments; poseWorn).
   addWorn(id, spawn, display, hostMatrix) {
     const worn = [...(display.equipment || []), ...(spawn.weapons || [])];
+    const hostKey = this.creatureVariant(spawn.display, display).key;
     worn.forEach((item, index) => {
       const point = display.attachments && display.attachments[item.attachment];
       if (point === undefined) return;
       const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
-      this.addInstance(`c${id}:${index}`, this.itemVariant(item), 'creature', spawn, matrix);
+      const key = `c${id}:${index}`;
+      this.addInstance(key, this.itemVariant(item), 'creature', spawn, matrix);
+      this.worn.push({ key, hostKey, hostMatrix, attachment: item.attachment });
+    });
+  }
+
+  // Worn items whose creature model is ready move to its posed attachment points.
+  poseWorn() {
+    if (this.models.readyVersion === this.seenReady) return;
+    this.seenReady = this.models.readyVersion;
+    this.worn = this.worn.filter((worn) => {
+      if (!this.models.instances.has(worn.key)) return false;
+      const model = this.models.modelOf(worn.hostKey);
+      if (model === null) return true;
+      const point = model.attachments().get(worn.attachment);
+      if (point !== undefined) this.models.moveInstance(worn.key, new Matrix4().multiplyMatrices(worn.hostMatrix, point));
+      return false;
     });
   }
 
@@ -283,6 +305,7 @@ export class SpawnStreamer {
   }
 
   dispose() {
+    this.worn = [];
     this.models.dispose();
     for (const markers of [this.markers, this.faintMarkers]) markers.dispose();
     this.entries.clear();

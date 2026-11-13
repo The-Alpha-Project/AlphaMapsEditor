@@ -28,6 +28,8 @@
 
 import { DOODAD_FLOATS, MESH_FIELDS } from '../models/mesh_table.js';
 import { sizeClass } from '../models/texture_sizes.js';
+import { animated, attachmentMatrices, groupMatrices, nodePose, posedPivot, posePoints } from '../mdx/mdx_pose.js';
+import { stillClock } from '../mdx/mdx_tracks.js';
 
 const JOBS = {
   json: loadJson,
@@ -143,7 +145,7 @@ async function mipLevels(source, width, height) {
 // --- Models (extractor/models: WMO and MDX GLBs) ---------------------------
 
 const ATTRIBUTE_NAMES = { POSITION: 'position', NORMAL: 'normal', TEXCOORD_0: 'uv', TEXCOORD_1: 'uv1',
-  _MOCV: 'mocv', _PIVOT: 'pivot' };
+  _MOCV: 'mocv', _PIVOT: 'pivot', _GROUP: 'group' };
 
 // Model GLBs are merged here, off the main thread: per node, the primitives
 // drawn with the same material (and light: interior with its light map, or
@@ -178,9 +180,24 @@ async function loadModel({ url }) {
     }
     groups.push(...byKey.values());
   });
-  const packed = packMeshes(json, binary, groups);
   const scene = json.scenes[json.scene || 0];
   const sceneExtras = scene.extras || {};
+  // MDX: the frozen pose (mdx/mdx_pose.js), the start of the Stand sequence (else of the first), posed here so
+  // the tracks never reach the page: the merged arrays are posed before packing, attachment points and
+  // emitter positions go in the meta.
+  const mdxNodes = sceneExtras.nodes || [];
+  const clock = stillClock({ sequences: sceneExtras.sequences, globalSequences: sceneExtras.global_sequences });
+  const pose = mdxNodes.length > 0 ? nodePose(mdxNodes, clock) : null;
+  const poser = pose !== null && animated(mdxNodes) ? (node, arrays) => {
+    const matrixGroups = ((json.nodes[node] || {}).extras || {}).matrix_groups;
+    if (!matrixGroups || matrixGroups.length === 0 || !arrays._GROUP) return false;
+    const matrices = groupMatrices(pose, matrixGroups);
+    posePoints(arrays.POSITION, 3, arrays._GROUP, matrices);
+    if (arrays.NORMAL) posePoints(arrays.NORMAL, 3, arrays._GROUP, matrices, true);
+    if (arrays._PIVOT) posePoints(arrays._PIVOT, 4, arrays._GROUP, matrices);
+    return true;
+  } : null;
+  const packed = packMeshes(json, binary, groups, poser);
   const doodads = packDoodads(sceneExtras.doodads || []);
   const meta = {
     nodes: (json.nodes || []).map((node) => ({ name: node.name, children: node.children, extras: node.extras,
@@ -206,7 +223,9 @@ async function loadModel({ url }) {
     textureAnimations: sceneExtras.texture_animations || [],   // WMO portals (extractor/models/wmo.py)
     // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
     emitters: (sceneExtras.emitters || []).map((emitter) => ({ ...emitter,
+      position: pose !== null && poser !== null ? posedPivot(pose, emitter.id, emitter.position) : emitter.position,
       texture: new URL(emitter.texture, base).href })),
+    attachments: pose !== null ? attachmentMatrices(mdxNodes, pose) : {},   // MDX: attachment id -> 16 numbers
   };
   return {
     result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta),
@@ -237,7 +256,8 @@ function packDoodads(doodads) {
 }
 
 // Merged arrays of every mesh, 4-byte aligned, in one buffer; offsets in bytes, -1 = absent.
-function packMeshes(json, binary, groups) {
+// poser(node, arrays): optional, poses a node's merged arrays in place (MDX frozen pose); true if it did.
+function packMeshes(json, binary, groups, poser = null) {
   const table = new Int32Array(groups.length * MESH_FIELDS.length);
   const bounds = new Float32Array(groups.length * 6);
   const pieces = [];
@@ -251,22 +271,38 @@ function packMeshes(json, binary, groups) {
   groups.forEach(({ node, lightmap, primitives }, row) => {
     const first = primitives[0];
     const vertices = primitives.reduce((sum, item) => sum + json.accessors[item.attributes.POSITION].count, 0);
-    const merged = (name) => (name in first.attributes ? place(mergeAttribute(json, binary, primitives, name)) : -1);
+    const arrays = {};
+    for (const name of ['POSITION', 'NORMAL', 'TEXCOORD_0', 'TEXCOORD_1', '_MOCV', '_PIVOT', '_GROUP']) {
+      arrays[name] = name in first.attributes ? mergeAttribute(json, binary, primitives, name) : null;
+    }
+    const posed = poser !== null && poser(node, arrays);
+    const at = (name) => (arrays[name] !== null ? place(arrays[name]) : -1);
     const { indices, wide } = mergeIndices(json, binary, primitives, vertices);
     const fields = {
       node, material: first.material, interior: (first.extras || {}).light === 'interior' ? 1 : 0,
       lightmap, vertices,
-      position: merged('POSITION'), normal: merged('NORMAL'), uv: merged('TEXCOORD_0'), uv1: merged('TEXCOORD_1'),
-      mocv: merged('_MOCV'), indices: indices.length, indexOffset: place(indices), wide: wide ? 1 : 0,
-      pivot: merged('_PIVOT'),
+      position: at('POSITION'), normal: at('NORMAL'), uv: at('TEXCOORD_0'), uv1: at('TEXCOORD_1'),
+      mocv: at('_MOCV'), indices: indices.length, indexOffset: place(indices), wide: wide ? 1 : 0,
+      pivot: at('_PIVOT'),
+      group: -1,   // MDX matrix groups stay here until the play key needs them (mdx/mdx_pose.js)
     };
     MESH_FIELDS.forEach((field, column) => { table[row * MESH_FIELDS.length + column] = fields[field]; });
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    for (const primitive of primitives) {
-      const accessor = json.accessors[primitive.attributes.POSITION];
-      for (let axis = 0; axis < 3; axis += 1) {
-        box[axis] = Math.min(box[axis], accessor.min[axis]);
-        box[axis + 3] = Math.max(box[axis + 3], accessor.max[axis]);
+    if (posed) {
+      const p = arrays.POSITION;
+      for (let i = 0; i < p.length; i += 3) {
+        for (let axis = 0; axis < 3; axis += 1) {
+          box[axis] = Math.min(box[axis], p[i + axis]);
+          box[axis + 3] = Math.max(box[axis + 3], p[i + axis]);
+        }
+      }
+    } else {
+      for (const primitive of primitives) {
+        const accessor = json.accessors[primitive.attributes.POSITION];
+        for (let axis = 0; axis < 3; axis += 1) {
+          box[axis] = Math.min(box[axis], accessor.min[axis]);
+          box[axis + 3] = Math.max(box[axis + 3], accessor.max[axis]);
+        }
       }
     }
     bounds.set(box, row * 6);

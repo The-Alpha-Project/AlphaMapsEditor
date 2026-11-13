@@ -47,13 +47,14 @@ from libs.wdt.chunks import WdtError
 from libs.wmo.wmo import read_wmo
 
 STEP = "models"
-VERSION = 12  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
+VERSION = 13  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
 # 5: WMO batch indices from their range's vertex start; 6: WMO doodads say how they are lit (MODR),
 # MDX geosets on billboarded bones say so; 7: billboard pivots per vertex (_PIVOT);
 # 8: WMO liquid texture sets and coordinates; 9: MDX particle emitters (PRE2) in the scene extras;
 # 10: WMO portals (MOPV, MOPT, MOPR) and each group's portal range;
 # 11: MDX sequences, global sequences and texture animations (TXAN);
-# 12: each WMO doodad's referencing groups (MODR), for portal culling
+# 12: each WMO doodad's referencing groups (MODR), for portal culling;
+# 13: MDX nodes with their tracks, matrix groups and each vertex's group (_GROUP), for posing
 BATCH = 4
 INDEX = "index.json"
 

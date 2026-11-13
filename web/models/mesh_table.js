@@ -3,7 +3,7 @@
 // (wmo/wmo_model.js). Offsets are bytes into the model's buffer; -1 = absent.
 
 export const MESH_FIELDS = ['node', 'material', 'interior', 'lightmap', 'vertices', 'position', 'normal', 'uv',
-  'uv1', 'mocv', 'indices', 'indexOffset', 'wide', 'pivot'];
+  'uv1', 'mocv', 'indices', 'indexOffset', 'wide', 'pivot', 'group'];
 
 export function meshRow(table, row) {
   const fields = {};

@@ -21,6 +21,7 @@
 // one part per emitter, drawn after the model's own layers (particles/particle_material.js). The same
 // seed per model and emitter makes every load and every instance look the same.
 
+import { Matrix4 } from 'three';
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
@@ -71,6 +72,16 @@ export class MdxModel {
       this.ready = Promise.all(this.acquired.map((entry) => this.textures.ready(entry)));
     }
     return true;
+  }
+
+  // The attachment points at the frozen pose: attachment id -> Matrix4 (model space, glTF axes), as the
+  // client places an attached model (posed by the loader worker, mdx/mdx_pose.js).
+  attachments() {
+    if (this.attachmentMatrices === undefined) {
+      this.attachmentMatrices = new Map(Object.entries(this.meta.attachments || {})
+        .map(([id, elements]) => [Number(id), new Matrix4().fromArray(elements)]));
+    }
+    return this.attachmentMatrices;
   }
 
   addParticles(emitter) {
