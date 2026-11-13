@@ -11,6 +11,7 @@
 
 Steps (extractor/steps/), added here by hand in order as they are built:
     textures   BLP2 -> PNG
+    gpu_textures  BLP2 -> KTX2 (DXT blocks as they are, palette images as RGBA8)
     terrain    WDT tiles -> mesh buffers, alpha and shadow atlases, height maps
     minimap    minimap tiles -> PNG tile pyramid per map
     liquid     MCLQ -> plain liquid surface meshes per kind
@@ -33,6 +34,7 @@ from extractor.manifest import remove_manifest, write_manifest
 from extractor.options import ExtractOptions, OptionsError, load_options
 from extractor.step import StepResult
 from extractor.steps import (
+    gpu_textures,
     lights,
     liquid,
     lookups,
@@ -52,6 +54,7 @@ CACHE_DIR = Path(__file__).resolve().parent.parent / "cache"
 Step = Callable[[GameData, Path, ExtractOptions], StepResult]
 STEPS: list[tuple[str, Step]] = [
     ("textures", textures.run),
+    ("gpu_textures", gpu_textures.run),
     ("terrain", terrain.run),
     ("minimap", minimap.run),
     ("liquid", liquid.run),

@@ -35,6 +35,7 @@ import { FirstDrawBudget } from './first_draw_budget.js';
 import { GpuUploader } from './gpu_uploader.js';
 import { CLAMP, REPEAT, TexturePool } from './texture_pool.js';
 import { MapCatalog } from './map_catalog.js';
+import { isFirefox } from './browser.js';
 import { SceneUniforms } from './scene_uniforms.js';
 
 ColorManagement.enabled = false;
@@ -84,14 +85,17 @@ export class WorldView {
     this.residency = new Residency(this.memory, settings);
     this.uploader = new GpuUploader(this.renderer);
     this.pool = new TexturePool(this.renderer, this.memory);
-    // Pages for what a city like Stormwind needs, cleared at start-up (speed before memory):
-    // terrain atlases, WDL minimaps and light maps (256 clamped), model textures by size and wrap.
+    // Pages for what a city like Stormwind needs, cleared at start-up (speed before memory), from the classes
+    // Goldshire and Stormwind use (measured with the KTX2 textures): terrain atlases, WDL minimaps, then
+    // model textures by format, size and wrap. [format, width, height, mipmaps, wrapS, wrapT, pages]
     this.poolReserveMs = this.pool.reserve([
-      [1056, CLAMP, CLAMP, false, 3], [256, CLAMP, CLAMP, true, 8], [256, REPEAT, REPEAT, true, 4],
-      [128, REPEAT, REPEAT, true, 2], [64, REPEAT, REPEAT, true, 1], [32, REPEAT, REPEAT, true, 1],
-      [128, CLAMP, CLAMP, true, 1], [64, CLAMP, CLAMP, true, 1], [32, CLAMP, CLAMP, true, 1],
-      [64, REPEAT, CLAMP, true, 1], [128, REPEAT, CLAMP, true, 1], [256, REPEAT, CLAMP, true, 1],
-      [512, REPEAT, REPEAT, true, 1],
+      ['RGBA8', 1056, 1056, false, CLAMP, CLAMP, 3], ['RGBA8', 256, 256, true, CLAMP, CLAMP, 6],
+      ['BC1', 256, 256, true, REPEAT, REPEAT, 3], ['BC1', 256, 256, true, CLAMP, CLAMP, 2],
+      ['BC1', 128, 128, true, REPEAT, REPEAT, 1], ['BC2', 256, 256, true, CLAMP, CLAMP, 1],
+      ['BC1', 64, 64, true, CLAMP, CLAMP, 1], ['BC1', 128, 128, true, CLAMP, CLAMP, 1],
+      ['BC1', 128, 64, true, CLAMP, CLAMP, 1], ['RGBA8', 64, 128, true, CLAMP, CLAMP, 1],
+      ['BC1', 64, 64, true, REPEAT, REPEAT, 1], ['BC1', 64, 128, true, REPEAT, REPEAT, 1],
+      ['RGBA8', 256, 256, true, REPEAT, REPEAT, 1],
     ]);
     this.wmoLight = new WmoLightUniforms();
     const liquidMaterials = createLiquidMaterials(this.shared.uniforms);
@@ -101,7 +105,7 @@ export class WorldView {
     this.terrainShared = createTerrainShared({ loader, catalog, memory: this.memory, renderer: this.renderer });
     this.modelTextures = new ModelTextures({
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
-      pool: this.pool,
+      pool: this.pool, gpuUrl: gpuTextureUrl(catalog),
     });
     this.firstDraws = new FirstDrawBudget(settings);
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
@@ -255,7 +259,9 @@ export class WorldView {
     this.spawns.update(eye, fogFar);
     this.modelTextures.update(this.settings);
     this.residency.enforce();
-    this.pool.uploadSome(this.settings.value('streaming.texture_upload_mb') * 1024 * 1024);
+    // Firefox runs WebGL in another process and each paint waits for it: a smaller budget there.
+    const uploadMb = this.settings.value(isFirefox() ? 'streaming.texture_upload_mb_firefox' : 'streaming.texture_upload_mb');
+    this.pool.uploadSome(uploadMb * 1024 * 1024);
     this.pool.flush();
     this.sky.follow(this.camera.camera);
     const rendering = performance.now();
@@ -267,4 +273,17 @@ export class WorldView {
     const ended = performance.now();
     this.stats.frame(interval, ended - started, ended - rendering);
   }
+}
+
+// The KTX2 URL (gpu_textures step) of a texture PNG URL (textures step), or null when the cache has no
+// gpu_textures step or the URL is not a texture of the textures step.
+function gpuTextureUrl(catalog) {
+  if (catalog.manifest.steps.gpu_textures === undefined) return () => null;
+  const png = `${catalog.base('textures')}/`;
+  const ktx = `${catalog.base('gpu_textures')}/`;
+  return (url) => {
+    const at = url.indexOf(png);
+    if (at < 0 || !url.endsWith('.png')) return null;
+    return `${url.slice(0, at)}${ktx}${url.slice(at + png.length, -'.png'.length)}.ktx2`;
+  };
 }

@@ -15,6 +15,9 @@
 //   image    {url}                                 an ImageBitmap for display (minimap tiles)
 //   texture2d {url}                                a model texture as RGBA mip levels, scaled to its square size
 //                                                  class (models/texture_sizes.js) for the texture pool
+//   ktx2     {url}                                 a GPU-ready texture (extractor/steps/gpu_textures.py, KTX2):
+//                                                  {format, width, height, levels}, the file's own levels as
+//                                                  they are (DXT blocks or RGBA8), no decode, no mip generation
 //   model    {url}                                 a model GLB (extractor/models), merged for drawing: per node,
 //                                                  the primitives that share a material become one mesh; all
 //                                                  arrays in one buffer, described by an Int32Array table and
@@ -35,6 +38,7 @@ const JOBS = {
   image: loadDisplayImage,
   texture2d: loadModelTexture,
   model: loadModel,
+  ktx2: loadKtx2,
 };
 
 // Atlas images are data (alpha and shadow maps): no colour conversion, no premultiplying.
@@ -87,6 +91,29 @@ async function loadModelTexture({ url }) {
   const levels = (await mipLevels(source, size, size)).map((level) => level.data);
   source.close();
   return { result: { levels, size }, transfer: levels.map((level) => level.buffer) };
+}
+
+// KTX2 as libs/ktx2/ktx2.py writes it: one 2D image, levels listed largest first in the level index.
+const KTX2_FORMATS = { 131: 'BC1', 133: 'BC1A', 135: 'BC2', 137: 'BC3', 37: 'RGBA8' };
+const KTX2_IDENTIFIER = [0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a];
+
+async function loadKtx2({ url }) {
+  const buffer = await (await fetchOk(url)).arrayBuffer();
+  const view = new DataView(buffer);
+  if (KTX2_IDENTIFIER.some((byte, index) => view.getUint8(index) !== byte)) throw new Error('not a KTX2 file');
+  const format = KTX2_FORMATS[view.getUint32(12, true)];
+  if (format === undefined) throw new Error(`KTX2 format ${view.getUint32(12, true)} is not read`);
+  const width = view.getUint32(20, true);
+  const height = view.getUint32(24, true);
+  const count = Math.max(1, view.getUint32(40, true));
+  const levels = [];
+  for (let level = 0; level < count; level += 1) {
+    const at = 80 + level * 24;
+    const offset = Number(view.getBigUint64(at, true));
+    const length = Number(view.getBigUint64(at + 8, true));
+    levels.push(new Uint8Array(buffer, offset, length));
+  }
+  return { result: { format, width, height, levels }, transfer: [buffer] };
 }
 
 // {width, height, data} from the full size down to 1 x 1, straight (not premultiplied) RGBA:

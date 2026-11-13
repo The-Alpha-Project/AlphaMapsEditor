@@ -22,6 +22,7 @@ cache/
 ├── minimap/v1/
 │   ├── maps.json                koordinatöversättning och varje kartas tiles
 │   └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
+├── gpu_textures/v1/            <path>.ktx2 beside every texture PNG: DXT blocks as they are, palette images as RGBA8
 ├── models/v7/
 │   ├── index.json               alla modeller: sökväg → typ, källnamn och varningar
 │   ├── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/

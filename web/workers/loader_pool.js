@@ -7,17 +7,18 @@
 // already decoded is answered from memory, and a request for a job already in
 // flight shares its answer.
 
+import { isFirefox } from '../renderer/browser.js';
 import { RamTier } from './ram_tier.js';
 
 const MAX_WORKERS = 8;
-const CACHED_JOBS = new Set(['terrain', 'wdl', 'model', 'texture', 'texture2d']);
+const CACHED_JOBS = new Set(['terrain', 'wdl', 'model', 'texture', 'texture2d', 'ktx2']);
 const MB = 1024 * 1024;
 // streaming.ram_budget_mb = 0 means automatic: what this browser holds per tab (measured, workers/ram_tier.js).
 const AUTO_RAM_MB = { firefox: 32768, other: 8192 };
 
 export function ramBudgetMb(setting) {
   if (setting > 0) return setting;
-  return /Firefox\//.test(navigator.userAgent) ? AUTO_RAM_MB.firefox : AUTO_RAM_MB.other;
+  return isFirefox() ? AUTO_RAM_MB.firefox : AUTO_RAM_MB.other;
 }
 
 export class LoaderPool {

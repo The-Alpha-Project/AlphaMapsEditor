@@ -9,7 +9,7 @@ services:
       dockerfile: docker/nginx/Dockerfile
     image: alphamapsedit-nginx
     ports:
-      - "127.0.0.1:${HTTP_PORT}:80"
+      - "${HTTP_PORT}:80"
     volumes:
       - ./web:/srv/web:ro
       - ./cache:/srv/cache:ro

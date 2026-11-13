@@ -25,3 +25,5 @@ Byggs i steg 2, testade mot riktiga 0.5.3-filer (`tests/libs/`). Klara: `mpq/`, 
 `GameData` tar datakatalogen som argument; biblioteket vet inte var den är monterad.
 
 **Bor inte här:** filsökvägar, databasfrågor, HTTP.
+
+`ktx2/`: KTX2 files (writer and reader) for the GPU-ready textures; `blp/levels.py` gives a BLP's own mip levels in a GPU format.
