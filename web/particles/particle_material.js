@@ -134,10 +134,11 @@ export class ParticleMaterials {
 
   // A model part for one emitter: its geometry (the snapshot's particles) and a new material on the
   // emitter's texture. The caller keeps `entry` (the texture) and gives both back with release().
-  part(emitter, snapshot) {
+  // capacity: the most particles the emitter can have alive (room for play to rewrite them in place).
+  part(emitter, snapshot, capacity = snapshot.length) {
     const entry = this.textures.acquire(emitter.texture, CLAMP, CLAMP);
     const material = this.create(BLENDS[emitter.blend] || 'alpha', entry, emitter.flags);
-    return { geometry: particleGeometry(emitter, snapshot), material, entry };
+    return { geometry: particleGeometry(emitter, snapshot, capacity), material, entry };
   }
 
   release(part) {
@@ -225,10 +226,11 @@ function applyBlend(material, blend) {
 const CORNERS = [[-1, 1, 0, 0], [-1, -1, 0, 1], [1, 1, 1, 0], [1, -1, 1, 1]];
 
 // One quad per head and one per tail. Model axes (x forward, y left, z up) become glTF's (-y, z, -x).
-function particleGeometry(emitter, particles) {
+// capacity: room for this many particles (the simulation's most alive), so play can rewrite them in place.
+function particleGeometry(emitter, particles, capacity = particles.length) {
   const head = emitter.style === STYLE.head || emitter.style === STYLE.both;
   const tail = emitter.style === STYLE.tail || emitter.style === STYLE.both;
-  const quads = particles.length * ((head ? 1 : 0) + (tail ? 1 : 0));
+  const quads = Math.max(capacity, particles.length) * ((head ? 1 : 0) + (tail ? 1 : 0));
   const position = new Float32Array(quads * 12);
   const velocity = new Float32Array(quads * 12);
   const corner = new Float32Array(quads * 8);
@@ -236,22 +238,67 @@ function particleGeometry(emitter, particles) {
   const color = new Float32Array(quads * 16);
   const shape = new Float32Array(quads * 16);
   const index = new Uint32Array(quads * 6);
+  for (let quad = 0; quad < quads; quad += 1) {
+    index.set([0, 1, 2, 2, 1, 3].map((offset) => quad * 4 + offset), quad * 6);
+    for (let k = 0; k < 4; k += 1) corner.set([CORNERS[k][0], CORNERS[k][1]], (quad * 4 + k) * 2);
+  }
+  const arrays = { position, velocity, uv, color, shape };
+  const { count, center, reach } = fillParticles(arrays, emitter, particles, quads);
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(position, 3));
+  geometry.setAttribute('velocity', new BufferAttribute(velocity, 3));
+  geometry.setAttribute('corner', new BufferAttribute(corner, 2));
+  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+  geometry.setAttribute('particleColor', new BufferAttribute(color, 4));
+  geometry.setAttribute('shape', new BufferAttribute(shape, 4));
+  geometry.setIndex(new BufferAttribute(index, 1));
+  geometry.setDrawRange(0, count * 6);
+  geometry.userData.particleArrays = arrays;
+  geometry.userData.particleQuads = quads;
+  // The sphere around every quad (three.js and the streamer cull with it), with room for the particles to move
+  // while playing.
+  let radius = 0;
+  for (let v = 0; v < count * 4; v += 1) {
+    radius = Math.max(radius, Math.hypot(position[v * 3] - center.x, position[v * 3 + 1] - center.y,
+      position[v * 3 + 2] - center.z));
+  }
+  geometry.boundingSphere = new Sphere(center, (radius + reach) * 1.5 + 1);
+  return geometry;
+}
+
+// Play: the particles written again into a geometry made by particleGeometry (no new buffers).
+export function rewriteParticles(geometry, emitter, particles) {
+  const arrays = geometry.userData.particleArrays;
+  const { count } = fillParticles(arrays, emitter, particles, geometry.userData.particleQuads);
+  for (const name of ['position', 'velocity', 'uv', 'particleColor', 'shape']) {
+    const attribute = geometry.getAttribute(name);
+    attribute.needsUpdate = true;
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * 4 * attribute.itemSize);
+  }
+  geometry.setDrawRange(0, count * 6);
+}
+
+// The quads of the particles, from the first, at most `quads`: {count, center, reach}.
+function fillParticles(arrays, emitter, particles, quads) {
+  const head = emitter.style === STYLE.head || emitter.style === STYLE.both;
+  const tail = emitter.style === STYLE.tail || emitter.style === STYLE.both;
+  const { position, velocity, uv, color, shape } = arrays;
   let quad = 0;
   let reach = 0;
   const center = new Vector3();
   const add = (particle, cell, tailLength) => {
+    if (quad >= quads) return;
     const [x, y, z] = particle.position;
     const [vx, vy, vz] = particle.velocity;
     for (let k = 0; k < 4; k += 1) {
       const v = quad * 4 + k;
       position.set([-y, z, -x], v * 3);
       velocity.set([-vy, vz, -vx], v * 3);
-      corner.set([CORNERS[k][0], CORNERS[k][1]], v * 2);
       uv.set([cell[0] + CORNERS[k][2] * particle.cellSize[0], cell[1] + CORNERS[k][3] * particle.cellSize[1]], v * 2);
       color.set(particle.color, v * 4);
       shape.set([particle.scale, particle.spin, tailLength, 0], v * 4);
     }
-    index.set([0, 1, 2, 2, 1, 3].map((offset) => quad * 4 + offset), quad * 6);
     const speed = Math.hypot(vx, vy, vz) * tailLength;
     reach = Math.max(reach, Math.abs(particle.scale) * Math.SQRT2 + speed);
     center.x += -y; center.y += z; center.z += -x;
@@ -261,21 +308,6 @@ function particleGeometry(emitter, particles) {
     if (head) add(particle, particle.head, 0);
     if (tail) add(particle, particle.tail, Math.max(particle.tailLength, 1e-6));
   }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(position, 3));
-  geometry.setAttribute('velocity', new BufferAttribute(velocity, 3));
-  geometry.setAttribute('corner', new BufferAttribute(corner, 2));
-  geometry.setAttribute('uv', new BufferAttribute(uv, 2));
-  geometry.setAttribute('particleColor', new BufferAttribute(color, 4));
-  geometry.setAttribute('shape', new BufferAttribute(shape, 4));
-  geometry.setIndex(new BufferAttribute(index, 1));
-  // The sphere around every quad (three.js and the streamer cull with it).
   if (quad > 0) center.divideScalar(quad);
-  let radius = 0;
-  for (let v = 0; v < quad * 4; v += 1) {
-    radius = Math.max(radius, Math.hypot(position[v * 3] - center.x, position[v * 3 + 1] - center.y,
-      position[v * 3 + 2] - center.z));
-  }
-  geometry.boundingSphere = new Sphere(center, radius + reach);
-  return geometry;
+  return { count: quad, center, reach };
 }

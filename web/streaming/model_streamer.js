@@ -258,6 +258,15 @@ export class ModelStreamer {
     }
   }
 
+  // The play key: every ready variant with something to move and drawn within `radius` yards moves (texture
+  // animations, particles; mdx/mdx_model.js animate).
+  animate(seconds, step, radius) {
+    for (const record of this.models.values()) {
+      if (record.state !== 'ready' || record.shown === 0 || !record.model.moves || record.distance > radius) continue;
+      record.model.animate(seconds, step);
+    }
+  }
+
   // locate(position) -> {wmo, groups} or null: the group a drawn 'link' instance stands in.
   link(locate, version) {
     const started = performance.now();

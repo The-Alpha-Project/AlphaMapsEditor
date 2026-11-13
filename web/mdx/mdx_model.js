@@ -25,10 +25,10 @@ import { Matrix4 } from 'three';
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
-import { PARTICLE_RENDER_ORDER } from '../particles/particle_material.js';
+import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_material.js';
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { createMdxMaterial } from './mdx_material.js';
-import { stillClock, textureMatrix } from './mdx_tracks.js';
+import { playClock, stillClock, textureMatrix } from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
 
@@ -45,6 +45,7 @@ export class MdxModel {
     this.materials = new Map();
     this.acquired = [];
     this.particleParts = [];
+    this.textureAnimated = [];   // {material, animation}: layers with a texture animation
     this.emitters = [...(meta.emitters || [])];
     this.bytes = 0;
     this.ready = null;
@@ -77,6 +78,30 @@ export class MdxModel {
     return true;
   }
 
+  // The play key (animation/play_clock.js): texture animations at the clock, particles stepped on by `step`
+  // seconds and written again. Shared by every instance of the model (one material, one geometry).
+  animate(seconds, step) {
+    if (this.textureAnimated.length > 0) {
+      const clock = playClock(this.meta, seconds);
+      for (const { material, animation } of this.textureAnimated) {
+        const m = textureMatrix(animation, clock);
+        material.uniforms.uUvRow0.value.set(m[0], m[1], m[2]);
+        material.uniforms.uUvRow1.value.set(m[3], m[4], m[5]);
+      }
+    }
+    if (step > 0 && this.particles.enabled) {
+      for (const part of this.particleParts) {
+        part.simulation.run(step);
+        rewriteParticles(part.geometry, part.emitter, part.simulation.snapshot());
+      }
+    }
+  }
+
+  // Whether animate() has anything to move.
+  get moves() {
+    return this.textureAnimated.length > 0 || this.particleParts.length > 0;
+  }
+
   // The attachment points at the frozen pose: attachment id -> Matrix4 (model space, glTF axes), as the
   // client places an attached model (posed by the loader worker, mdx/mdx_pose.js).
   attachments() {
@@ -92,7 +117,9 @@ export class MdxModel {
     simulation.run(Math.min(emitter.life, MAX_WARM_UP_SECONDS) + 1);
     const snapshot = simulation.snapshot();
     if (snapshot.length === 0) return;
-    const part = this.particles.part(emitter, snapshot);
+    const part = this.particles.part(emitter, snapshot, simulation.capacity);
+    part.simulation = simulation;
+    part.emitter = emitter;
     this.particleParts.push(part);
     this.acquired.push(part.entry);
     this.bytes += geometryBytes(part.geometry);
@@ -128,6 +155,7 @@ export class MdxModel {
     const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
     const uv = animation ? textureMatrix(animation, stillClock(this.meta)) : undefined;
     material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint);
+    if (animation) this.textureAnimated.push({ material, animation });
     this.materials.set(key, material);
     return material;
   }
@@ -143,5 +171,6 @@ export class MdxModel {
     this.materials.clear();
     this.acquired = [];
     this.particleParts = [];
+    this.textureAnimated = [];
   }
 }

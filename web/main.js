@@ -84,6 +84,7 @@ function keyHelp(settings) {
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map / hide minimap`,
     `  ${upper('render.stats_toggle_key')} - stats box`,
+    `  ${upper('render.play_key')} - play / stop all motion (${key('render.play_mode')} mode)`,
     '  Enter - command box',
   ];
 }

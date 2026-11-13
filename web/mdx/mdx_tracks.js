@@ -127,3 +127,13 @@ export function stillClock(meta) {
   const sequence = stand ? { start: stand[1], end: stand[2] } : { start: 0, end: 0 };
   return { sequence, time: sequence.start, globalLengths: meta.globalSequences || [], globalTime: 0 };
 }
+
+// The clock while playing: the still sequence (Stand, else the first) looping from its start, `phase` (0..1) of a
+// loop ahead, global sequences at the elapsed time (they loop by their own lengths).
+export function playClock(meta, seconds, phase = 0) {
+  const still = stillClock(meta);
+  const length = still.sequence.end - still.sequence.start;
+  const ms = seconds * 1000 + phase * Math.max(length, 0);
+  const time = length > 0 ? still.sequence.start + (ms % length) : still.sequence.start;
+  return { sequence: still.sequence, time, globalLengths: still.globalLengths, globalTime: ms };
+}

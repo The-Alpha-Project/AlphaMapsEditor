@@ -31,6 +31,7 @@ import { mdxProgramVariants } from '../mdx/mdx_material.js';
 import { ParticleMaterials } from '../particles/particle_material.js';
 import { PortalView, SKY_LAYER, TERRAIN_LAYER } from '../wmo/wmo_portals.js';
 import { CAMERA_LIQUID, CameraLiquid } from '../liquid/camera_liquid.js';
+import { PlayClock } from '../animation/play_clock.js';
 import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
@@ -88,6 +89,7 @@ export class WorldView {
     this.scene.add(this.sky.mesh);
     this.portalView = new PortalView();
     this.cameraLiquid = new CameraLiquid();
+    this.playClock = new PlayClock(settings);   // all motion waits for the play key (animation/play_clock.js)
     this.renderSize = new Vector2();
     this.insideGroup = null;   // the interior WMO group the camera is in, or null
     this.terrainRects = null;  // where the terrain is drawn while inside (null: everywhere)
@@ -275,6 +277,18 @@ export class WorldView {
     renderer.autoClear = true;
   }
 
+  // The play key: liquids show their frame of the clock once anything has played (and keep it when play stops),
+  // models within render.play_radius move only while playing.
+  animate(frameSeconds) {
+    const clock = this.playClock;
+    clock.update(frameSeconds);
+    if (clock.seconds > 0) this.liquidMaterials.animate(clock.seconds);
+    if (!clock.playing) return;
+    const radius = this.settings.value('render.play_radius');
+    this.doodads.models.animate(clock.seconds, frameSeconds, radius);
+    this.spawns.models.animate(clock.seconds, frameSeconds, radius);
+  }
+
   frame(now) {
     const cap = this.settings.value('render.fps_cap');
     if (this.lastFrame !== null && cap > 0 && now - this.lastFrame < 1000 / cap - 1) return;
@@ -310,6 +324,7 @@ export class WorldView {
     this.placements.update();
     this.wmos.update(eye, this.camera.camera, fogFar);
     this.doodads.update(eye, fogFar);
+    this.animate(interval / 1000);
     this.doodads.cull((position) => this.portalView.locateAt(position, this.wmos.instances.values(), this.streamer),
       (cull, position, radius) => this.portalView.doodadShown(cull, position, radius), this.wmos.version);
     this.spawnStore.request(eye, Math.max(this.settings.value('lod.marker_radius'),

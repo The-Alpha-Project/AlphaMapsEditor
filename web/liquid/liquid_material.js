@@ -21,6 +21,9 @@
 //
 // Textures: the client's 30 frames per liquid (XTextures\<set>\<name>.<1-30>.blp, 1.25 seconds a
 // loop); the still frame is frame 1. They are model textures: the texture pool and its KTX2/DXT path.
+// While the play key runs (animate): frame floor(fmod(t, loop) / loop * 30) (CMap::GetLiquidTexture),
+// the other 29 frames acquired on the first play; terrain magma scrolls u by frac(t * 0.025)
+// (CChunkLiquid::RenderMagma0V).
 // The client's specular water pixel shader (Ocean0.bls, an option) is not done.
 
 import { BufferAttribute, BufferGeometry, DoubleSide, GLSL3, Group, Mesh, ShaderMaterial, Vector3 } from 'three';
@@ -31,12 +34,15 @@ export const LIQUID_KINDS = { river: 0x04, ocean: 0x08, magma: 0x10, slime: 0x20
 
 // The client's texture sets (CMap::liquidTexBaseName), frame 1.
 const TEXTURES = {
-  lake: 'xtextures/river/lake_a.1.png',
-  fast: 'xtextures/river/fast_a.1.png',
-  ocean: 'xtextures/ocean/ocean_h.1.png',
-  lava: 'xtextures/lava/lava.1.png',
-  slime: 'xtextures/slime/slime.1.png',
+  lake: 'xtextures/river/lake_a',
+  fast: 'xtextures/river/fast_a',
+  ocean: 'xtextures/ocean/ocean_h',
+  lava: 'xtextures/lava/lava',
+  slime: 'xtextures/slime/slime',
 };
+const FRAMES = 30;
+const LOOP_SECONDS = 1.25;
+const MAGMA_SCROLL = 0.025;
 
 const VERTEX = /* glsl */ `
 #ifdef TERRAIN
@@ -46,6 +52,7 @@ uniform vec3 uAmbient;
 uniform vec3 uDirect;
 uniform vec3 uLightDirection;
 uniform float uRiverByDistance;
+uniform float uScroll;
 out vec2 vUv;
 out float vDepth;
 out vec3 vLight;
@@ -66,7 +73,7 @@ void main() {
   vDepth = liquidValue.x * (21.0 / 36.0) * 0.0375;
   vUv = worldXY * 0.11;
 #elif defined(TERRAIN)
-  vUv = liquidValue * (3.0 / 256.0);
+  vUv = liquidValue * (3.0 / 256.0) + vec2(uScroll, 0.0);
 #else
   vUv = uv;   // WMO liquids: declared by three.js for every ShaderMaterial
 #endif
@@ -113,7 +120,31 @@ export class LiquidMaterials {
   constructor(shared, textures, texturesBase) {
     Object.assign(this, { shared, textures, texturesBase });
     this.materials = new Map();
-    this.entries = new Map();   // texture set -> ModelTextures entry
+    this.entries = new Map();   // texture set -> ModelTextures entry (frame 1)
+    this.frames = null;         // texture set -> [entry per frame], acquired on the first play
+  }
+
+  // The play key's motion (animation/play_clock.js): seconds of play, or null for the still frame.
+  animate(seconds) {
+    if (seconds !== null && this.frames === null) {
+      this.frames = new Map([...this.entries.keys()].map((set) => [set,
+        Array.from({ length: FRAMES }, (_, index) => this.frameEntry(set, index + 1))]));
+    }
+    const frame = seconds === null ? 0 : Math.trunc(((seconds % LOOP_SECONDS) / LOOP_SECONDS) * FRAMES) % FRAMES;
+    for (const material of this.materials.values()) {
+      const set = material.userData.set;
+      const entry = frame === 0 || this.frames === null ? this.entries.get(set) : this.frames.get(set)[frame];
+      if (entry.map.value === null) continue;   // that frame is still loading: keep the last one
+      material.uniforms.uMap = entry.map;
+      material.uniforms.uMapLayer = entry.layer;
+      material.uniforms.uScroll.value = seconds === null ? 0 : (seconds * MAGMA_SCROLL) % 1;
+    }
+  }
+
+  frameEntry(set, frame) {
+    if (frame === 1) return this.entries.get(set);
+    const url = new URL(`${this.texturesBase}/${TEXTURES[set]}.${frame}.png`, self.location.href).href;
+    return this.textures.acquire(url, REPEAT, REPEAT, -1);
   }
 
   // The material for a terrain liquid kind (LIQUID_KINDS), or null where the client draws nothing (slime).
@@ -140,6 +171,7 @@ export class LiquidMaterials {
     const entry = this.texture(set);
     material = createMaterial(this.shared, defines, entry,
       color === null ? new Vector3(1, 1, 1) : new Vector3(color[0] / 255, color[1] / 255, color[2] / 255));
+    material.userData.set = set;
     this.materials.set(key, material);
     return material;
   }
@@ -147,7 +179,7 @@ export class LiquidMaterials {
   texture(set) {
     let entry = this.entries.get(set);
     if (entry === undefined) {
-      const url = new URL(`${this.texturesBase}/${TEXTURES[set]}`, self.location.href).href;
+      const url = new URL(`${this.texturesBase}/${TEXTURES[set]}.1.png`, self.location.href).href;
       entry = this.textures.acquire(url, REPEAT, REPEAT, -1);   // kept for the page's life
       this.entries.set(set, entry);
     }
@@ -199,6 +231,7 @@ function createMaterial(shared, defines, entry, color) {
       uMap: entry.map,
       uMapLayer: entry.layer,
       uColor: { value: color },
+      uScroll: { value: 0 },
     },
   });
 }
