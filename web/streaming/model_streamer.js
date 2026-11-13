@@ -40,9 +40,10 @@ const MIN_CAPACITY = 16;
 const GRID_CELL = 64;   // yards
 
 export class ModelStreamer {
-  constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, firstDraws, config }) {
-    Object.assign(this, { scene, loader, settings, shared, wmoLight, memory, residency, textures, firstDraws,
-      config });
+  constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
+    config }) {
+    Object.assign(this, { scene, loader, settings, shared, wmoLight, memory, residency, textures, particles,
+      firstDraws, config });
     this.held = new Set();          // instanced meshes with instances, not yet allowed their first draw
     this.queue = new LoadQueue(config.name, 1);
     this.instances = new Map();   // key -> {key, variant, kind, matrix, position (three.js axes), scale, light,
@@ -273,7 +274,8 @@ export class ModelStreamer {
     });
     if (this.models.get(record.key) !== record) return;
     record.model = new MdxModel({ path: record.variant.url, data, textures: this.textures,
-      shared: this.shared.uniforms, wmoLight: this.wmoLight, memory: this.memory, category: this.config.category,
+      shared: this.shared.uniforms, wmoLight: this.wmoLight, memory: this.memory, particles: this.particles,
+      category: this.config.category,
       variant: record.variant });
     record.state = 'building';
     this.building.push(record);

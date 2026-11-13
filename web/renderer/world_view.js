@@ -28,6 +28,7 @@ import { SpawnStore } from '../streaming/spawn_store.js';
 import { SpawnStreamer } from '../streaming/spawn_streamer.js';
 import { markerProgramVariants } from '../spawns/spawn_markers.js';
 import { mdxProgramVariants } from '../mdx/mdx_material.js';
+import { ParticleMaterials } from '../particles/particle_material.js';
 import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
@@ -106,6 +107,7 @@ export class WorldView {
       pool: this.pool, gpuUrl: gpuTextureUrl(catalog),
     });
     this.liquidMaterials = new LiquidMaterials(this.shared.uniforms, this.modelTextures, catalog.base('textures'));
+    this.particleMaterials = new ParticleMaterials(this.shared.uniforms, this.wmoLight, this.modelTextures);
     this.firstDraws = new FirstDrawBudget(settings);
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
@@ -117,7 +119,7 @@ export class WorldView {
     // Every program the view can need, used once now (see renderer/gpu_uploader.js).
     this.warmPrograms = [wmoProgramVariants(this.shared.uniforms, this.wmoLight),
       mdxProgramVariants(this.shared.uniforms, this.wmoLight), this.liquidMaterials.programVariants(),
-      markerProgramVariants(this.shared.uniforms)];
+      markerProgramVariants(this.shared.uniforms), this.particleMaterials.programVariants()];
     for (const variants of this.warmPrograms) this.uploader.warmUp(variants.group, this.camera.camera);
     this.pool.warmUp();
     new ResizeObserver(() => this.resize()).observe(this.canvas);
@@ -138,7 +140,7 @@ export class WorldView {
     this.streamer = new TerrainStreamer(parts);
     this.placements = new PlacementStore({ loader, catalog, map });
     const models = { ...parts, wmoLight: this.wmoLight, textures: this.modelTextures, placements: this.placements,
-      firstDraws: this.firstDraws };
+      particles: this.particleMaterials, firstDraws: this.firstDraws };
     this.doodads = new DoodadStreamer(models);
     this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
     this.spawnStore = new SpawnStore({ loader, map });
@@ -197,6 +199,7 @@ export class WorldView {
     this.doodads.applySettings();
     this.spawns.applySettings();
     this.wmoLight.apply(this.settings);
+    this.particleMaterials.setEnabled(value('render.particles'));
     this.loader.resize(value('streaming.decode_workers'));
     this.loader.setRamBudget(value('streaming.ram_budget_mb'));
     this.stats.applySetting(value('render.stats_box') === true);

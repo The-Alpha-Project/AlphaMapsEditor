@@ -15,15 +15,24 @@
 //   model = new MdxModel(...); while (!model.step(deadline)) {...}; await model.ready
 //   model.parts -> [{geometry, material, renderOrder}], model.radius (yards, unscaled)
 //   model.dispose()
+//
+// Particle emitters (the GLB's scene extras) are simulated once per model for a few seconds
+// (particles/particle_simulation.js; the emitter's life span, at most 30 s) and kept as they are then:
+// one part per emitter, drawn after the model's own layers (particles/particle_material.js). The same
+// seed per model and emitter makes every load and every instance look the same.
 
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
+import { PARTICLE_RENDER_ORDER } from '../particles/particle_material.js';
+import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { createMdxMaterial } from './mdx_material.js';
 
+const MAX_WARM_UP_SECONDS = 30;
+
 export class MdxModel {
-  constructor({ path, data, textures, shared, wmoLight, memory, category = 'doodads', variant = null }) {
-    Object.assign(this, { path, data, textures, shared, wmoLight, memory, category });
+  constructor({ path, data, textures, shared, wmoLight, memory, particles, category = 'doodads', variant = null }) {
+    Object.assign(this, { path, data, textures, shared, wmoLight, memory, particles, category });
     this.replaceable = (variant && variant.textures) || {};
     this.geosets = (variant && variant.geosets) || null;
     const { rows, meta } = unpackModel(data);
@@ -33,6 +42,8 @@ export class MdxModel {
     this.parts = [];
     this.materials = new Map();
     this.acquired = [];
+    this.particleParts = [];
+    this.emitters = [...(meta.emitters || [])];
     this.bytes = 0;
     this.ready = null;
   }
@@ -50,11 +61,27 @@ export class MdxModel {
       if (performance.now() >= deadline) break;
     }
     if (this.pending.length > 0) return false;
+    while (this.emitters.length > 0) {
+      this.addParticles(this.emitters.shift());
+      if (performance.now() >= deadline) return false;
+    }
     if (this.ready === null) {
       this.memory.add(this.category, this.bytes);
       this.ready = Promise.all(this.acquired.map((entry) => this.textures.ready(entry)));
     }
     return true;
+  }
+
+  addParticles(emitter) {
+    const simulation = new ParticleSimulation(emitter, seedOf(`${this.path}|${emitter.id}`));
+    simulation.run(Math.min(emitter.life, MAX_WARM_UP_SECONDS) + 1);
+    const snapshot = simulation.snapshot();
+    if (snapshot.length === 0) return;
+    const part = this.particles.part(emitter, snapshot);
+    this.particleParts.push(part);
+    this.acquired.push(part.entry);
+    this.bytes += geometryBytes(part.geometry);
+    this.parts.push({ geometry: part.geometry, material: part.material, renderOrder: PARTICLE_RENDER_ORDER });
   }
 
   // Whether the variant shows the geoset of this GLB node.
@@ -89,10 +116,13 @@ export class MdxModel {
   dispose() {
     for (const part of this.parts) part.geometry.dispose();
     for (const material of this.materials.values()) material.dispose();
-    for (const entry of this.acquired) this.textures.release(entry);
+    for (const part of this.particleParts) this.particles.release(part);   // its texture too
+    const own = new Set(this.particleParts.map((part) => part.entry));
+    for (const entry of this.acquired) if (!own.has(entry)) this.textures.release(entry);
     if (this.ready !== null) this.memory.remove(this.category, this.bytes);
     this.parts = [];
     this.materials.clear();
     this.acquired = [];
+    this.particleParts = [];
   }
 }

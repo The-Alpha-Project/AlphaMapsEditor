@@ -30,7 +30,7 @@ import { FOG_GLSL } from '../renderer/scene_uniforms.js';
 
 export const MASK_CUTOFF = 0.75;
 // CMapStaticEntity::interiorSunDir, world axes (x north, y west, z up).
-const INTERIOR_DIRECTION = worldToThree(-0.30822, -0.30822, -0.9, new Vector3()).normalize();
+export const INTERIOR_DIRECTION = worldToThree(-0.30822, -0.30822, -0.9, new Vector3()).normalize();
 
 const VERTEX = /* glsl */ `
 in vec4 instanceLight;

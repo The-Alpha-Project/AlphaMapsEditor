@@ -21,10 +21,10 @@ const LIGHT_OUTSIDE = [1, 1, 1, 0];
 
 export class DoodadStreamer {
   constructor({ scene, loader, catalog, settings, shared, wmoLight, memory, residency, textures, placements,
-    firstDraws }) {
+    particles, firstDraws }) {
     Object.assign(this, { catalog, settings, placements });
     this.models = new ModelStreamer({ scene, loader, settings, shared, wmoLight, memory, residency, textures,
-      firstDraws, config: {
+      particles, firstDraws, config: {
         name: 'doodads',
         category: 'doodads',
         radii: () => ({ preload: settings.value('lod.doodad_preload_radius'),

@@ -12,8 +12,15 @@ Layout of the GLB:
         one primitive per layer of the geoset's material (multi-pass); a geoset with
         vertices on billboarded bones carries _PIVOT (VEC4 float): per vertex the pivot
         it turns around to face the camera (glTF axes) and 1, or zeros (libs/mdx/bones.py)
-    scene extras: name, bounds (glTF axes), and which raw chunks the
-    model has (BONE, SEQS, ...) for later steps
+    scene extras: name, bounds (glTF axes), which raw chunks the model
+    has (BONE, SEQS, ...) for later steps, and its particle emitters
+    (libs/mdx/particles.py) as the web simulates them: "emitters", one
+    object per emitter with its values at the still pose, its pivot in
+    the model's own axes (the client's emitter space is the pivot turned
+    a quarter turn about z) and its texture's URI (clamped, as the client
+    loads it). Spline emitters, emitters that throw models or emitters,
+    replaceable textures and ones off at the still pose are left out with
+    a warning or silently (off).
 
 A geoset whose static alpha (GEOA) is 0 and not animated is marked
 hidden; one with animated visibility is kept visible and marked
@@ -54,6 +61,7 @@ from libs.gltf.builder import (
 )
 from libs.mdx.bones import vertex_pivots
 from libs.mdx.model import MdxError, MdxLayer, MdxModel
+from libs.mdx.particles import SPLINE, ParticleEmitter, read_emitters
 
 MASK_CUTOFF = 0.75
 SHADING_UNLIT = 0x01
@@ -155,7 +163,11 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
             )
         nodes.append(builder.add_node(f"geoset {index}", mesh=mesh, extras=extras))
     root = builder.add_node("mdx", children=tuple(nodes))
-    return builder.build([root], extras=_scene_extras(model)), warnings
+    extras = _scene_extras(model)
+    emitters = _emitters(model, links, warnings)
+    if emitters:
+        extras["emitters"] = emitters
+    return builder.build([root], extras=extras), warnings
 
 
 def _primitives(
@@ -204,4 +216,75 @@ def _scene_extras(model: MdxModel) -> dict[str, object]:
         "bounds_min": [round(float(value), 4) for value in corners.min(axis=0)],
         "bounds_max": [round(float(value), 4) for value in corners.max(axis=0)],
         "raw_chunks": [tag for tag in RAW_CHUNKS_OF_INTEREST if tag in model.chunks],
+    }
+
+
+def _emitters(model: MdxModel, links: Links, warnings: list[str]) -> list[dict[str, object]]:
+    try:
+        emitters = read_emitters(model)
+    except MdxError as error:
+        warnings.append(f"particles: {error}")
+        return []
+    found = []
+    for emitter in emitters:
+        if emitter.visibility <= 0.0 or emitter.rate <= 0.0 or emitter.life <= 0.0:
+            continue
+        reason = _unsupported(model, emitter, links)
+        if reason:
+            warnings.append(f"emitter {emitter.object_id} ({emitter.name}): {reason}")
+            continue
+        found.append(_emitter_extras(emitter, links.texture_uri(model.textures[emitter.texture].path)))
+    return found
+
+
+def _unsupported(model: MdxModel, emitter: ParticleEmitter, links: Links) -> str:
+    if emitter.emitter_type == SPLINE:
+        return "spline emitters are not drawn"
+    if emitter.geometry_model or emitter.recursion_model:
+        return "emitters of models or emitters are not drawn"
+    if emitter.texture >= len(model.textures):
+        return f"texture {emitter.texture} of {len(model.textures)}"
+    texture = model.textures[emitter.texture]
+    if texture.replaceable_id or emitter.replaceable_id:
+        return "replaceable particle textures are not drawn"
+    if not links.texture_exists(texture.path):
+        return f"texture {texture.path!r} is missing"
+    return ""
+
+
+def _emitter_extras(emitter: ParticleEmitter, texture_uri: str) -> dict[str, object]:
+    def rounded(values: tuple[float, ...]) -> list[float]:
+        return [round(float(value), 6) for value in values]
+
+    return {
+        "id": emitter.object_id,
+        "type": emitter.emitter_type,
+        "flags": emitter.flags,
+        "position": rounded(emitter.position),
+        "speed": emitter.speed,
+        "variation": emitter.variation,
+        "latitude": emitter.latitude,
+        "longitude": emitter.longitude,
+        "gravity": emitter.gravity,
+        "zsource": emitter.zsource,
+        "life": emitter.life,
+        "rate": emitter.rate,
+        "length": emitter.length,
+        "width": emitter.width,
+        "rows": emitter.rows,
+        "columns": emitter.columns,
+        "style": emitter.style,
+        "tail_length": emitter.tail_length,
+        "middle_time": emitter.middle_time,
+        "colors": [rounded(color) for color in emitter.colors],
+        "alphas": list(emitter.alphas),
+        "scales": rounded(emitter.scales),
+        "cells": list(emitter.cells),
+        "blend": emitter.blend_mode,
+        "priority_plane": emitter.priority_plane,
+        "texture": texture_uri,
+        "twinkle": rounded(emitter.twinkle),
+        "drag": emitter.drag,
+        "spin": emitter.spin,
+        "wind": rounded(emitter.wind),
     }

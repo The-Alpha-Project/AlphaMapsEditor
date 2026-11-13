@@ -43,10 +43,11 @@ const INVISIBLE_OPACITY = 0.45;
 const UP = new Vector3(0, 1, 0);
 
 export class SpawnStreamer {
-  constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, firstDraws, spawns }) {
+  constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
+    spawns }) {
     Object.assign(this, { settings, spawns });
     this.models = new ModelStreamer({ scene, loader, settings, shared, wmoLight, memory, residency, textures,
-      firstDraws, config: {
+      particles, firstDraws, config: {
         name: 'spawns',
         category: 'spawns',
         radii: () => ({ preload: settings.value('lod.model_preload_radius'),

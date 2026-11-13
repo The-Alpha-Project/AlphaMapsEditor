@@ -199,6 +199,9 @@ async function loadModel({ url }) {
         wrapS: sampler.wrapS || 10497, wrapT: sampler.wrapT || 10497 };
     }),
     lightmaps,
+    // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
+    emitters: (sceneExtras.emitters || []).map((emitter) => ({ ...emitter,
+      texture: new URL(emitter.texture, base).href })),
   };
   return {
     result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta),

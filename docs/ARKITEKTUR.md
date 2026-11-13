@@ -391,7 +391,13 @@ Varje delsteg ska ge något som går att köra och se.
          - The liquid textures are model textures (the texture pool and its KTX2/DXT path). `lake_a` and `ocean_h` are nearly black (their alpha is the client's specular mask), so water is mostly its depth colour; `fast_a` and slime are bright.
          - Not done: the client's optional specular water shader (`Ocean0.bls`) and the river's colour by depth when the camera is under water.
          - Data: the liquid step (v2) keeps every vertex's depth byte or magma s, t; the models step (v8) gives WMO liquids their texture coordinates and texture set.
-      2. Particles: fire in fireplaces and braziers, chimney smoke (MDX emitters `PRE2`, ribbons `RIBB`), pre-simulated for a few seconds and then frozen by default, so they look like a still from the game.
+      2. Particles (done): every MDX particle emitter (`PRE2`; fire in fireplaces and braziers, chimney smoke, torches, candles, spell glows on NPCs), simulated when a model loads and then kept still, so it looks like a still from the game. As the client's source says (`Services/ParticleSystem2.cpp`, `ParticleEmitters.cpp`, `ParticleMisc.cpp`; `Model/MdlParticleEmitter2.cpp`, `ModelAnim.cpp`):
+         - Reading (`libs/mdx/particles.py`): the 0.5.3 record (see FORMAT_053), with the values of its tracks (emission rate, speed, visibility and so on) at the still pose: the start of the first Stand sequence. The models step (v9) writes the emitters in each GLB's scene extras with their texture's URI; emitters off at the still pose are left out, spline emitters (30), emitters of models or emitters (32) and replaceable textures with a warning.
+         - Simulation (`web/particles/particle_simulation.js`), per model, once: the emitter at its pivot, turned a quarter turn about z; plane and sphere emitters with the client's rules for where a particle is born and how it moves (speed and variation, latitude, longitude, z source, wind, gravity, drag); at most life x rate x 1.15 alive; two key segments for colour, alpha, scale and texture cell; twinkle. It runs for the emitter's life span plus a second (at most 31 s) in steps of 1/30 s, with a seed per model and emitter, so every load and every instance looks the same.
+         - Drawing (`web/particles/particle_material.js`): one part per emitter in the model's instanced mesh, so a fire costs one draw call per emitter for all its instances. A particle is a quad facing the camera (or along the model's xy plane, flag 0x8000000), 2 x scale wide, turned by its spin; a tail runs back along its velocity on screen. Blend modes as the client's: alpha, add, modulate, modulate 2x, alpha key; lit unless flag 0x8000, fogged unless 0x40000, no depth writes but for alpha key. Textures through the texture pool and its DXT path. Drawn after the models' own layers, not sorted per particle.
+         - Not done: spline emitters, particles that are models, child emitters, ribbons (`RIBB`, 95 models), sorting by depth (flag 0x10000, mostly smoke), and the kill flag of sphere emitters. Tilted models tilt their smoke (the client's world-space particles keep rising straight up).
+         - Setting `render.particles` (on, live).
+         - Cost in Waterfox: Goldshire start and the overview +24 draw calls, frame time within the noise between runs (start with fog 2.84 ms with particles, 3.13 ms without). Inside the Goldshire inn (34 candelabras) +26 calls and +1.0 ms CPU; a hall with 8 braziers +12 calls and +0.5 ms CPU. Flight: median 3.50 ms, p99 20.3 ms, worst 38 ms with particles; 3.42, 24.7 and 51.6 ms without in the same session.
       3. Texture animations (`TXAN`, UV scrolling), still by default.
       4. The play key: `render.play_key` (P) starts all motion; `render.play_mode` loop (until P again) or timed (`render.play_seconds`, then everything freezes again).
       - Bugs found with camera lines from testing:
@@ -463,6 +469,8 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | 3.6, texture upload queue, Waterfox (2 runs) | 2.1 km, fog | 3.5-3.7 ms | 19.7-19.8 ms | 30-36 ms | 0-1 |
 | 3.6, DXT textures, Waterfox (3 runs) | 2.1 km, fog | 3.4-3.5 ms | 19.2-20.6 ms | 30-33.5 ms | 0-1 (over 16 ms: nearly all in Stormwind) |
 | 3.7.1, liquid textures, Waterfox (2 runs) | 2.1 km, fog | 3.6 ms | 21.1-22.1 ms | 34-39 ms | 1 |
+| 3.7.2, particles on, Waterfox | 2.1 km, fog | 3.5 ms | 20.3 ms | 38 ms | 1 (57 frames over 16 ms) |
+| 3.7.2, particles off, Waterfox (same session) | 2.1 km, fog | 3.4 ms | 24.7 ms | 51.6 ms | 1 (95 frames over 16 ms) |
 
 **Step 3.4 (doodads), what was found on the way.**
 
