@@ -51,8 +51,9 @@
 // camera never leaves the ground, so there that only limits what is seen from the streets; this view's
 // camera flies, and over Stormwind the whole of Elwynn vanished. Here a group is outdoor with 0x08 or
 // 0x40, the test the client uses for lighting (flags & 0x48), for the viewer and for the portals' far side.
-// Not done (the client does them): the terrain's own doodads and the units are not limited to the
-// rectangles yet.
+// Units and the terrain's own doodads are linked to the interior group they stand in (locateAt) and culled
+// like WMO doodads; outside buildings they are not limited to the outdoor portals' rectangles yet (the
+// client does that too while the camera is inside).
 
 import { Frustum, Matrix4, Raycaster, Vector3, Vector4 } from 'three';
 

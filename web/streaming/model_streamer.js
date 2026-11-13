@@ -10,7 +10,11 @@
 //       matrix   world matrix (three.js axes); scale its uniform scale
 //       light    instanceLight: [r, g, b, inside ? 1 : 0] (mdx/mdx_material.js)
 //       cull     null, or {wmo, groups}: the instance belongs to these groups of a placed WMO and is drawn
-//                only while the portal walk shows one of them (wmo/wmo_portals.js, applied by cull())
+//                only while the portal walk shows one of them (wmo/wmo_portals.js, applied by cull());
+//                or 'link': the instance is linked to the WMO group it stands in by link() (units, terrain
+//                doodads: the client's CMap::LinkEntity)
+//   streamer.link(locate, version)       once per frame: links drawn 'link' instances, LINK_BUDGET_MS a frame,
+//                                        again whenever version (the placed buildings) changed
 //   streamer.cull(isShown)               once per frame, isShown(cull, position, radius): hides or shows drawn instances that have `cull`
 //                                        in place (a zero matrix in their slot), without a rewrite
 //   streamer.removeInstance(key), streamer.removeInstances(prefix)
@@ -42,6 +46,7 @@ import { LoadQueue } from './load_queue.js';
 
 const MIN_CAPACITY = 16;
 const HIDDEN = new Matrix4().makeScale(0, 0, 0);   // a culled instance's slot: nothing is rasterised
+const LINK_BUDGET_MS = 0.5;   // linking instances to WMO groups, per frame and streamer
 const GRID_CELL = 64;   // yards
 
 export class ModelStreamer {
@@ -92,8 +97,9 @@ export class ModelStreamer {
     if (this.instances.has(key)) return;
     const position = new Vector3().setFromMatrixPosition(matrix);
     const cell = cellKey(Math.floor(position.x / GRID_CELL), Math.floor(position.z / GRID_CELL));
+    const linked = cull === 'link';
     const instance = { key, variant, kind, matrix, position, scale, light, distance: Infinity, cell, drawn: false,
-      cull, hidden: false, slot: -1 };
+      cull: linked ? null : cull, linked, linkVersion: -1, hidden: false, slot: -1 };
     this.instances.set(key, instance);
     if (!this.grid.has(cell)) this.grid.set(cell, []);
     this.grid.get(cell).push(instance);
@@ -228,6 +234,19 @@ export class ModelStreamer {
     }
     record.shown = drawn.length;
     if (drawn.length > 0) record.lastUsed = performance.now();
+  }
+
+  // locate(position) -> {wmo, groups} or null: the group a drawn 'link' instance stands in.
+  link(locate, version) {
+    const started = performance.now();
+    for (const record of this.models.values()) {
+      for (const instance of record.drawn) {
+        if (!instance.linked || instance.linkVersion === version) continue;
+        if (performance.now() - started > LINK_BUDGET_MS) return;
+        instance.cull = locate(instance.position);
+        instance.linkVersion = version;
+      }
+    }
   }
 
   // Portal culling: isShown(instance) for every drawn instance with `cull`; a change rewrites only its slot.

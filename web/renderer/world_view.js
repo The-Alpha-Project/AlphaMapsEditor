@@ -302,7 +302,8 @@ export class WorldView {
     this.placements.update();
     this.wmos.update(eye, this.camera.camera, fogFar);
     this.doodads.update(eye, fogFar);
-    this.doodads.cull((cull, position, radius) => this.portalView.doodadShown(cull, position, radius));
+    this.doodads.cull((position) => this.portalView.locateAt(position, this.wmos.instances.values(), this.streamer),
+      (cull, position, radius) => this.portalView.doodadShown(cull, position, radius), this.wmos.version);
     this.spawnStore.request(eye, Math.max(this.settings.value('lod.marker_radius'),
       this.settings.value('lod.model_preload_radius')));
     this.spawnStore.update();

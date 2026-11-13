@@ -62,7 +62,9 @@ export class DoodadStreamer {
       if (this.models.instances.has(key)) continue;
       const matrix = new Matrix4().compose(new Vector3().fromArray(placement.translation),
         new Quaternion().fromArray(placement.rotation), new Vector3().setScalar(placement.scale));
-      this.models.addInstance(key, this.variant(placement.model), 'terrain', matrix, placement.scale, LIGHT_OUTSIDE);
+      // Linked to the WMO group it stands in, as the client links terrain doodads (World.cpp: CMap::LinkEntity).
+      this.models.addInstance(key, this.variant(placement.model), 'terrain', matrix, placement.scale, LIGHT_OUTSIDE,
+        'link');
     }
   }
 
@@ -80,8 +82,10 @@ export class DoodadStreamer {
     }
   }
 
-  // Portal culling of WMO doodads: isShown(cull, position, radius) per drawn WMO doodad (wmo/wmo_portals.js).
-  cull(isShown) {
+  // Portal culling (wmo/wmo_portals.js): terrain doodads are linked to the group they stand in, then every
+  // drawn doodad with a group is shown only while isShown(cull, position, radius).
+  cull(locate, isShown, version) {
+    this.models.link(locate, version);
     this.models.cull(isShown);
   }
 
