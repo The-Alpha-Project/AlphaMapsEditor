@@ -119,10 +119,26 @@ export class WmoModel {
         const matrix = new Matrix4().compose(new Vector3(v[0], v[1], v[2]), new Quaternion(v[3], v[4], v[5], v[6]),
           new Vector3(v[7], v[7], v[7]));
         result.push({ model: this.meta.doodadModels[model], matrix, color: [v[8], v[9], v[10], v[11]],
-          interior: v[12] > 0.5, index, groups: (this.meta.doodadGroups || [])[index] || [] });
+          interior: v[12] > 0.5, index, groups: (this.meta.doodadGroups || [])[index] || [],
+          inside: this.groupsContaining(v[0], v[1], v[2]) });
       }
     }
     return result;
+  }
+
+  // The groups whose box holds a point (WMO-local, glTF axes): an editor rule for portal culling, see
+  // wmo/wmo_portals.js (doodads listed under a room they do not hang in).
+  groupsContaining(x, y, z) {
+    if (this.groupBoxes === undefined) {
+      this.groupBoxes = [];
+      this.template.traverse((node) => {
+        if (node.userData.wmoGroup !== undefined && node.userData.bounds !== undefined) {
+          this.groupBoxes.push({ group: node.userData.wmoGroup, ...node.userData.bounds });
+        }
+      });
+    }
+    return this.groupBoxes.filter(({ min, max }) => x >= min[0] && x <= max[0] && y >= min[1] && y <= max[1]
+      && z >= min[2] && z <= max[2]).map(({ group }) => group);
   }
 
   material(fields) {

@@ -20,6 +20,9 @@
 //   inside    (IntRender) the camera's building: the walk from the camera's group (seen whole); then,
 //             through every outdoor portal's rectangle, its outdoor groups and the walk from them;
 //             every other building only through those rectangles (none: not at all)
+//   Editor rule: a doodad also counts as part of every group whose box holds its position (some are listed
+//   in MODR under a room they do not hang in: the Goldshire inn's chandeliers belong to the upstairs hall
+//   but hang over the ground floor, where the walk from below never reaches the hall).
 //   groups with flag 0x10000 are always drawn. A group not reached is not drawn, and neither is a
 //   doodad (whose groups are its MODR references) unless one of its groups is reached and its
 //   bounding sphere overlaps a rectangle of that group (CullDoodads with the portal's frustum).
