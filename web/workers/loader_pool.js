@@ -2,11 +2,21 @@
 // to the worker with the fewest jobs in flight and resolves with its result.
 // A worker runs many jobs at once (fetches wait on the network), so a few
 // workers are enough; how many is the live setting streaming.decode_workers.
+//
+// The heavy jobs (CACHED_JOBS) go through the RAM tier (ram_tier.js): a result
+// already decoded is answered from memory, and a request for a job already in
+// flight shares its answer.
+
+import { RamTier } from './ram_tier.js';
 
 const MAX_WORKERS = 8;
+const CACHED_JOBS = new Set(['terrain', 'wdl', 'model', 'texture', 'texture2d']);
+const MB = 1024 * 1024;
 
 export class LoaderPool {
-  constructor(workerUrl, size) {
+  constructor(workerUrl, size, ramBudgetMb = 8192) {
+    this.ram = new RamTier(ramBudgetMb * MB);
+    this.sharing = new Map();   // cache key -> promise of a job in flight
     this.workerUrl = workerUrl;
     this.workers = [];          // {worker, inFlight}
     this.retiring = new Set();  // workers removed by resize, closed when idle
@@ -40,7 +50,28 @@ export class LoaderPool {
     }
   }
 
+  // A heavy job's result from the RAM tier, or from a worker (and then kept); others always from a worker.
   request(job, args) {
+    if (!CACHED_JOBS.has(job)) return this.dispatch(job, args);
+    const key = `${job} ${JSON.stringify(args)}`;
+    const cached = this.ram.get(key);
+    if (cached !== undefined) return Promise.resolve(cached);
+    let shared = this.sharing.get(key);
+    if (shared === undefined) {
+      shared = this.dispatch(job, args).then((result) => {
+        this.ram.put(key, result);
+        return result;
+      }).finally(() => this.sharing.delete(key));
+      this.sharing.set(key, shared);
+    }
+    return shared;
+  }
+
+  setRamBudget(megabytes) {
+    this.ram.setBudget(megabytes * MB);
+  }
+
+  dispatch(job, args) {
     console.assert(this.workers.length > 0, 'loader pool has no workers');
     const entry = this.workers.reduce((best, candidate) => (candidate.inFlight < best.inFlight ? candidate : best));
     const id = this.nextId;

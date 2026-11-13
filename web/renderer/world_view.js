@@ -46,7 +46,8 @@ export class WorldView {
   // elements: {canvas, stats, minimap}; start: optional camera start overriding the settings (from the URL).
   static async create(elements, settings, start) {
     const workerUrl = new URL('../workers/loader_worker.js', import.meta.url);
-    const loader = new LoaderPool(workerUrl, settings.value('streaming.decode_workers'));
+    const loader = new LoaderPool(workerUrl, settings.value('streaming.decode_workers'),
+      settings.value('streaming.ram_budget_mb'));
     const catalog = await MapCatalog.load(loader);
     const mapId = start.map === undefined ? settings.value('world.start_map') : start.map;
     const map = await catalog.map(mapId);
@@ -143,6 +144,7 @@ export class WorldView {
     this.spawns.applySettings();
     this.wmoLight.apply(this.settings);
     this.loader.resize(value('streaming.decode_workers'));
+    this.loader.setRamBudget(value('streaming.ram_budget_mb'));
     this.stats.applySetting(value('render.stats_box') === true);
   }
 

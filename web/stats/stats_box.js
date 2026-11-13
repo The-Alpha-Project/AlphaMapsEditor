@@ -104,6 +104,11 @@ export class StatsBox {
       budgetMb: sources === null ? 0 : sources.residency.budgetBytes / MB,
       poolMb: sources === null ? 0 : sources.pool.allocatedBytes / MB,
       poolPages: sources === null ? 0 : sources.pool.pageCount,
+      ramMb: this.loader.ram.bytes / MB,
+      ramBudgetMb: this.loader.ram.budget / MB,
+      ramEntries: this.loader.ram.size,
+      ramHits: this.loader.ram.hits,
+      ramMisses: this.loader.ram.misses,
       failures: loadFailures.recent.map((failure) => `${failure.queue}: ${failure.message}`),
     };
     window.alphaMapsStats = this.snapshot;
@@ -135,6 +140,8 @@ export class StatsBox {
         `Spawns      ${s.spawns.creatures} NPC · ${s.spawns.gameobjects} GO in ${s.spawns.tiles} tiles · `
           + `${s.spawns.models} models · ${s.spawns.shown} drawn · ${s.spawns.markers} markers`
           + ` · queue ${s.spawns.queued}+${s.spawns.active}`,
+        `RAM tier    ${s.ramMb.toFixed(0)} of ${s.ramBudgetMb.toFixed(0)} MB · ${s.ramEntries} results`
+          + ` · hits ${s.ramHits}, misses ${s.ramMisses}`,
         `Tex. pool   ${s.poolPages} pages, ${s.poolMb.toFixed(0)} MB allocated · model textures ${s.modelTextures}`,
         `Workers     ${s.workers} (${s.workerJobs} jobs)${failed ? ` · failed ${failed}` : ''}`,
       );
