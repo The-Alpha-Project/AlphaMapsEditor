@@ -188,6 +188,7 @@ export class WorldView {
     const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };
     const fogFar = this.shared.fog.enabled ? this.shared.fog.far : Infinity;
     this.firstDraws.startFrame();
+    this.pool.startFrame();
     this.streamer.update(eye);
     this.placements.request(eye, Math.max(this.settings.value('lod.wmo_preload_radius'),
       this.settings.value('lod.doodad_preload_radius')));
@@ -200,6 +201,7 @@ export class WorldView {
     this.spawns.update(eye, fogFar);
     this.modelTextures.update(this.settings);
     this.residency.enforce();
+    this.pool.uploadSome(this.settings.value('streaming.texture_upload_mb') * 1024 * 1024);
     this.pool.flush();
     this.sky.follow(this.camera.camera);
     const rendering = performance.now();

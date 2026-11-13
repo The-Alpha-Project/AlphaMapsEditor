@@ -368,7 +368,7 @@ Varje delsteg ska ge något som går att köra och se.
       - GPU-ready DXT textures: keep the BLP's own DXT blocks and mip levels (e.g. KTX2) and upload them with `WEBGL_compressed_texture_s3tc` into the texture pool, skipping PNG decoding and worker mip generation. PNG stays for the minimap and debugging.
       - Preloading the work area at start-up (a radius setting) behind a progress bar.
       - Optional OS page-cache warming of `cache/` at container start (setting, off by default).
-      - The slow frame at about 100 yards: confirm or rule out garbage collection with a Chrome performance trace, and cut per-frame allocations if it is.
+      - The slow frame at about 100 yards (done): not garbage collection. A Chrome trace of the flight shows 3 major GCs on the main thread in the whole flight (7 ms at most) and minor ones of about 3 ms; the workers' GCs (up to 26 ms) do not block frames. The frame was texture writes: worker results arriving together (about 14 MB within a few milliseconds) were written into the texture pool straight from the message handlers, outside `frame()`, and past Chrome's command-buffer transfer memory one `texSubImage3D` waited for the GPU process (`WaitForToken`) for 10-47 ms. Model textures are now queued and written inside the frame within `streaming.texture_upload_mb` (4) per frame. Chromium, 3 flights: worst 27-34 ms, nothing at 100 yards (before: 36-94 ms there). A few single writes still wait 9-30 ms when a burst arrives; DXT textures (a quarter of the bytes) are the next step against that.
       - Dense Stormwind views during the flight (about 25 ms): split CPU from GPU and propose fixes (merging per material, portal culling).
 
    7. Visual fidelity (after 3.6), in this order; for each part the report says what the client does, what we do, with screenshots:
@@ -438,6 +438,8 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | 3.5, with NPCs and GOs | 2.1 km, fog | 0.4 ms | 6.7 ms | 32.3 ms | 0 (the slowest frames are deep in Stormwind, at 2 060-2 120 yards) |
 | 3.5, alpha fix, Chromium (3 runs) | 2.1 km, fog | 0.4-0.5 ms | 7.1-9.0 ms | 36-94 ms | 1-2 (the frame at about 110 yards in every run) |
 | 3.5, alpha fix, Waterfox | 2.1 km, fog | 3.5 ms | 21.6 ms | 34.5 ms | 1 (72 frames over 16 ms, mostly in Stormwind) |
+| 3.6, texture upload queue, Chromium (3 runs) | 2.1 km, fog | 0.4 ms | 6.7-7.3 ms | 27-34 ms | 0-1 (none at 100 yards) |
+| 3.6, texture upload queue, Waterfox (2 runs) | 2.1 km, fog | 3.5-3.7 ms | 19.7-19.8 ms | 30-36 ms | 0-1 |
 
 **Step 3.4 (doodads), what was found on the way.**
 

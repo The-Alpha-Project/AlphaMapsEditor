@@ -15,9 +15,18 @@
 // most used get a page at start-up, others when first needed.
 //
 //   const slot = pool.allocate(size, wrapS, wrapT, mipmaps)   -> {texture, layer} (texture = the page)
-//   pool.write(slot, levels)                                   levels: Uint8Array RGBA per mip level
+//   pool.write(slot, levels)                                   levels: Uint8Array RGBA per mip level, now
+//   await pool.upload(slot, levels)                            the same, queued: written by uploadSome()
+//   pool.startFrame(); pool.uploadSome(budgetBytes)            once per frame: queued writes within the budget
 //   pool.flush(camera)                                         once per frame, before rendering
 //   pool.free(slot)
+//
+// Why a queue: many images arriving at once from the workers (14 MB within a few
+// milliseconds on the flight past Goldshire) were written straight from the
+// message handlers; past Chrome's command-buffer transfer memory one write then
+// waits for the GPU process (WaitForToken in a trace), 10-47 ms in one
+// texSubImage3D, measured, outside the frame's own work. The queue spends at most
+// streaming.texture_upload_mb per frame, immediate writes included.
 //
 // ANGLE (Vulkan) queues a texture's uploads and applies them all at the
 // texture's next use in a draw. Pages filled for seconds before anything on
@@ -49,6 +58,8 @@ export class TexturePool {
     const gl = renderer.getContext();
     this.maxLayers = Math.min(MAX_PAGE_LAYERS, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS));
     this.written = new Set();   // pages written since the last flush
+    this.queue = [];            // queued uploads: {slot, levels, bytes, resolve}
+    this.frameBytes = 0;        // written this frame
     this.sampler = samplerPoint();
   }
 
@@ -113,9 +124,35 @@ export class TexturePool {
   }
 
   free(slot) {
+    slot.freed = true;   // a queued upload for it is skipped
     console.assert(!slot.page.free.includes(slot.layer), 'texture pool layer freed twice', slot.layer);
     slot.page.free.push(slot.layer);
     this.memory.remove('texture pool', slot.bytes);
+  }
+
+  // Queue a write; it resolves once uploadSome() has written it (or skipped it: the slot was freed).
+  upload(slot, levels) {
+    const bytes = levels.reduce((sum, level) => sum + level.byteLength, 0);
+    return new Promise((resolve) => this.queue.push({ slot, levels, bytes, resolve }));
+  }
+
+  startFrame() {
+    this.frameBytes = 0;
+  }
+
+  // Write queued uploads, oldest first, while this frame has written less than budgetBytes (always one).
+  uploadSome(budgetBytes) {
+    let done = 0;
+    while (this.queue.length > 0 && (done === 0 || this.frameBytes < budgetBytes)) {
+      const job = this.queue.shift();
+      if (!job.slot.freed) this.write(job.slot, job.levels);
+      job.resolve();
+      done += 1;
+    }
+  }
+
+  get queuedUploads() {
+    return this.queue.length;
   }
 
   // One layer, every level, straight into the page (bound through three.js's state, so its cache stays right).
@@ -133,6 +170,7 @@ export class TexturePool {
         levels[level]);
     }
     this.written.add(slot.texture);
+    this.frameBytes += levels.reduce((sum, level, index) => sum + (index < count ? level.byteLength : 0), 0);
   }
 
   classOf(size, wrapS, wrapT, mipmaps) {

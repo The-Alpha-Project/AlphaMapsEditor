@@ -1,7 +1,8 @@
 // Owner of model textures (WMO and MDX): one entry per image URL and wrap
 // mode, shared by every material that uses it, living as a layer of the
 // TexturePool. The loader worker fetches the image, scales it to its square
-// size class and makes the mip chain; the pool writes it into a free layer.
+// size class and makes the mip chain; the pool writes it into a free layer,
+// queued, within the frame's upload budget (renderer/texture_pool.js).
 // No texture is created per image (that costs 3-60 ms under ANGLE/Vulkan).
 //
 // A material refers to an entry's uniform objects, `map` (the pool page, a
@@ -73,7 +74,8 @@ export class ModelTextures {
     const { levels, size } = await this.loader.request('texture2d', { url });
     if (this.entries.get(entry.key) !== entry) return;   // released and disposed while loading
     entry.slot = this.pool.allocate(size, entry.wrapS, entry.wrapT, true);
-    this.pool.write(entry.slot, levels);
+    await this.pool.upload(entry.slot, levels);   // written within the frame's upload budget
+    if (this.entries.get(entry.key) !== entry || entry.slot === null) return;   // released meanwhile
     entry.map.value = entry.slot.texture;
     entry.layer.value = entry.slot.layer;
   }
