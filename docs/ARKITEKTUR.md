@@ -500,6 +500,8 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 - **Vattnets djupfärg:** färgen från nära till djup (banden 14–17) efter vattendjupet, som klientens vattentextur.
 
 - **Animationer** för MDX-modeller (motion is off by default and starts with the play key, see 3.7). `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
+- **Shiny water:** the client's optional specular water shader (`Shaders\Pixel\Ocean0.bls`, `CMap::EnableSpecularWater`), as a setting whose default is the client's.
+- **River colour under water:** the client colours a river by its depth when the camera is in the liquid, and by the distance from the camera otherwise (`CChunkLiquid::RenderRiver0V`); only the second is done.
 - **Playing a single object** (its animation, particles or movement) with the selection and editing step; until then the play key (3.7) starts all motion at once.
 - **NPC-rörelse** längs waypoints (`creature_movement`).
 - **Waypoint-rutter** visade som linjer i 3D-vyn och på kartan.
