@@ -1,28 +1,31 @@
-// Owner of model textures on the GPU (WMO and, later, MDX): one three.js
-// Texture per image URL and wrap mode, shared by every model that uses it.
-// Images are fetched, decoded and given their mip chain by the loader workers;
-// the GPU only receives finished levels (no mipmap generation). A texture nobody
-// uses any more stays cached; the Residency releases it when memory runs
-// short (it counts as far away, so unused textures go before anything shown).
+// Owner of model textures (WMO and MDX): one entry per image URL and wrap
+// mode, shared by every material that uses it, living as a layer of the
+// TexturePool. The loader worker fetches the image, scales it to its square
+// size class and makes the mip chain; the pool writes it into a free layer.
+// No texture is created per image (that costs 3-60 ms under ANGLE/Vulkan).
 //
-//   const texture = textures.acquire(url, wrapS, wrapT)   texture now, image when loaded
-//   textures.release(texture)
+// A material refers to an entry's uniform objects, `map` (the pool page, a
+// sampler2DArray) and `layer` (which layer), which are filled in when the
+// image has loaded; models wait on ready(entry) before they show.
+//
+// An entry nobody uses any more stays cached; the Residency releases it (its
+// layer goes back to the pool) when memory runs short; it counts as far away,
+// so unused textures go before anything shown.
+//
+//   const entry = textures.acquire(url, wrapS, wrapT)    entry.map, entry.layer: uniforms for a material
+//   await textures.ready(entry)
+//   textures.release(entry)
 
-import {
-  ClampToEdgeWrapping, DataTexture, LinearFilter, LinearMipmapLinearFilter, MirroredRepeatWrapping, RGBAFormat,
-  RepeatWrapping, UnsignedByteType,
-} from 'three';
-import { textureBytes } from '../stats/gpu_memory.js';
-
-const WRAP = { 33071: ClampToEdgeWrapping, 33648: MirroredRepeatWrapping, 10497: RepeatWrapping };
+import { CLAMP, REPEAT } from '../renderer/texture_pool.js';
 
 export class ModelTextures {
-  constructor({ loader, queue, memory, residency }) {
+  constructor({ loader, queue, memory, residency, pool }) {
     this.loader = loader;
     this.queue = queue;
     this.memory = memory;
     this.residency = residency;
-    this.entries = new Map();   // key -> {texture, users, bytes, ready: Promise}
+    this.pool = pool;
+    this.entries = new Map();   // key -> entry
   }
 
   get count() {
@@ -35,21 +38,14 @@ export class ModelTextures {
     this.queue.pump();
   }
 
-  // A Texture right away; it is uploaded once its image has loaded (wait on ready(texture)).
-  acquire(url, wrapS = 10497, wrapT = 10497, priority = 0) {
-    const key = `${url}|${wrapS}|${wrapT}`;
+  acquire(url, wrapS = REPEAT, wrapT = REPEAT, priority = 0) {
+    const s = wrapS === CLAMP ? CLAMP : REPEAT;
+    const t = wrapT === CLAMP ? CLAMP : REPEAT;
+    const key = `${url}|${s}|${t}`;
     let entry = this.entries.get(key);
     if (entry === undefined) {
-      const texture = new DataTexture(null, 1, 1, RGBAFormat, UnsignedByteType);
-      texture.flipY = false;
-      texture.generateMipmaps = false;   // the worker made the levels
-      texture.wrapS = WRAP[wrapS] || RepeatWrapping;
-      texture.wrapT = WRAP[wrapT] || RepeatWrapping;
-      texture.minFilter = LinearMipmapLinearFilter;
-      texture.magFilter = LinearFilter;
-      texture.anisotropy = 4;
-      texture.userData.key = key;
-      entry = { texture, users: 0, bytes: 0, ready: null };
+      entry = { key, wrapS: s, wrapT: t, map: { value: null }, layer: { value: 0 }, slot: null, users: 0,
+        ready: null };
       entry.ready = new Promise((resolve) => {
         this.queue.enqueue(key, priority, () => this.load(url, entry).finally(resolve));
       });
@@ -57,41 +53,38 @@ export class ModelTextures {
     }
     if (entry.users === 0) this.residency.remove(`texture ${key}`);
     entry.users += 1;
-    return entry.texture;
+    return entry;
   }
 
-  ready(texture) {
-    return this.entries.get(texture.userData.key).ready;
+  ready(entry) {
+    return entry.ready;
   }
 
-  release(texture) {
-    const key = texture.userData.key;
-    const entry = this.entries.get(key);
-    console.assert(entry !== undefined && entry.users > 0, 'released a texture not in use', key);
+  release(entry) {
+    console.assert(this.entries.get(entry.key) === entry && entry.users > 0, 'released a texture not in use', entry.key);
     entry.users -= 1;
     if (entry.users > 0) return;
-    this.residency.add(`texture ${key}`, {
-      wanted: false, distance: Infinity, lastUsed: performance.now(), release: () => this.dispose(key),
+    this.residency.add(`texture ${entry.key}`, {
+      wanted: false, distance: Infinity, lastUsed: performance.now(), release: () => this.dispose(entry),
     });
   }
 
   async load(url, entry) {
-    const { levels } = await this.loader.request('texture2d', { url });
-    if (this.entries.get(entry.texture.userData.key) !== entry) return;   // released and disposed while loading
-    const texture = entry.texture;
-    texture.image = { data: levels[0].data, width: levels[0].width, height: levels[0].height };
-    texture.mipmaps = levels;
-    texture.needsUpdate = true;
-    entry.bytes = textureBytes(levels[0].width, levels[0].height);
-    this.memory.add('model textures', entry.bytes);
+    const { levels, size } = await this.loader.request('texture2d', { url });
+    if (this.entries.get(entry.key) !== entry) return;   // released and disposed while loading
+    entry.slot = this.pool.allocate(size, entry.wrapS, entry.wrapT, true);
+    this.pool.write(entry.slot, levels);
+    entry.map.value = entry.slot.texture;
+    entry.layer.value = entry.slot.layer;
   }
 
-  dispose(key) {
-    const entry = this.entries.get(key);
-    console.assert(entry !== undefined && entry.users === 0, 'disposing a texture in use', key);
-    this.entries.delete(key);
-    this.queue.drop(key);
-    entry.texture.dispose();
-    this.memory.remove('model textures', entry.bytes);
+  dispose(entry) {
+    console.assert(entry.users === 0, 'disposing a texture in use', entry.key);
+    this.entries.delete(entry.key);
+    this.queue.drop(entry.key);
+    if (entry.slot !== null) {
+      this.pool.free(entry.slot);   // the pool counts the layer's memory
+      entry.slot = null;
+    }
   }
 }

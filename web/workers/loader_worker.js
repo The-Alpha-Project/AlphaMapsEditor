@@ -13,7 +13,8 @@
 //   texture  {url, size}                           RGBA pixels with their mip chain (size, size/2 ... 1)
 //   wdl      {url}                                 far tile GLB (extractor/steps/wdl.py) and its minimap
 //   image    {url}                                 an ImageBitmap for display (minimap tiles)
-//   texture2d {url}                                a model texture as RGBA mip levels at its own size
+//   texture2d {url}                                a model texture as RGBA mip levels, scaled to its square size
+//                                                  class (models/texture_sizes.js) for the texture pool
 //   model    {url}                                 a model GLB (extractor/models), merged for drawing: per node,
 //                                                  the primitives that share a material become one mesh; all
 //                                                  arrays in one buffer, described by an Int32Array table and
@@ -23,6 +24,7 @@
 // into three.js axes (x east, y up, z south): (x, y, z) -> (-y, z, -x).
 
 import { MESH_FIELDS } from '../models/mesh_table.js';
+import { sizeClass } from '../models/texture_sizes.js';
 
 const JOBS = {
   json: loadJson,
@@ -78,9 +80,10 @@ async function loadDisplayImage({ url }) {
 async function loadModelTexture({ url }) {
   const blob = await (await fetchOk(url)).blob();
   const source = await createImageBitmap(blob, DATA_IMAGE);
-  const levels = await mipLevels(source, source.width, source.height);
+  const size = sizeClass(source.width, source.height);
+  const levels = (await mipLevels(source, size, size)).map((level) => level.data);
   source.close();
-  return { result: { levels }, transfer: levels.map((level) => level.data.buffer) };
+  return { result: { levels, size }, transfer: levels.map((level) => level.buffer) };
 }
 
 // {width, height, data} from the full size down to 1 x 1, each level resized from the source.
@@ -389,14 +392,18 @@ async function loadWdl({ url }) {
   const indices = read(primitive.indices);
   const material = json.materials[primitive.material];
   const textureInfo = material.pbrMetallicRoughness.baseColorTexture;
+  // The minimap as mip levels at its square size class, for the texture pool.
   let image = null;
   if (textureInfo !== undefined) {
     const source = json.images[json.textures[textureInfo.index].source];
-    image = await loadImage(new URL(source.uri, new URL(url, self.location.href)).href);
+    const bitmap = await loadImage(new URL(source.uri, new URL(url, self.location.href)).href);
+    const size = sizeClass(bitmap.width, bitmap.height);
+    image = { size, levels: (await mipLevels(bitmap, size, size)).map((level) => level.data) };
+    bitmap.close();
   }
   const color = material.pbrMetallicRoughness.baseColorFactor || [1, 1, 1, 1];
   const transfer = [positions.buffer, normals.buffer, uv.buffer, indices.buffer];
-  if (image !== null) transfer.push(image);
+  if (image !== null) transfer.push(...image.levels.map((level) => level.buffer));
   return {
     result: { translation: node.translation, extras: node.extras, positions, normals, uv, indices, image, color },
     transfer,

@@ -125,7 +125,10 @@ export class TerrainTextures {
     texture.wrapT = RepeatWrapping;
     texture.magFilter = LinearFilter;
     texture.minFilter = LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;   // so three.js allocates the mip levels; the levels come from the worker
+    // Storage for every level without a generateMipmap pass: three.js counts levels from mipmaps.length.
+    texture.generateMipmaps = false;
+    texture.mipmaps = [];
+    for (let side = this.size; side >= 1; side = Math.floor(side / 2)) texture.mipmaps.push({ width: side, height: side });
     texture.anisotropy = 4;
     texture.flipY = false;
     texture.needsUpdate = true;

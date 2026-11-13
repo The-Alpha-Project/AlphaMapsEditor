@@ -16,10 +16,10 @@ import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } f
 import { LIQUID_KINDS } from '../liquid/liquid_material.js';
 import { meshCount, meshRow } from '../models/mesh_table.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
+import { CLAMP } from '../renderer/texture_pool.js';
 import { createWmoMaterial } from './wmo_material.js';
 
 const LIQUID_KIND_OF = { water: LIQUID_KINDS.river, magma: LIQUID_KINDS.magma, slime: LIQUID_KINDS.slime };
-const CLAMP = 33071;
 
 export class WmoModel {
   // data: {buffer, table, bounds, meta (JSON string)} from the loader worker.
@@ -38,7 +38,7 @@ export class WmoModel {
     this.template = new Group();
     this.template.name = path;
     this.materials = new Map();     // key -> ShaderMaterial
-    this.acquired = [];             // textures to release
+    this.acquired = [];             // ModelTextures entries to release
     this.geometries = [];
     this.bytes = 0;
     this.pending = this.meta.roots.map((root) => ({ index: root, parent: this.template }));
@@ -138,9 +138,9 @@ export class WmoModel {
   }
 
   acquire(url, wrapS, wrapT) {
-    const texture = this.textures.acquire(url, wrapS, wrapT);
-    this.acquired.push(texture);
-    return texture;
+    const entry = this.textures.acquire(url, wrapS, wrapT);
+    this.acquired.push(entry);
+    return entry;
   }
 
   // A placed copy sharing geometry, materials and textures with the template, built in slices
@@ -182,7 +182,7 @@ export class WmoModel {
   dispose() {
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials.values()) material.dispose();
-    for (const texture of this.acquired) this.textures.release(texture);
+    for (const entry of this.acquired) this.textures.release(entry);
     if (this.ready !== null) this.memory.remove('wmo', this.bytes);
     this.geometries = [];
     this.materials.clear();

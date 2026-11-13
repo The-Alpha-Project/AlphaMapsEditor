@@ -12,7 +12,8 @@
 //
 // Loaded models stay when the camera moves away; the Residency releases them
 // (all their instances) when GPU memory passes the budget. New models are
-// built a slice per frame and uploaded by the GpuUploader before they show.
+// built a slice per frame and shown once their textures are in the pool;
+// their meshes upload on their first visible draw.
 // Each frame whole WMO groups outside the view, beyond lod.wmo_render_radius
 // or beyond the fog's end are hidden, so three.js never walks the thousands
 // of meshes of a far city.
@@ -23,10 +24,10 @@ import { WmoModel } from '../wmo/wmo_model.js';
 import { LoadQueue } from './load_queue.js';
 
 export class WmoStreamer {
-  constructor({ scene, loader, catalog, map, settings, shared, wmoLight, memory, residency, uploader,
-    textures, liquidMaterials }) {
-    Object.assign(this, { scene, loader, catalog, map, settings, shared, wmoLight, memory, residency, uploader,
-      textures, liquidMaterials });
+  constructor({ scene, loader, catalog, map, settings, shared, wmoLight, memory, residency, textures,
+    liquidMaterials }) {
+    Object.assign(this, { scene, loader, catalog, map, settings, shared, wmoLight, memory, residency, textures,
+      liquidMaterials });
     this.placementQueue = new LoadQueue('placements', 4);
     this.modelQueue = new LoadQueue('wmo', 1);
     this.tiles = new Map();         // tile key -> 'loading' | 'loaded' | 'failed'
@@ -148,7 +149,7 @@ export class WmoStreamer {
   }
 
   // Build templates and place instances within the frame's budget; finished templates wait for
-  // their textures, then upload.
+  // their textures.
   build(budgetMs) {
     const deadline = performance.now() + budgetMs;
     while (this.placing.length > 0 && performance.now() < deadline) {
@@ -161,10 +162,8 @@ export class WmoStreamer {
       const record = this.building[0];
       if (!record.model.step(deadline)) break;
       this.building.shift();
-      record.state = 'uploading';
-      record.model.ready
-        .then(() => this.uploader.upload(record.model.meshes))
-        .then(() => this.ready(record));
+      record.state = 'textures';
+      record.model.ready.then(() => this.ready(record));
     }
   }
 
@@ -239,7 +238,7 @@ export class WmoStreamer {
       models: count('ready'),
       queued: this.modelQueue.queued,
       active: this.modelQueue.active,
-      building: this.building.length + count('uploading') + this.placing.length,
+      building: this.building.length + count('textures') + this.placing.length,
       placements: this.instances.size,
       shown,
       failed: this.modelQueue.failed + this.placementQueue.failed,

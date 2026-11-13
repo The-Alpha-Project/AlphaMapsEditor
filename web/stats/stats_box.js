@@ -14,7 +14,7 @@ export class StatsBox {
     this.gpuTimer = gpuTimer;
     this.memory = memory;
     this.loader = loader;
-    this.sources = null;   // {terrain, wmo, uploader, residency, textures}
+    this.sources = null;   // {terrain, wmo, residency, textures, pool}
     this.frames = 0;
     this.frameTime = 0;         // ms between frames, summed over the refresh period
     this.cpuTime = 0;           // ms spent inside frame(), summed
@@ -70,10 +70,11 @@ export class StatsBox {
       workerJobs: this.loader.inFlight,
       streaming,
       wmo,
-      uploads: sources === null ? 0 : sources.uploader.queued,
       released: sources === null ? 0 : sources.residency.released,
       modelTextures: sources === null ? 0 : sources.textures.count,
       budgetMb: sources === null ? 0 : sources.residency.budgetBytes / MB,
+      poolMb: sources === null ? 0 : sources.pool.allocatedBytes / MB,
+      poolPages: sources === null ? 0 : sources.pool.pageCount,
     };
     window.alphaMapsStats = this.snapshot;
     if (!this.element.hidden) this.element.textContent = this.format(this.snapshot);
@@ -98,7 +99,7 @@ export class StatsBox {
         `Tiles       fine ${t.fineAttached} · WDL ${t.farAttached} · texture layers ${t.textureLayers}`,
         `WMO         ${s.wmo.models} models · ${s.wmo.shown}/${s.wmo.placements} shown · queue ${s.wmo.queued}+${s.wmo.active}`
           + ` · building ${s.wmo.building}`,
-        `Uploads     ${s.uploads} meshes · model textures ${s.modelTextures}`,
+        `Tex. pool   ${s.poolPages} pages, ${s.poolMb.toFixed(0)} MB allocated · model textures ${s.modelTextures}`,
         `Workers     ${s.workers} (${s.workerJobs} jobs)${t.failed + s.wmo.failed ? ` · failed ${t.failed + s.wmo.failed}` : ''}`,
       );
     }

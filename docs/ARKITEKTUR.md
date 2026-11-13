@@ -388,6 +388,14 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | --- | --- | --- | --- | --- | --- |
 | 3.3, first version | 2.1 km, fog | 0.7 ms | 7.4 ms | 59 ms | 1-3 |
 | 3.3, done | 2.1 km, fog | 0.6 ms | 6.3-7.3 ms | 17-71 ms | 0-1 (one first-draw stall in about half of the runs) |
+| before 3.4, stall fixed | 2.1 km, fog | 0.6-0.7 ms | 5.6-6.3 ms | 12-18 ms | 0 (in 4 of 4 runs) |
+
+**The first-draw stall (fixed before 3.4).** What was measured and ruled out, in order:
+
+- Geometry upload and VAO creation: 0.1-0.2 ms per first draw. Not the cause.
+- Creating textures: 3-5 ms per new 256 x 256 texture, now and then 10-60 ms (ANGLE/Vulkan), while writing into an existing texture costs under 0.1 ms. Fixed with the TexturePool (`web/renderer/texture_pool.js`): model textures, light maps, terrain atlases and WDL minimaps are layers of texture arrays allocated a page at a time, with mip chains made in the worker. A page is allocated with its levels but without a `generateMipmap` pass.
+- The scene's own `matrixAutoUpdate` forced three.js's matrix walk into every placed object each frame (10-14 ms with Stormwind in the scene). Fixed: the scene's matrix is fixed.
+- Pre-drawing every new mesh into a 1 x 1 target (the uploader) then stalled 40-120 ms at about 200 yards in every flight, unchanged with a byte cap, a scissored draw in the main framebuffer or flushing written pages each frame. Without the pre-draw (meshes upload on their first visible draw, shader programs still warmed at start-up) the worst frame was 11-18 ms in every run. Pre-drawing is removed.
 
 The GPU memory column now includes model textures (300 MB with Stormwind) and the terrain texture array allocated once for every terrain texture (128 MB).
 

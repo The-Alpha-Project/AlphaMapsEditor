@@ -13,8 +13,9 @@
 // The load order is distance weighted by the angle to the camera's facing
 // (streaming.front_weight), recomputed when the camera has moved
 // streaming.requeue_distance yards or turned streaming.requeue_angle degrees.
-// Decoded tiles go to the GpuUploader, which uploads them a slice per frame
-// before they are shown.
+// Decoded tiles are added to the scene within streaming.attach_budget_ms per
+// frame; they upload on their first visible draw (see renderer/gpu_uploader.js
+// for why they are not pre-drawn).
 
 import { BufferAttribute } from 'three';
 import { distanceToTile, tileCentre, tileKey, tilesWithin } from '../renderer/coordinates.js';
@@ -26,10 +27,10 @@ import { LoadQueue } from './load_queue.js';
 const TEXTURE_SIZE = 256;          // tileset textures are 256 x 256 (a few are smaller and scaled up)
 
 export class TerrainStreamer {
-  constructor({ scene, renderer, loader, catalog, map, settings, shared, memory, residency, uploader, liquidMaterials }) {
+  constructor({ scene, renderer, loader, catalog, map, settings, shared, memory, residency, liquidMaterials, pool }) {
+    this.pool = pool;
     this.scene = scene;
     this.residency = residency;
-    this.uploader = uploader;
     this.loader = loader;
     this.catalog = catalog;
     this.map = map;
@@ -158,7 +159,7 @@ export class TerrainStreamer {
   // Loads not finished yet are dropped beyond the radius; tiles on the GPU are left to the Residency.
   dropFarLoads(records, eye, radius, queue) {
     for (const [key, record] of records) {
-      if (record.state === 'attached' || record.state === 'uploading') continue;
+      if (record.state === 'attached') continue;
       if (distanceToTile(eye.x, eye.y, record.row, record.col) <= radius) continue;
       records.delete(key);
       record.state = 'evicted';
@@ -186,10 +187,7 @@ export class TerrainStreamer {
       record.state = 'failed';
       throw error;
     });
-    if (record.state === 'evicted') {
-      closeImages(data);
-      return;
-    }
+    if (record.state === 'evicted') return;
     record.data = data;
     record.state = 'textures';
     // Textures load in their own queue, so this tile's fetch slot is free meanwhile.
@@ -212,15 +210,14 @@ export class TerrainStreamer {
       throw error;
     });
     if (record.state === 'evicted') {
-      if (data.image !== null) data.image.close();
-      return;
+        return;
     }
     record.data = data;
     record.state = 'decoded';
     this.attachQueue.push(record);
   }
 
-  // Build the scene objects of decoded tiles (hidden) and hand their meshes to the uploader.
+  // Build the scene objects of decoded tiles within the frame's budget.
   attach(budgetMs) {
     const started = performance.now();
     while (this.attachQueue.length > 0 && this.layout !== null && performance.now() - started < budgetMs) {
@@ -230,22 +227,18 @@ export class TerrainStreamer {
       record.tile = isFine
         ? new FineTile({
           data: record.data, layout: this.layout, shared: this.shared.uniforms, textures: this.textures.uniform,
-          layerOf: record.layerOf, liquidMaterials: this.liquidMaterials, memory: this.memory,
+          layerOf: record.layerOf, liquidMaterials: this.liquidMaterials, memory: this.memory, pool: this.pool,
         })
-        : new FarTile({ data: record.data, shared: this.shared.uniforms, memory: this.memory });
+        : new FarTile({ data: record.data, shared: this.shared.uniforms, memory: this.memory, pool: this.pool });
       record.object = isFine ? record.tile.group : record.tile.mesh;
       record.object.visible = false;
       this.scene.add(record.object);
       record.data = null;
-      record.state = 'uploading';
-      const meshes = [];
-      record.object.traverse((object) => { if (object.isMesh) meshes.push(object); });
-      this.uploader.upload(meshes).then(() => this.uploaded(record));
+      this.attached(record);
     }
   }
 
-  uploaded(record) {
-    console.assert(record.state === 'uploading', 'upload finished for a tile in state', record.state);
+  attached(record) {
     record.state = 'attached';
     record.lastUsed = performance.now();
     record.residencyKey = `terrain ${record.kind} ${record.key}`;
@@ -284,7 +277,6 @@ export class TerrainStreamer {
 
   discardData(record) {
     if (record.layerOf !== null) this.textures.release(record.data.textures, record.data.missing);
-    closeImages(record.data);
     record.data = null;
   }
 
@@ -299,14 +291,9 @@ export class TerrainStreamer {
       farActive: this.farQueue.active,
       texturesQueued: this.textureQueue.queued,
       texturesActive: this.textureQueue.active,
-      attachWaiting: this.attachQueue.length + count(this.fine, 'uploading') + count(this.far, 'uploading'),
+      attachWaiting: this.attachQueue.length,
       textureLayers: `${this.textures.loadedCount}/${this.textures.layerCount}`,
       failed: this.fineQueue.failed + this.farQueue.failed + this.textureQueue.failed,
     };
   }
-}
-
-// Far tiles carry an ImageBitmap; fine tiles carry plain pixel arrays.
-function closeImages(data) {
-  if (data.image) data.image.close();
 }

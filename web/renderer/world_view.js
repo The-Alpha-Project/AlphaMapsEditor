@@ -2,7 +2,7 @@
 // Builds the parts top-down and hands each frame to them in order:
 //
 //   camera -> minimap -> light at the camera -> shared uniforms -> terrain and WMO streaming
-//   -> model textures -> memory budget -> GPU uploads -> sky -> render -> stats
+//   -> model textures -> memory budget -> sky -> render -> stats
 //
 // Colour: the client lights and blends in its own (gamma) colour space, and
 // lights.lit colours are meant for that, so three.js colour management is
@@ -26,6 +26,7 @@ import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
 import { GpuUploader } from './gpu_uploader.js';
+import { CLAMP, REPEAT, TexturePool } from './texture_pool.js';
 import { MapCatalog } from './map_catalog.js';
 import { SceneUniforms } from './scene_uniforms.js';
 
@@ -58,6 +59,11 @@ export class WorldView {
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
+    // The scene itself never moves. With matrixAutoUpdate on it marks itself changed every frame and
+    // forces the matrix walk into every object, even the placed ones that opt out
+    // (matrixWorldAutoUpdate = false): 10-14 ms per frame once Stormwind was in the scene.
+    this.scene.matrixAutoUpdate = false;
+    this.scene.updateMatrix();
     this.memory = new GpuMemory();
     this.shared = new SceneUniforms();
     this.dayLight = new DayLight();
@@ -66,20 +72,31 @@ export class WorldView {
     this.sky = new SkyDome(this.shared.uniforms);
     this.scene.add(this.sky.mesh);
     this.residency = new Residency(this.memory, settings);
-    this.uploader = new GpuUploader(this.renderer, settings);
+    this.uploader = new GpuUploader(this.renderer);
+    this.pool = new TexturePool(this.renderer, this.memory);
+    // Pages for what a city like Stormwind needs, cleared at start-up (speed before memory):
+    // terrain atlases, WDL minimaps and light maps (256 clamped), model textures by size and wrap.
+    this.poolReserveMs = this.pool.reserve([
+      [1056, CLAMP, CLAMP, false, 3], [256, CLAMP, CLAMP, true, 8], [256, REPEAT, REPEAT, true, 4],
+      [128, REPEAT, REPEAT, true, 2], [64, REPEAT, REPEAT, true, 1], [32, REPEAT, REPEAT, true, 1],
+      [128, CLAMP, CLAMP, true, 1], [64, CLAMP, CLAMP, true, 1], [32, CLAMP, CLAMP, true, 1],
+      [64, REPEAT, CLAMP, true, 1], [128, REPEAT, CLAMP, true, 1], [256, REPEAT, CLAMP, true, 1],
+      [512, REPEAT, REPEAT, true, 1],
+    ]);
     this.wmoLight = new WmoLightUniforms();
     const liquidMaterials = createLiquidMaterials(this.shared.uniforms);
     const parts = { scene: this.scene, renderer: this.renderer, loader, catalog, map, settings, shared: this.shared, memory: this.memory,
-      residency: this.residency, uploader: this.uploader, liquidMaterials };
+      residency: this.residency, liquidMaterials, pool: this.pool };
     this.streamer = new TerrainStreamer(parts);
     this.modelTextures = new ModelTextures({
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
+      pool: this.pool,
     });
     this.wmos = new WmoStreamer({ ...parts, wmoLight: this.wmoLight, textures: this.modelTextures });
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
-    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, uploader: this.uploader,
-      residency: this.residency, textures: this.modelTextures });
+    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, residency: this.residency,
+      textures: this.modelTextures, pool: this.pool });
     this.minimap = new MinimapView(elements.minimap, settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles,
     });
@@ -147,7 +164,6 @@ export class WorldView {
     this.wmos.update(eye, this.camera.camera, this.shared.fog.enabled ? this.shared.fog.far : Infinity);
     this.modelTextures.update(this.settings);
     this.residency.enforce();
-    this.uploader.update(this.camera.camera);
     this.sky.follow(this.camera.camera);
     const rendering = performance.now();
     this.gpuTimer.begin();

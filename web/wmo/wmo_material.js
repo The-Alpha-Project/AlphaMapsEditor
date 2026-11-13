@@ -12,7 +12,7 @@
 // shares the light, fog and WMO-light uniforms (SceneUniforms, WmoLightUniforms).
 
 import {
-  BufferAttribute, BufferGeometry, DoubleSide, FrontSide, GLSL3, Group, Mesh, ShaderMaterial, Texture, Vector3, Vector4,
+  BufferAttribute, BufferGeometry, DoubleSide, FrontSide, GLSL3, Group, Mesh, ShaderMaterial, Vector3, Vector4,
 } from 'three';
 import { FOG_GLSL } from '../renderer/scene_uniforms.js';
 
@@ -58,8 +58,11 @@ void main() {
 `;
 
 const FRAGMENT = /* glsl */ `
-uniform sampler2D uMap;
-uniform sampler2D uLightmap;
+precision highp sampler2DArray;
+uniform sampler2DArray uMap;       // a TexturePool page; uMapLayer picks the image
+uniform float uMapLayer;
+uniform sampler2DArray uLightmap;
+uniform float uLightmapLayer;
 uniform vec4 uColor;
 uniform float uAlphaCutoff;
 uniform vec3 uWmoAmbient;
@@ -76,7 +79,7 @@ ${FOG_GLSL}
 
 void main() {
 #ifdef HAS_MAP
-  vec4 base = texture(uMap, vUv) * uColor;
+  vec4 base = texture(uMap, vec3(vUv, uMapLayer)) * uColor;
 #else
   vec4 base = uColor;
 #endif
@@ -84,7 +87,7 @@ void main() {
   if (base.a < uAlphaCutoff) discard;
 #endif
 #if defined(INTERIOR)
-  vec3 baked = mix(texture(uLightmap, vUv1).rgb, vBaked * 2.0, uVertexLight);
+  vec3 baked = mix(texture(uLightmap, vec3(vUv1, uLightmapLayer)).rgb, vBaked * 2.0, uVertexLight);
   vec3 light = mix(baked + uWmoAmbient * uAmbientFactor, vec3(1.0), uWorkLight);
 #elif defined(UNLIT)
   vec3 light = vec3(1.0);
@@ -118,7 +121,8 @@ export class WmoLightUniforms {
   }
 }
 
-// gltf: the GLB's material; options: {map, lightmap, interior, hasUv1, hasMocv, ambient (0..255 RGBA)}.
+// gltf: the GLB's material; options: {map, lightmap (ModelTextures entries or null), interior, hasUv1,
+// hasMocv, ambient (0..255 RGBA)}. An entry's uniform objects are shared, so a texture loaded later shows.
 export function createWmoMaterial(shared, wmoLight, gltf, options) {
   const flags = (gltf.extras && gltf.extras.wmo_flags) || 0;
   const mode = gltf.alphaMode || 'OPAQUE';
@@ -152,8 +156,10 @@ export function createWmoMaterial(shared, wmoLight, gltf, options) {
       uAmbientFactor: wmoLight.uAmbientFactor,
       uVertexLight: wmoLight.uVertexLight,
       uWorkLight: wmoLight.uWorkLight,
-      uMap: { value: options.map || null },
-      uLightmap: { value: options.lightmap || null },
+      uMap: options.map ? options.map.map : { value: null },
+      uMapLayer: options.map ? options.map.layer : { value: 0 },
+      uLightmap: options.lightmap ? options.lightmap.map : { value: null },
+      uLightmapLayer: options.lightmap ? options.lightmap.layer : { value: 0 },
       uColor: { value: new Vector4(...color) },
       uAlphaCutoff: { value: gltf.alphaCutoff === undefined ? 0.5 : gltf.alphaCutoff },
       uWmoAmbient: { value: new Vector3(ambient[0] / 255, ambient[1] / 255, ambient[2] / 255) },
@@ -165,7 +171,7 @@ export function createWmoMaterial(shared, wmoLight, gltf, options) {
 // (GpuUploader.warmUp): a first use mid-flight blocks a frame for tens of milliseconds.
 // The materials must be kept, so three.js keeps their programs.
 export function wmoProgramVariants(shared, wmoLight) {
-  const texture = new Texture();
+  const texture = { map: { value: null }, layer: { value: 0 } };   // stands in for a ModelTextures entry
   // three.js keys programs on the geometry's attributes too: interior batches carry uv1 and mocv,
   // exterior ones do not, so each variant is drawn with the attributes it will really have.
   const exterior = warmGeometry(false);

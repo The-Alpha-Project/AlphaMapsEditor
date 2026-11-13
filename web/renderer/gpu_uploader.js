@@ -1,68 +1,32 @@
-// Owner of getting new meshes onto the GPU before they are shown, a slice
-// per frame, so a large building does not stall one frame. Each queued mesh
-// is drawn once, alone, into a 1 x 1 render target: three.js then uploads its
-// buffers and textures and compiles its program. The time per frame is the
-// live setting streaming.attach_budget_ms; at least one mesh goes each frame.
-// Shader programs are not compiled here: every variant is compiled and used
-// once at start-up (warmUp), since a driver finishes linking a program only
-// at its first use (39 ms for one WMO variant, measured), and three.js's
-// compileAsync without KHR_parallel_shader_compile walks every material at
-// once (27 ms for Stormwind).
+// Owner of the GPU warm-up at start-up: every shader program variant is
+// drawn once into a 1 x 1 render target before the first frame, so it is
+// compiled, linked and checked then (a driver finishes linking a program only
+// at its first use: 39 ms for one WMO variant mid-flight, measured).
 //
-//   uploader.warmUp(root)                             draw everything under root once, now (start-up)
-//   const done = uploader.upload([meshes])            -> Promise resolved when all are on the GPU
+// New meshes are deliberately NOT pre-drawn here. In step 3.4 (measured on
+// ANGLE/Vulkan, the flight benchmark into Stormwind): pre-drawing every mesh
+// of a model as it loaded touched all of Stormwind's 1 400+ meshes and their
+// texture pages at once and stalled one frame by 40-120 ms in every flight,
+// even with a byte cap, a scissored draw in the main framebuffer or flushing
+// written texture pages each frame. Letting meshes upload on their first
+// visible draw, a few groups at a time as culling reveals them, gave worst
+// frames of 11-18 ms over six flights. Textures no longer need a first draw
+// either: they are layers of the TexturePool, written ahead.
+//
+//   uploader.warmUp(root, camera)     draw everything under root once, now (start-up)
 
 import { WebGLRenderTarget } from 'three';
 
 export class GpuUploader {
-  constructor(renderer, settings) {
+  constructor(renderer) {
     this.renderer = renderer;
-    this.settings = settings;
     this.target = new WebGLRenderTarget(1, 1, { depthBuffer: true });
-    this.jobs = [];          // {meshes, next, resolve}
-    this.pendingMeshes = 0;
-    this.camera = null;      // the view's camera, from update()
   }
 
-  get queued() {
-    return this.pendingMeshes;
-  }
-
-  async upload(meshes) {
-    if (meshes.length === 0) return;
-    this.pendingMeshes += meshes.length;
-    await new Promise((resolve) => this.jobs.push({ meshes, next: 0, resolve }));
-  }
-
-  // At start-up, before the first frame: every mesh under root drawn once, so its program is
-  // compiled, linked and checked now rather than during a flight.
   warmUp(root, camera) {
     const previousTarget = this.renderer.getRenderTarget();
     this.renderer.setRenderTarget(this.target);
     root.traverse((object) => { if (object.isMesh) this.draw(object, camera); });
-    this.renderer.setRenderTarget(previousTarget);
-  }
-
-  // Once per frame, before the scene is rendered.
-  update(camera) {
-    this.camera = camera;
-    if (this.jobs.length === 0) return;
-    const budget = this.settings.value('streaming.attach_budget_ms');
-    const started = performance.now();
-    const previousTarget = this.renderer.getRenderTarget();
-    this.renderer.setRenderTarget(this.target);
-    let done = 0;
-    while (this.jobs.length > 0 && (done === 0 || performance.now() - started < budget)) {
-      const job = this.jobs[0];
-      this.draw(job.meshes[job.next], camera);
-      job.next += 1;
-      done += 1;
-      this.pendingMeshes -= 1;
-      if (job.next === job.meshes.length) {
-        this.jobs.shift();
-        job.resolve();
-      }
-    }
     this.renderer.setRenderTarget(previousTarget);
   }
 

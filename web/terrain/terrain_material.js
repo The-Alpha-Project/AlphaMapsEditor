@@ -50,7 +50,8 @@ const FRAGMENT = /* glsl */ `
 precision highp sampler2DArray;
 
 uniform sampler2DArray uTextures;
-uniform sampler2D uAtlas;
+uniform sampler2DArray uAtlas;     // a TexturePool page; uAtlasLayer is this tile's atlas
+uniform float uAtlasLayer;
 uniform int uLayerOf[${MAX_TILE_TEXTURES}];
 uniform vec3 uShadowColor;
 uniform float uShadowOpacity;
@@ -71,7 +72,7 @@ vec3 layerColor(uint index) {
 }
 
 void main() {
-  vec4 atlas = texture(uAtlas, vAtlasUv);
+  vec4 atlas = texture(uAtlas, vec3(vAtlasUv, uAtlasLayer));
   vec3 alpha = atlas.rgb;
   vec3 color = layerColor(vLayers.x);
   if (vLayers.y != 255u) color = mix(color, layerColor(vLayers.y), alpha.r);
@@ -83,7 +84,7 @@ void main() {
 }
 `;
 
-// shared: SceneUniforms.uniforms; textures: TerrainTextures.uniform.
+// shared: SceneUniforms.uniforms; textures: TerrainTextures.uniform; atlas: a TexturePool slot.
 export function createTerrainMaterial(shared, textures, atlas, layerOf) {
   console.assert(layerOf.length <= MAX_TILE_TEXTURES, 'too many textures in one tile', layerOf.length);
   const padded = new Int32Array(MAX_TILE_TEXTURES);
@@ -103,7 +104,8 @@ export function createTerrainMaterial(shared, textures, atlas, layerOf) {
       uFogNear: shared.uFogNear,
       uFogFar: shared.uFogFar,
       uTextures: textures,
-      uAtlas: { value: atlas },
+      uAtlas: { value: atlas.texture },
+      uAtlasLayer: { value: atlas.layer },
       uLayerOf: { value: padded },
     },
   });

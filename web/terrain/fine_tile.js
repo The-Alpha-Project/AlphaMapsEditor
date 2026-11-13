@@ -1,21 +1,19 @@
 // One fine terrain tile on the GPU: the terrain mesh and its liquid surfaces,
 // built from a decoded 'terrain' job (workers/loader_worker.js). Owns its
-// geometry, atlas textures and per-tile material; the layout uv buffers, the
-// texture array and the liquid materials belong to others and are shared.
+// geometry, its atlas layer in the TexturePool and its material; the layout
+// uv buffers, the texture array and the liquid materials are shared.
 
-import {
-  Box3, BufferAttribute, BufferGeometry, DataTexture, Group, IntType, LinearFilter, Mesh, RGBAFormat, Sphere,
-  Vector3,
-} from 'three';
+import { Box3, BufferAttribute, BufferGeometry, Group, IntType, Mesh, Sphere, Vector3 } from 'three';
+import { CLAMP } from '../renderer/texture_pool.js';
 import { TILE_SIZE, worldToThree } from '../renderer/coordinates.js';
-import { geometryBytes, textureBytes } from '../stats/gpu_memory.js';
+import { geometryBytes } from '../stats/gpu_memory.js';
 import { createTerrainMaterial } from './terrain_material.js';
 
 const SHARED_ATTRIBUTES = ['textureUv', 'atlasUv'];
 
 export class FineTile {
   // data: the job result; layout: {textureUv, atlasUv} BufferAttributes; layerOf: texture layer per tile texture.
-  constructor({ data, layout, shared, textures, layerOf, liquidMaterials, memory }) {
+  constructor({ data, layout, shared, textures, layerOf, liquidMaterials, memory, pool }) {
     this.row = data.row;
     this.col = data.col;
     this.textures = data.textures;
@@ -28,8 +26,10 @@ export class FineTile {
     this.group.matrixAutoUpdate = false;
     this.group.updateMatrix();
 
-    this.atlas = atlasTexture(data.atlas);
-    this.bytes += textureBytes(data.atlas.width, data.atlas.height, 1, false);
+    this.pool = pool;
+    // The atlas is data: no mipmaps (blocks would bleed), clamped; a pool layer, not a texture of its own.
+    this.atlas = pool.allocate(data.atlas.width, CLAMP, CLAMP, false);
+    pool.write(this.atlas, [data.atlas.pixels]);
     this.material = createTerrainMaterial(shared, textures, this.atlas, layerOf);
     this.terrain = new Mesh(terrainGeometry(data.mesh, layout), this.material);
     this.terrain.matrixAutoUpdate = false;
@@ -57,7 +57,7 @@ export class FineTile {
     for (const name of SHARED_ATTRIBUTES) this.terrain.geometry.deleteAttribute(name);
     this.terrain.geometry.dispose();
     this.material.dispose();
-    this.atlas.dispose();
+    this.pool.free(this.atlas);
     for (const mesh of this.liquids) mesh.geometry.dispose();
     this.memory.remove('fine terrain', this.bytes);
   }
@@ -85,15 +85,4 @@ function liquidGeometry(surface) {
   geometry.setIndex(new BufferAttribute(surface.indices, 1));
   geometry.computeBoundingSphere();
   return geometry;
-}
-
-// The atlas is data: no flip (uv v runs from the top row), no mipmaps (blocks would bleed).
-function atlasTexture(atlas) {
-  const texture = new DataTexture(atlas.pixels, atlas.width, atlas.height, RGBAFormat);
-  texture.flipY = false;
-  texture.generateMipmaps = false;
-  texture.minFilter = LinearFilter;
-  texture.magFilter = LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
 }
