@@ -64,6 +64,7 @@ const EDGE = 0.019444443;   // the client's ClipPortal tolerance
 const DOWN = new Vector3(0, -1, 0);
 const UP = new Vector3(0, 1, 0);
 const SUNKEN_FLOOR = 6;   // yards; see locate()
+const LINK_HEIGHT = 1.5;   // yards above a unit where its linking ray starts (CMap::LinkEntity)
 const MAX_STEPS = 20000;   // portal steps per building and frame, against runaway walks in dense cities
 const FULL = Object.freeze({ l: -1, r: 1, t: -1, b: 1 });
 
@@ -122,11 +123,11 @@ export class PortalView {
     return rects;
   }
 
-  // The group a unit at position (three.js world) stands in: the nearest WMO floor within a yard above and
+  // The group a unit at position (three.js world) stands in: the nearest WMO floor within LINK_HEIGHT above and
   // anywhere below it, before the terrain.
   locateAt(position, instances, terrain) {
     const origin = this.point3 || (this.point3 = new Vector3());
-    origin.set(position.x, position.y + 1, position.z);
+    origin.set(position.x, position.y + LINK_HEIGHT, position.z);   // CMap::LinkEntity: 1.5 yards above
     this.raycaster.set(origin, DOWN);
     this.raycaster.far = DOWN_YARDS;
     const ground = terrain.groundBelow(this.raycaster);
