@@ -25,6 +25,15 @@ magma. The nibble also picks the texture set (CMap::liquidTexBaseName):
 slime. Texture coordinates as the client: water one texture per cell (the
 vertex's column and row), magma and slime the vertex's own s and t (signed
 16-bit) / 256 (CMapObj::RenderMagma).
+
+Editor rule (not the client): a few magma groups store s and t that jump by many texture repeats
+between two neighbouring vertices: Ironforge's R_connect02 keeps u modulo 10 (0.26 beside 9.73),
+another Ironforge flow has border vertices at exactly 6.0. The client interpolates straight across,
+squeezing the repeats into one cell as a band of stripes. The ring of lava round the Great Forge
+runs u like an angle, so a seam somewhere cannot be avoided. Here each cell has its own corners:
+in a cell whose coordinate spans more than JUMP repeats, the corners on the far side of the gap move
+by whole repeats to continue the gradient beside them (_mend_seams). The texel at every corner
+stays; only that seam cell's interpolation changes.
 """
 
 import struct
@@ -42,6 +51,7 @@ GROUP_HAS_LIQUID = 0x1000
 GROUP_EXTERIOR_LIT = 0x08 | 0x40
 WATER, MAGMA, SLIME = "water", "magma", "slime"
 KINDS = {0: WATER, 4: WATER, 8: WATER, 3: SLIME, 2: MAGMA, 6: MAGMA, 7: MAGMA}
+JUMP = 2.0  # texture repeats between neighbouring vertices that count as a break in the data
 TEXTURE_SETS = {0: "lake", 4: "lake", 8: "fast", 2: "lava", 6: "lava", 3: "slime", 7: "slime"}
 
 
@@ -83,6 +93,8 @@ class WmoLiquid:
                 uv[index::4, 1] = row
             else:
                 uv[index::4] = st[row, column] / 256.0
+        if st is not None:
+            _mend_seams(uv, st / 256.0, rows, columns)
         base = np.arange(len(rows)) * 4
         # Corners 0 (r, q), 1 (r, q+1), 2 (r+1, q), 3 (r+1, q+1): counter-clockwise from above.
         triangles = np.concatenate(
@@ -134,3 +146,32 @@ def _nibble(cells: np.ndarray) -> int:
                     raise WmoError(f"liquid type {nibble} is unknown")
                 return nibble
     raise WmoError("MLIQ has no liquid cell")
+
+
+def _mend_seams(uv: np.ndarray, st: np.ndarray, rows: np.ndarray, columns: np.ndarray) -> None:
+    """In place on the cells' own corners (4 per cell, as surface_with_uv lays them out): in a cell whose
+    coordinate spans more than JUMP, the corners on the smaller side of the largest gap move by whole
+    repeats to continue the gradient of the corner beside them (module docstring)."""
+    offsets = ((0, 0), (0, 1), (1, 0), (1, 1))
+    spans = np.ptp(uv.reshape(-1, 4, 2), axis=1)
+    for cell, axis in zip(*np.nonzero(spans > JUMP), strict=True):
+        corners = uv[cell * 4 : cell * 4 + 4, axis]
+        order = np.argsort(corners)
+        gaps = np.diff(corners[order])
+        split = int(np.argmax(gaps)) + 1
+        low, high = order[:split], order[split:]
+        moved, anchors = (low, high) if len(low) <= len(high) else (high, low)
+        r0, c0 = int(rows[cell]), int(columns[cell])
+        for corner in moved:
+            dr, dc = offsets[corner]
+            # The anchor corner beside it in the cell (same row first); the gradient one vertex further on.
+            beside = [a for a in anchors if offsets[a][0] == dr]
+            beside = beside or [a for a in anchors if offsets[a][1] == dc]
+            anchor = beside[0] if beside else anchors[0]
+            ar, ac = r0 + offsets[anchor][0], c0 + offsets[anchor][1]
+            fr, fc = 2 * ar - (r0 + dr), 2 * ac - (c0 + dc)
+            predicted = st[ar, ac, axis]
+            if 0 <= fr < st.shape[0] and 0 <= fc < st.shape[1] and abs(st[fr, fc, axis] - predicted) <= JUMP:
+                predicted = 2 * predicted - st[fr, fc, axis]
+            corners[corner] += round(float(predicted - corners[corner]))
+        uv[cell * 4 : cell * 4 + 4, axis] = corners

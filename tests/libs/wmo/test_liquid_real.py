@@ -88,3 +88,24 @@ def test_texture_sets_follow_the_liquid_type(game_data: GameData) -> None:
     assert "fast" in found.get("stormwind.wmo", set())
     assert found.get("ironforge.wmo") == {"lava"}
     assert found.get("undercity.wmo") == {"slime"}
+
+
+IRONFORGE = "World\\wmo\\KhazModan\\Cities\\Ironforge\\ironforge.wmo"
+
+
+def test_magma_seams_mended(game_data: GameData) -> None:
+    """Ironforge's lava ring keeps u modulo 10: the seam cells' corners move by whole repeats, so no cell
+    squeezes repeats into a band of stripes and every corner keeps its texel."""
+    wmo = read_wmo(game_data.read(IRONFORGE))
+    liquid = parse_liquid(wmo.groups[33])
+    assert liquid is not None and liquid.vertex_data is not None
+    raw = np.ascontiguousarray(liquid.vertex_data).view("<i2").astype(np.float64) / 256.0
+    _positions, _triangles, uv = liquid.surface_with_uv()
+    rows, columns = np.nonzero(liquid.drawn)
+    before = np.stack([raw[rows + dr, columns + dc] for dr, dc in ((0, 0), (0, 1), (1, 0), (1, 1))], 1)
+    after = uv.reshape(-1, 4, 2).astype(np.float64)
+    assert np.ptp(before, axis=1).max() > 9  # the data's seam
+    assert np.ptp(after, axis=1).max() < 2
+    moved = after - before
+    assert np.allclose(moved, np.round(moved), atol=1e-3)
+    assert int((np.abs(moved) > 1e-3).any(axis=(1, 2)).sum()) == 6  # only the seam's cells
