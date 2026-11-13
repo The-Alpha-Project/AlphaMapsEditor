@@ -49,6 +49,7 @@ class Node:
     rotation: Track | None
     scale: Track | None
     attachment_id: int = -1  # attachments: the id the client links items to
+    geoset: int = -1  # bones: the geoset whose visibility hides the bone's subtree (-1: none)
 
 
 def read_nodes(model: MdxModel) -> list[Node]:
@@ -58,7 +59,8 @@ def read_nodes(model: MdxModel) -> list[Node]:
     offset = 4
     for _ in range(_count(raw)):
         node, size = _node(raw, offset, "bone", pivots)
-        nodes.append(node)
+        geoset = struct.unpack_from("<i", raw, offset + size)[0]
+        nodes.append(replace(node, geoset=int(geoset)))
         offset += size + 8
     raw = model.chunks.get("HELP", b"")
     offset = 4

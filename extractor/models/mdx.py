@@ -71,8 +71,9 @@ from libs.gltf.builder import (
     Wrap,
 )
 from libs.mdx.bones import vertex_pivots
-from libs.mdx.model import MdxError, MdxGeoset, MdxLayer, MdxModel
-from libs.mdx.nodes import read_nodes
+from libs.mdx.geoset_tracks import GeosetTracks, read_geoset_tracks
+from libs.mdx.model import GeosetAnimation, MdxError, MdxGeoset, MdxLayer, MdxModel
+from libs.mdx.nodes import Node, read_nodes
 from libs.mdx.particles import SPLINE, ParticleEmitter, read_emitters
 from libs.mdx.texture_animations import read_texture_animations
 from libs.mdx.tracks import Track, global_sequences, sequences
@@ -157,20 +158,14 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     builder = GltfBuilder()
     materials = _Materials(builder, model, links, warnings)
     visibility = {animation.geoset: animation for animation in model.geoset_animations}
+    try:
+        geoset_tracks = read_geoset_tracks(model)
+    except MdxError as error:
+        warnings.append(f"geoset animations: {error}")
+        geoset_tracks = {}
     nodes = []
     for index, geoset in enumerate(model.geosets):
-        animation = visibility.get(index)
-        alpha = animation.alpha if animation else 1.0
-        animated = bool(animation and animation.animated)
-        extras: dict[str, object] = {
-            "geoset": index,
-            "material": geoset.material,
-            "selection_group": geoset.selection_group,
-            "alpha": alpha,
-            "alpha_animated": animated,
-            "hidden": alpha == 0.0 and not animated,
-            "matrix_groups": _matrix_groups(geoset),
-        }
+        extras = _geoset_extras(index, geoset, visibility.get(index), geoset_tracks.get(index))
         mesh = None
         if len(geoset.indices) and model.materials[geoset.material].layers:
             mesh = builder.add_mesh(
@@ -183,32 +178,42 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     emitters = _emitters(model, links, warnings)
     if emitters:
         extras["emitters"] = emitters
+    extras.update(_animation_extras(model, warnings))
+    return builder.build([root], extras=extras), warnings
+
+
+def _geoset_extras(
+    index: int, geoset: MdxGeoset, animation: GeosetAnimation | None, tracks: GeosetTracks | None
+) -> dict[str, object]:
+    alpha = animation.alpha if animation else 1.0
+    animated = bool(animation and animation.animated)
+    extras: dict[str, object] = {
+        "geoset": index,
+        "material": geoset.material,
+        "selection_group": geoset.selection_group,
+        "alpha": alpha,
+        "alpha_animated": animated,
+        "hidden": alpha == 0.0 and not animated,
+        "matrix_groups": _matrix_groups(geoset),
+        "color": [round(value, 4) for value in animation.color] if animation else [1.0, 1.0, 1.0],
+    }
+    if tracks is not None and tracks.alpha is not None:
+        extras["alpha_track"] = _track_extras(tracks.alpha)
+    if tracks is not None and tracks.color is not None:
+        extras["color_track"] = _track_extras(tracks.color)
+    return extras
+
+
+def _animation_extras(model: MdxModel, warnings: list[str]) -> dict[str, object]:
+    """The model's nodes, sequences, global sequences and texture animations, for posing and play."""
+    extras: dict[str, object] = {}
     try:
         model_nodes = read_nodes(model)
     except MdxError as error:
         warnings.append(f"nodes: {error}")
         model_nodes = []
     if model_nodes:
-        extras["nodes"] = [
-            {
-                "id": node.object_id,
-                "kind": node.kind,
-                "parent": node.parent,
-                "flags": node.flags,
-                "pivot": [round(value, 5) for value in node.pivot],
-                "attachment": node.attachment_id,
-                **{
-                    name: _track_extras(track)
-                    for name, track in (
-                        ("translation", node.translation),
-                        ("rotation", node.rotation),
-                        ("scale", node.scale),
-                    )
-                    if track is not None
-                },
-            }
-            for node in model_nodes
-        ]
+        extras["nodes"] = [_node_extras(node) for node in model_nodes]
     try:
         animations = read_texture_animations(model)
         extras["sequences"] = [[sequence.name, sequence.start, sequence.end] for sequence in sequences(model)]
@@ -218,18 +223,30 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
         animations = []
     if animations:
         extras["texture_animations"] = [
-            {
-                name: _track_extras(track)
-                for name, track in (
-                    ("translation", animation.translation),
-                    ("rotation", animation.rotation),
-                    ("scale", animation.scale),
-                )
-                if track is not None
-            }
+            _transform_tracks(animation.translation, animation.rotation, animation.scale)
             for animation in animations
         ]
-    return builder.build([root], extras=extras), warnings
+    return extras
+
+
+def _node_extras(node: Node) -> dict[str, object]:
+    return {
+        "id": node.object_id,
+        "kind": node.kind,
+        "parent": node.parent,
+        "flags": node.flags,
+        "pivot": [round(value, 5) for value in node.pivot],
+        "attachment": node.attachment_id,
+        "geoset": node.geoset,
+        **_transform_tracks(node.translation, node.rotation, node.scale),
+    }
+
+
+def _transform_tracks(
+    translation: Track | None, rotation: Track | None, scale: Track | None
+) -> dict[str, object]:
+    named = (("translation", translation), ("rotation", rotation), ("scale", scale))
+    return {name: _track_extras(track) for name, track in named if track is not None}
 
 
 def _primitives(

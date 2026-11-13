@@ -28,7 +28,8 @@
 
 import { DOODAD_FLOATS, MESH_FIELDS } from '../models/mesh_table.js';
 import { sizeClass } from '../models/texture_sizes.js';
-import { animated, attachmentMatrices, groupMatrices, nodePose, posedPivot, posePoints } from '../mdx/mdx_pose.js';
+import { animated, attachmentMatrices, geosetStill, groupMatrices, nodePose, posedPivot, posePoints }
+  from '../mdx/mdx_pose.js';
 import { stillClock } from '../mdx/mdx_tracks.js';
 
 const JOBS = {
@@ -161,8 +162,26 @@ async function loadModel({ url }) {
   const base = new URL(url, self.location.href);
   const lightmaps = [];
   const groups = [];   // {node, lightmap, primitives}
+  const scene = json.scenes[json.scene || 0];
+  const sceneExtras = scene.extras || {};
+  // MDX: the frozen pose (mdx/mdx_pose.js), the start of the Stand sequence (else of the first), posed here so
+  // the tracks never reach the page: each geoset's alpha and colour at that moment (alpha 0 hides it and its
+  // bones), the merged arrays posed before packing, attachment points and emitter positions in the meta.
+  const mdxNodes = sceneExtras.nodes || [];
+  const clock = stillClock({ sequences: sceneExtras.sequences, globalSequences: sceneExtras.global_sequences });
+  const hiddenGeosets = new Set();
+  for (const node of json.nodes || []) {
+    const extras = node.extras;
+    if (!extras || extras.geoset === undefined || (extras.alpha_track === undefined && extras.color_track === undefined
+      && extras.alpha === undefined)) continue;
+    const still = geosetStill(extras, clock);
+    extras.still_alpha = still.alpha;
+    extras.still_color = still.color;
+    if (Math.trunc(still.alpha * 255) <= 0) hiddenGeosets.add(extras.geoset);
+  }
   (json.nodes || []).forEach((node, index) => {
-    if (node.mesh === undefined || (node.extras && node.extras.hidden)) return;
+    if (node.mesh === undefined || (node.extras && (node.extras.hidden
+      || (node.extras.geoset !== undefined && hiddenGeosets.has(node.extras.geoset))))) return;
     const byKey = new Map();
     for (const primitive of json.meshes[node.mesh].primitives) {
       const extras = primitive.extras || {};
@@ -180,19 +199,12 @@ async function loadModel({ url }) {
     }
     groups.push(...byKey.values());
   });
-  const scene = json.scenes[json.scene || 0];
-  const sceneExtras = scene.extras || {};
-  // MDX: the frozen pose (mdx/mdx_pose.js), the start of the Stand sequence (else of the first), posed here so
-  // the tracks never reach the page: the merged arrays are posed before packing, attachment points and
-  // emitter positions go in the meta.
-  const mdxNodes = sceneExtras.nodes || [];
-  const clock = stillClock({ sequences: sceneExtras.sequences, globalSequences: sceneExtras.global_sequences });
-  const pose = mdxNodes.length > 0 ? nodePose(mdxNodes, clock) : null;
+  const pose = mdxNodes.length > 0 ? nodePose(mdxNodes, clock, hiddenGeosets) : null;
   const poser = pose !== null && animated(mdxNodes) ? (node, arrays) => {
     const matrixGroups = ((json.nodes[node] || {}).extras || {}).matrix_groups;
     if (!matrixGroups || matrixGroups.length === 0 || !arrays._GROUP) return false;
     const matrices = groupMatrices(pose, matrixGroups);
-    posePoints(arrays.POSITION, 3, arrays._GROUP, matrices);
+    posePoints(arrays.POSITION, 3, arrays._GROUP, matrices, false, arrays._PIVOT);
     if (arrays.NORMAL) posePoints(arrays.NORMAL, 3, arrays._GROUP, matrices, true);
     if (arrays._PIVOT) posePoints(arrays._PIVOT, 4, arrays._GROUP, matrices);
     return true;

@@ -4,7 +4,9 @@
 // (extractor/models/mdx.py). One owner for posing; plain arrays, no three.js, so the loader worker
 // poses each model off the main thread (workers/loader_worker.js) and the tracks never reach the page.
 //
-//   const pose = nodePose(nodes, clock)          Map(object id -> 16 numbers, column-major), glTF axes
+//   const pose = nodePose(nodes, clock, hidden)  Map(object id -> 16 numbers, column-major), glTF axes;
+//                                                hidden: the geosets hidden at the clock (geosetStill)
+//   const { alpha, color } = geosetStill(extras, clock)    a geoset's alpha and colour at the clock
 //   const groups = groupMatrices(pose, matrixGroups)    per matrix group (bone object ids) a matrix
 //   posePoints(array, width, vertexGroups, groups, direction)   in place: positions (width 3), pivots
 //                                                                (width 4) or normals (direction true)
@@ -17,9 +19,14 @@
 //           starts from the identity
 //   vertex  the average of its matrix group's bone matrices, element by element (BuildPrimBone)
 //   item    attached at its attachment node's matrix before the final T(-pivot) (PlaceModelObject)
-// Not done here: billboarded bones (the material turns those vertices to the camera,
-// mdx/mdx_material.js), the flags that drop a parent's translation, rotation or scale, and bone
-// visibility tracks.
+//   geoset  alpha and colour from its tracks, else the static values, clamped to 0..1; alpha 0 hides it
+//           and the bones of that geoset (with their subtree) are not placed: they keep the bind pose
+//           here, where the client keeps their last matrices (Anim/Transform.cpp: CalcGeosetColor,
+//           CAnimBoneObj::IsVisible; Anim.cpp: PrepareObjectHierarchyViews)
+//   billboard  a billboarded bone's rotation is replaced by one facing the camera, so its vertices keep their
+//           bind-pose offset around the posed pivot (posePoints with billboard pivots), and the material turns
+//           them (mdx/mdx_material.js)
+// Not done here: the flags that drop a parent's translation, rotation or scale.
 //
 // Axes: the GLB is in glTF axes, (x, y, z)_gltf = (-y, z, -x)_model. A pivot or translation turns the same
 // way; a quaternion's vector part too; a scale's components follow the axes: (sy, sz, sx).
@@ -28,13 +35,20 @@ import { evaluateTrack } from './mdx_tracks.js';
 
 const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-export function nodePose(nodes, clock) {
+export function nodePose(nodes, clock, hidden = null) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const pose = new Map();
+  const unplaced = new Set();   // bones of hidden geosets and everything below them
   const place = (node, depth) => {
     if (pose.has(node.id)) return pose.get(node.id);
     const parent = byId.get(node.parent);
     const parentMatrix = parent !== undefined && parent !== node && depth < 256 ? place(parent, depth + 1) : IDENTITY;
+    if ((parent !== undefined && unplaced.has(parent.id))
+      || (hidden !== null && node.kind === 'bone' && node.geoset >= 0 && hidden.has(node.geoset))) {
+      unplaced.add(node.id);
+      pose.set(node.id, [...IDENTITY]);
+      return pose.get(node.id);
+    }
     const p = toGltf(node.pivot);
     const t = node.translation ? toGltf(evaluateTrack(withWidth(node.translation, 3), clock, [0, 0, 0])) : [0, 0, 0];
     const [qx, qy, qz, qw] = node.rotation ? evaluateTrack(withWidth(node.rotation, 4), clock, [0, 0, 0, 1])
@@ -56,6 +70,15 @@ export function nodePose(nodes, clock) {
   return pose;
 }
 
+export function geosetStill(extras, clock) {
+  const clamp = (value) => Math.min(Math.max(value, 0), 1);
+  let alpha = extras.alpha === undefined ? 1 : extras.alpha;
+  let color = extras.color || [1, 1, 1];
+  if (extras.alpha_track) alpha = evaluateTrack(withWidth(extras.alpha_track, 1), clock, [alpha])[0];
+  if (extras.color_track) color = evaluateTrack(withWidth(extras.color_track, 3), clock, color);
+  return { alpha: clamp(alpha), color: color.map(clamp) };
+}
+
 export function groupMatrices(pose, matrixGroups) {
   return matrixGroups.map((bones) => {
     const sum = new Array(16).fill(0);
@@ -71,10 +94,21 @@ export function groupMatrices(pose, matrixGroups) {
 }
 
 // In place: each vertex's first three components moved by its group's matrix (a direction only turned and
-// normalised); any further components (a pivot's w) stay.
-export function posePoints(array, width, vertexGroups, groups, direction = false) {
+// normalised); any further components (a pivot's w) stay. billboard: the bind-pose pivots (4 per vertex):
+// a vertex with one (w > 0.5) keeps its offset from it around the posed pivot instead.
+export function posePoints(array, width, vertexGroups, groups, direction = false, billboard = null) {
   const count = array.length / width;
   for (let v = 0; v < count; v += 1) {
+    if (billboard !== null && billboard[v * 4 + 3] > 0.5 && !direction) {
+      const m = groups[vertexGroups[v]] || IDENTITY;
+      const px = billboard[v * 4]; const py = billboard[v * 4 + 1]; const pz = billboard[v * 4 + 2];
+      const i = v * width;
+      const ox = array[i] - px; const oy = array[i + 1] - py; const oz = array[i + 2] - pz;
+      array[i] = m[0] * px + m[4] * py + m[8] * pz + m[12] + ox;
+      array[i + 1] = m[1] * px + m[5] * py + m[9] * pz + m[13] + oy;
+      array[i + 2] = m[2] * px + m[6] * py + m[10] * pz + m[14] + oz;
+      continue;
+    }
     const m = groups[vertexGroups[v]] || IDENTITY;
     const i = v * width;
     const x = array[i];

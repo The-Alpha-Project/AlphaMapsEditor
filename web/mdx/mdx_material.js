@@ -128,7 +128,9 @@ export function blendOf(gltf) {
 // shared: SceneUniforms.uniforms; wmoLight: WmoLightUniforms (its work light); gltf: the GLB's material;
 // map: a ModelTextures entry or null; billboard: the geometry has per-vertex pivots;
 // uv: the layer's texture transform [a, b, c, d, e, f] (mdx/mdx_tracks.js textureMatrix), identity by default.
-export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false, uv = [1, 0, 0, 0, 1, 0]) {
+// tint: the geoset's colour and alpha [r, g, b, a] (GEOA at the frozen pose), multiplying the layer's colour.
+export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false, uv = [1, 0, 0, 0, 1, 0],
+  tint = null) {
   const blend = blendOf(gltf);
   const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
   const defines = {};
@@ -138,7 +140,8 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false
   if (blend === 'add' || blend === 'add_alpha') defines.ADDITIVE = '';
   if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
   if (billboard) defines.BILLBOARD = '';
-  const color = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
+  const base = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
+  const color = tint === null ? base : base.map((value, index) => value * tint[index]);
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX,

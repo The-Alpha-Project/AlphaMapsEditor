@@ -59,7 +59,10 @@ export class MdxModel {
       // A geoset's later layers draw over its earlier ones (the material's extras.layer).
       const gltf = this.meta.materials[fields.material];
       const layer = (gltf.extras && gltf.extras.layer) || 0;
-      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0), renderOrder: layer });
+      const nodeExtras = (this.meta.nodes[fields.node] || {}).extras || {};
+      const tint = nodeExtras.still_color !== undefined
+        ? [...nodeExtras.still_color, nodeExtras.still_alpha] : null;
+      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0, tint), renderOrder: layer });
       if (performance.now() >= deadline) break;
     }
     if (this.pending.length > 0) return false;
@@ -103,9 +106,10 @@ export class MdxModel {
     return this.geosets.has(extras.selection_group || 0);
   }
 
-  // billboard: the part has per-vertex pivots (GLB _PIVOT) and turns to face the camera.
-  material(index, billboard = false) {
-    const key = billboard ? `${index}|billboard` : `${index}`;
+  // billboard: the part has per-vertex pivots (GLB _PIVOT) and turns to face the camera; tint: the geoset's
+  // colour and alpha at the frozen pose [r, g, b, a] (GEOA, posed by the loader worker), or null.
+  material(index, billboard = false, tint = null) {
+    const key = `${index}|${billboard ? 'billboard' : ''}|${tint === null ? '' : tint.map((v) => v.toFixed(3)).join(',')}`;
     let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[index];
@@ -123,7 +127,7 @@ export class MdxModel {
     // A texture animation (TXAN): its transform at the still pose, the start of the Stand sequence.
     const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
     const uv = animation ? textureMatrix(animation, stillClock(this.meta)) : undefined;
-    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv);
+    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint);
     this.materials.set(key, material);
     return material;
   }
