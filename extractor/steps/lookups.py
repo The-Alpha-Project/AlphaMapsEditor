@@ -14,7 +14,8 @@ Output under cache/lookups/v<VERSION>/:
                                the bind-pose attachment points (glTF axes) of every
                                creature model, and per humanoid the helmet and shoulder
                                models it wears ("equipment", extractor/items.py)
-    gameobject_displays.json   GameObjectDisplayInfo id -> model GLB
+    gameobject_displays.json   GameObjectDisplayInfo id -> model GLB, and effect_only when the
+                               model has no geometry to draw (particle emitters, ribbons)
     item_displays.json         ItemDisplayInfo id -> weapon or shield models and textures,
                                for the weapons the server gives NPCs
     creature_model_data.json   CreatureModelData, the one table alpha_dbc lacks
@@ -68,7 +69,8 @@ from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 
 STEP = "lookups"
-VERSION = 3  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays
+VERSION = 4  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays;
+# 4: effect-only game object models
 DBC = "DBFilesClient\\{}.dbc"
 BAKED_DIR = "textures\\BakedNpcTextures\\"
 OUTPUTS = (
@@ -141,6 +143,7 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
         gameobjects[str(go.id)] = {
             "model": model_relative(source) if exists else None,
             "source": go.model_path,
+            "effect_only": exists and source.lower().endswith(".mdx") and not _has_geometry(game, source),
         }
     model_rows = {str(row.id): _model_data(row) for row in model_data.values()}
     documents: dict[str, object] = {
@@ -245,6 +248,15 @@ def model_attachments(
             for point, position in zip(points, positions, strict=True)
         }
     return found
+
+
+def _has_geometry(game: GameData, source: str) -> bool:
+    """Whether an MDX model draws any triangles (some are only particle emitters or ribbons)."""
+    try:
+        model = read_mdx(game.read(source))
+    except MdxError:
+        return True  # unreadable: the models step reports it; keep its marker
+    return any(len(geoset.indices) and model.materials[geoset.material].layers for geoset in model.geosets)
 
 
 def item_displays(items: ItemComponents) -> dict[str, object]:

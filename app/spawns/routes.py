@@ -13,12 +13,15 @@ GET /api/spawns/<map>/<row>_<col>
      "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
                                   equipment: [{attachment, model, texture}],
                                   attachments: {id: [x, y, z]}}},
-     "gameobject_displays": {id: {model, wmo}}}
+     "gameobject_displays": {id: {model, wmo, effect_only}}}
 
 Positions and rotations are in world axes (x north, y west, z up); paths are
 relative to /cache/. Ignored spawns are included with ignored = true: the page
 decides whether to show them (spawns.show_ignored). A display the lookups do not
-know comes back with model null, so the page shows a marker.
+know comes back with model null, so the page shows a marker. effect_only says
+the client draws nothing for the display: display 0 (no model at all, e.g. a
+trap) or a model of particle emitters and ribbons only; the page hides those
+markers unless render.show_effect_markers is on.
 """
 
 from typing import Any
@@ -79,7 +82,7 @@ def tile_document(
         "gameobjects": [_gameobject(go) for go in gameobjects],
         "creature_displays": {str(key): _creature_display(value) for key, value in creature_displays.items()},
         "gameobject_displays": {
-            str(key): _gameobject_display(value) for key, value in gameobject_displays.items()
+            str(key): _gameobject_display(key, value) for key, value in gameobject_displays.items()
         },
     }
 
@@ -168,7 +171,7 @@ def _creature_display(display: CreatureDisplay | None) -> dict[str, Any]:
     }
 
 
-def _gameobject_display(display: GameObjectDisplay | None) -> dict[str, Any]:
+def _gameobject_display(display_id: int, display: GameObjectDisplay | None) -> dict[str, Any]:
     if display is None:
-        return {"model": None, "wmo": False}
-    return {"model": display.model, "wmo": display.wmo}
+        return {"model": None, "wmo": False, "effect_only": display_id == 0}
+    return {"model": display.model, "wmo": display.wmo, "effect_only": display.effect_only}

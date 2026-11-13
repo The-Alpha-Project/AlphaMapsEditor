@@ -12,6 +12,8 @@
 //   spawns.show_ignored          also show ignored spawns (content 0.5.3 does not have), dimmed
 //   spawns.ignored_brightness    how dim
 //   spawns.marker_size           marker height scale, yards
+//   render.show_effect_markers   also mark game objects the client draws nothing for (display 0,
+//                                or a model of particle emitters and ribbons only); off by default
 //   streaming.concurrency_models simultaneous model fetches
 //
 // Placement, as the client: an NPC turned by its orientation around the up
@@ -123,14 +125,15 @@ export class SpawnStreamer {
     const position = worldToThree(x, y, z, new Vector3());
     const display = spawn.display === null ? undefined : this.spawns.gameobjectDisplays.get(spawn.display);
     let instance = null;
-    if (display !== undefined && display.model !== null && !display.wmo) {
+    const effect = display !== undefined && display.effect_only === true;
+    if (display !== undefined && display.model !== null && !display.wmo && !effect) {
       // World axes to three.js axes, as positions: (x, y, z) -> (-y, z, -x); w stays.
       const [qx, qy, qz, qw] = spawn.rotation;
       const rotation = new Quaternion(-qy, qz, -qx, qw).normalize();
       const matrix = new Matrix4().compose(position, rotation, new Vector3().setScalar(spawn.scale));
       instance = this.addInstance(`g${id}`, this.modelVariant(display.model), 'gameobject', spawn, matrix);
     }
-    this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance });
+    this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect });
   }
 
   // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling).
@@ -214,10 +217,12 @@ export class SpawnStreamer {
     const dim = this.settings.value('spawns.ignored_brightness');
     const shows = { creature: [this.showsType('creature', false), this.showsType('creature', true)],
       gameobject: [this.showsType('gameobject', false), this.showsType('gameobject', true)] };
+    const effects = this.settings.value('render.show_effect_markers') === true;
     const chosen = [];
     for (const cell of this.cellsNear(reach)) {
       for (const entry of cell) {
         if (!shows[entry.type][entry.ignored ? 1 : 0]) continue;
+        if (entry.effect && !effects) continue;
         if (entry.instance !== null && entry.instance.drawn) continue;
         if (entry.position.distanceTo(this.eyeThree) > reach) continue;
         chosen.push(entry);

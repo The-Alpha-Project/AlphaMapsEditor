@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from libs.mdx.attachments import read_attachments
-from libs.mdx.bones import billboard_pivots, read_bones
+from libs.mdx.bones import read_bones, vertex_pivots
 from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 
@@ -60,10 +60,20 @@ def test_geoset_animations_name_existing_geosets(game_data: GameData) -> None:
 def test_lamppost_glow_is_a_billboard(game_data: GameData) -> None:
     """Elwynn's lamp post: the glow quad (geoset 3) hangs on the billboarded bone Plane03."""
     model = read_mdx(game_data.read("World\\Azeroth\\Elwynn\\PassiveDoodads\\LampPost\\LampPost.mdx"))
-    bones = read_bones(model)
-    assert [(bone.name, bone.flags & 0x08) for bone in bones][-1] == ("Plane03", 0x08)
-    pivots = billboard_pivots(model)
-    assert list(pivots) == [3]
+    assert [(bone.name, bone.flags & 0x08) for bone in read_bones(model)][-1] == ("Plane03", 0x08)
+    assert [vertex_pivots(model, index) is not None for index in range(4)] == [False, False, False, True]
+    pivots = vertex_pivots(model, 3)
+    assert pivots is not None and pivots[:, 3].all() and len({tuple(row) for row in pivots}) == 1
+
+
+def test_candelabra_flames_turn_around_their_own_pivots(game_data: GameData) -> None:
+    """Three flames in one geoset, each on its own billboarded bone: three pivots, not one."""
+    name = "World\\Generic\\Human\\Passive Doodads\\Candelabras\\GeneralCandelabra01.mdx"
+    model = read_mdx(game_data.read(name))
+    assert vertex_pivots(model, 0) is None  # the candelabra itself
+    pivots = vertex_pivots(model, 1)
+    assert pivots is not None and pivots[:, 3].all()
+    assert len({tuple(row[:3]) for row in pivots}) == 3
 
 
 def test_human_attachment_points(game_data: GameData) -> None:

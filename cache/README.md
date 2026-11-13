@@ -22,7 +22,7 @@ cache/
 ├── minimap/v1/
 │   ├── maps.json                koordinatöversättning och varje kartas tiles
 │   └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
-├── models/v6/
+├── models/v7/
 │   ├── index.json               alla modeller: sökväg → typ, källnamn och varningar
 │   ├── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
 │   └── <sökväg>.lightmaps/      a WMO's light maps, <group>_<n>.png, next to its GLB
@@ -31,7 +31,7 @@ cache/
 ├── wmo_minimaps/v1/             index.json och <wmo-sökväg>/<grupp>.png, en bild per WMO-grupp
 ├── lights/v1/                   <karta>.json: ljus och dimma över dygnet, och maps.json
 ├── wdl/v1/                      <karta>/<rad>_<kol>.glb (terräng på långt håll) och tiles.json
-├── lookups/v3/                  creature_displays.json (with attachment points and worn items),
+├── lookups/v4/                  creature_displays.json (with attachment points and worn items),
 │                                gameobject_displays.json, item_displays.json,
 │                                creature_model_data.json, warnings.json
 └── liquid/v1/

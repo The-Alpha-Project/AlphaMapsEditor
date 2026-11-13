@@ -8,9 +8,10 @@ Layout of the GLB:
 
     scene root "mdx"
       one node per geoset (extras: geoset, material, selection group,
-      alpha, alpha_animated, hidden; billboard: the pivot a geoset hung on
-      billboarded bones turns around to face the camera, libs/mdx/bones.py)
-        one primitive per layer of the geoset's material (multi-pass)
+      alpha, alpha_animated, hidden)
+        one primitive per layer of the geoset's material (multi-pass); a geoset with
+        vertices on billboarded bones carries _PIVOT (VEC4 float): per vertex the pivot
+        it turns around to face the camera (glTF axes) and 1, or zeros (libs/mdx/bones.py)
     scene extras: name, bounds (glTF axes), and which raw chunks the
     model has (BONE, SEQS, ...) for later steps
 
@@ -40,8 +41,18 @@ import numpy as np
 
 from extractor.models.paths import Links
 from libs.gltf.axes import to_gltf
-from libs.gltf.builder import AlphaMode, GltfBuilder, Image, Material, Primitive, Texture, Wrap
-from libs.mdx.bones import billboard_pivots
+from libs.gltf.builder import (
+    AlphaMode,
+    Component,
+    GltfBuilder,
+    Image,
+    Material,
+    Primitive,
+    Target,
+    Texture,
+    Wrap,
+)
+from libs.mdx.bones import vertex_pivots
 from libs.mdx.model import MdxError, MdxLayer, MdxModel
 
 MASK_CUTOFF = 0.75
@@ -123,11 +134,6 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     builder = GltfBuilder()
     materials = _Materials(builder, model, links, warnings)
     visibility = {animation.geoset: animation for animation in model.geoset_animations}
-    try:
-        billboards = billboard_pivots(model)
-    except MdxError as error:
-        warnings.append(f"bones: {error}")
-        billboards = {}
     nodes = []
     for index, geoset in enumerate(model.geosets):
         animation = visibility.get(index)
@@ -141,23 +147,34 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
             "alpha_animated": animated,
             "hidden": alpha == 0.0 and not animated,
         }
-        if index in billboards:  # turns to face the camera around this point (glTF axes, libs/mdx/bones.py)
-            pivot = to_gltf(np.array([billboards[index]], dtype=np.float64))[0]
-            extras["billboard"] = [round(float(value), 4) for value in pivot]
         mesh = None
         if len(geoset.indices) and model.materials[geoset.material].layers:
             mesh = builder.add_mesh(
-                f"geoset {index}", _primitives(geoset_index=index, model=model, materials=materials)
+                f"geoset {index}",
+                _primitives(geoset_index=index, model=model, materials=materials, builder=builder),
             )
         nodes.append(builder.add_node(f"geoset {index}", mesh=mesh, extras=extras))
     root = builder.add_node("mdx", children=tuple(nodes))
     return builder.build([root], extras=_scene_extras(model)), warnings
 
 
-def _primitives(geoset_index: int, model: MdxModel, materials: _Materials) -> list[Primitive]:
+def _primitives(
+    geoset_index: int, model: MdxModel, materials: _Materials, builder: GltfBuilder
+) -> list[Primitive]:
     geoset = model.geosets[geoset_index]
     positions = to_gltf(geoset.positions.astype(np.float64)).astype(np.float32)
     normals = to_gltf(geoset.normals.astype(np.float64))
+    extra: dict[str, int] = {}
+    try:
+        pivots = vertex_pivots(model, geoset_index)
+    except MdxError as error:
+        materials.warnings.append(f"bones: {error}")
+        pivots = None
+    if pivots is not None:
+        pivots[:, :3] = to_gltf(pivots[:, :3].astype(np.float64))
+        extra["_PIVOT"] = builder.add_accessor(
+            np.ascontiguousarray(pivots, dtype="<f4"), Component.FLOAT, "VEC4", Target.VERTICES
+        )
     primitives = []
     for layer_index, layer in enumerate(model.materials[geoset.material].layers):
         if geoset.uv_sets:
@@ -173,6 +190,7 @@ def _primitives(geoset_index: int, model: MdxModel, materials: _Materials) -> li
                 material=materials.get(geoset.material, layer_index),
                 normals=normals,
                 uv0=uv,
+                extra_attributes=dict(extra),
             )
         )
     return primitives

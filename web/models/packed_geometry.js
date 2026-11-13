@@ -22,6 +22,8 @@ export function packedGeometry(data, row, fields) {
   if (fields.normal >= 0) geometry.setAttribute('normal', new BufferAttribute(view(Float32Array, fields.normal, 3), 3));
   if (fields.uv >= 0) geometry.setAttribute('uv', new BufferAttribute(view(Float32Array, fields.uv, 2), 2));
   if (fields.uv1 >= 0) geometry.setAttribute('uv1', new BufferAttribute(view(Float32Array, fields.uv1, 2), 2));
+  // Billboards (mdx/mdx_material.js): per vertex the pivot it turns around, and 1, or zeros.
+  if (fields.pivot >= 0) geometry.setAttribute('pivot', new BufferAttribute(view(Float32Array, fields.pivot, 4), 4));
   if (fields.mocv >= 0) geometry.setAttribute('mocv', new BufferAttribute(view(Uint8Array, fields.mocv, 4), 4, true));
   const IndexType = fields.wide ? Uint32Array : Uint16Array;
   geometry.setIndex(new BufferAttribute(new IndexType(data.buffer, fields.indexOffset, fields.indices), 1));

@@ -15,9 +15,10 @@
 // plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0); outside, rgb
 // scales the sun's light (1 for doodads, dimmer for ignored spawns: streaming/spawn_streamer.js).
 // Fog as everywhere; additive layers fade to black, so they do not glow in fog.
-// A part on billboarded bones (GLB node extras.billboard, its pivot) is turned
-// to face the camera around that pivot, as the client turns the bone: the
-// model's forward axis toward the camera, its up axis up the screen.
+// Vertices on billboarded bones (the GLB's _PIVOT: per vertex its bone's pivot
+// and 1) turn to face the camera around that pivot, as the client turns the
+// bone: the model's forward axis toward the camera, its up axis up the screen.
+// The other vertices of such a part (pivot.w = 0) stay as they are.
 
 import {
   AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DstColorFactor, FrontSide, GLSL3, Group,
@@ -38,7 +39,9 @@ uniform vec3 uDirect;
 uniform vec3 uLightDirection;
 uniform vec3 uInteriorDirection;
 uniform float uWorkLight;
-uniform vec3 uPivot;
+#ifdef BILLBOARD
+in vec4 pivot;
+#endif
 out vec2 vUv;
 out vec3 vLight;
 out float vDistance;
@@ -49,12 +52,13 @@ void main() {
 #else
   mat4 placed = modelMatrix;
 #endif
-#ifdef BILLBOARD
-  // Model axes (glTF): x is minus the client's y, y up, z minus forward; on screen forward faces the camera.
-  vec3 local = (position - uPivot) * length(placed[0].xyz);
-  vec4 viewPosition = viewMatrix * placed * vec4(uPivot, 1.0) + vec4(-local.x, local.y, -local.z, 0.0);
-#else
   vec4 viewPosition = viewMatrix * placed * vec4(position, 1.0);
+#ifdef BILLBOARD
+  if (pivot.w > 0.5) {
+    // Model axes (glTF): x is minus the client's y, y up, z minus forward; forward faces the camera.
+    vec3 local = (position - pivot.xyz) * length(placed[0].xyz);
+    viewPosition = viewMatrix * placed * vec4(pivot.xyz, 1.0) + vec4(-local.x, local.y, -local.z, 0.0);
+  }
 #endif
   gl_Position = projectionMatrix * viewPosition;
   vDistance = length(viewPosition.xyz);
@@ -118,8 +122,8 @@ export function blendOf(gltf) {
 }
 
 // shared: SceneUniforms.uniforms; wmoLight: WmoLightUniforms (its work light); gltf: the GLB's material;
-// map: a ModelTextures entry or null; billboard: the part's pivot [x, y, z] (glTF axes) or null.
-export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = null) {
+// map: a ModelTextures entry or null; billboard: the geometry has per-vertex pivots.
+export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false) {
   const blend = blendOf(gltf);
   const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
   const defines = {};
@@ -128,7 +132,7 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = null)
   if (blend === 'mask') defines.ALPHA_TEST = '';
   if (blend === 'add' || blend === 'add_alpha') defines.ADDITIVE = '';
   if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
-  if (billboard !== null) defines.BILLBOARD = '';
+  if (billboard) defines.BILLBOARD = '';
   const color = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -149,7 +153,6 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = null)
       uMap: map ? map.map : { value: null },
       uMapLayer: map ? map.layer : { value: 0 },
       uColor: { value: new Vector4(...color) },
-      uPivot: { value: new Vector3(...(billboard || [0, 0, 0])) },
     },
   });
   applyBlend(material, blend);
@@ -181,6 +184,8 @@ export function mdxProgramVariants(shared, wmoLight) {
   geometry.setAttribute('normal', new BufferAttribute(new Float32Array(9), 3));
   geometry.setAttribute('uv', new BufferAttribute(new Float32Array(6), 2));
   geometry.setAttribute('instanceLight', new InstancedBufferAttribute(new Float32Array(4), 4));
+  const billboardGeometry = geometry.clone();   // the attributes must match: they are part of the program key
+  billboardGeometry.setAttribute('pivot', new BufferAttribute(new Float32Array(12), 4));
   const map = { map: { value: null }, layer: { value: 0 } };   // stands in for a ModelTextures entry
   const group = new Group();
   const materials = [];
@@ -188,13 +193,13 @@ export function mdxProgramVariants(shared, wmoLight) {
   for (const texture of [map, null]) {
     for (const blend of MDX_BLENDS) {
       for (const doubleSided of [false, true]) {
-        for (const unlit of [false, true]) combinations.push({ texture, blend, doubleSided, unlit, billboard: null });
+        for (const unlit of [false, true]) combinations.push({ texture, blend, doubleSided, unlit, billboard: false });
       }
     }
   }
   for (const blend of MDX_BLENDS) {   // billboards: textured only
     for (const doubleSided of [false, true]) {
-      for (const unlit of [false, true]) combinations.push({ texture: map, blend, doubleSided, unlit, billboard: [0, 0, 0] });
+      for (const unlit of [false, true]) combinations.push({ texture: map, blend, doubleSided, unlit, billboard: true });
     }
   }
   for (const { texture, blend, doubleSided, unlit, billboard } of combinations) {
@@ -206,7 +211,7 @@ export function mdxProgramVariants(shared, wmoLight) {
     };
     const material = createMdxMaterial(shared, wmoLight, gltf, texture, billboard);
     materials.push(material);
-    group.add(new InstancedMesh(geometry, material, 1));
+    group.add(new InstancedMesh(billboard ? billboardGeometry : geometry, material, 1));
   }
   return { group, materials };
 }

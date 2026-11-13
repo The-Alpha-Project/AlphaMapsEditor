@@ -46,8 +46,7 @@ export class MdxModel {
       // A geoset's later layers draw over its earlier ones (the material's extras.layer).
       const gltf = this.meta.materials[fields.material];
       const layer = (gltf.extras && gltf.extras.layer) || 0;
-      const billboard = (this.meta.nodes[fields.node].extras || {}).billboard || null;
-      this.parts.push({ geometry, material: this.material(fields.material, billboard), renderOrder: layer });
+      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0), renderOrder: layer });
       if (performance.now() >= deadline) break;
     }
     if (this.pending.length > 0) return false;
@@ -65,9 +64,9 @@ export class MdxModel {
     return this.geosets.has(extras.selection_group || 0);
   }
 
-  // billboard: the part's pivot (GLB node extras), or null; a billboarded part gets its own material.
-  material(index, billboard = null) {
-    const key = billboard === null ? `${index}` : `${index}|${billboard.join(',')}`;
+  // billboard: the part has per-vertex pivots (GLB _PIVOT) and turns to face the camera.
+  material(index, billboard = false) {
+    const key = billboard ? `${index}|billboard` : `${index}`;
     let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[index];

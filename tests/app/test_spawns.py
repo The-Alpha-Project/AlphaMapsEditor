@@ -218,7 +218,11 @@ def test_tile_document_lists_each_display_once(tmp_path: Path) -> None:
     assert document["creature_displays"]["3258"]["geosets"] == [0, 1, 101]
     assert document["gameobjects"][0]["rotation"] == [0.0, 0.0, 0.0, 1.0]
     assert document["gameobjects"][0]["scale"] == 1.24
-    assert document["gameobject_displays"]["199"] == {"model": "models/v5/world/firewood.glb", "wmo": False}
+    assert document["gameobject_displays"]["199"] == {
+        "model": "models/v5/world/firewood.glb",
+        "wmo": False,
+        "effect_only": False,
+    }
     json.dumps(document)  # plain JSON
 
 
@@ -236,3 +240,30 @@ def test_weapons_in_hand_sheathed_and_ranged() -> None:
     assert place_weapons(slots, RANGED_MODE) == [(0, 32), (1, 28), (2, 2)]
     off_hand_sword = (None, sword, None)
     assert place_weapons(off_hand_sword, NORMAL_MODE) == [(1, 2)]  # the alternate link: left hand
+
+
+def test_display_zero_and_effect_models_are_effect_only(tmp_path: Path) -> None:
+    _write_lookups(tmp_path)
+    trap = gameobject_from_row(
+        {
+            "spawn_id": 4,
+            "spawn_entry": 2061,
+            "spawn_positionX": 1.0,
+            "spawn_positionY": 2.0,
+            "spawn_positionZ": 3.0,
+            "spawn_orientation": 0.0,
+            "spawn_rotation0": 0.0,
+            "spawn_rotation1": 0.0,
+            "spawn_rotation2": 0.0,
+            "spawn_rotation3": 0.0,
+            "spawn_state": 1,
+            "ignored": 0,
+            "entry": 2061,
+            "type": 6,
+            "displayId": 0,
+            "name": "Campfire Damage",
+            "size": 1.0,
+        }
+    )
+    document = tile_document(0, 49, 31, [], [trap], LookupOwner(tmp_path))
+    assert document["gameobject_displays"]["0"] == {"model": None, "wmo": False, "effect_only": True}

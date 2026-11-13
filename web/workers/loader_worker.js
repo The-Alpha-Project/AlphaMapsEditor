@@ -106,7 +106,7 @@ async function mipLevels(source, width, height) {
 // --- Models (extractor/models: WMO and MDX GLBs) ---------------------------
 
 const ATTRIBUTE_NAMES = { POSITION: 'position', NORMAL: 'normal', TEXCOORD_0: 'uv', TEXCOORD_1: 'uv1',
-  _MOCV: 'mocv' };
+  _MOCV: 'mocv', _PIVOT: 'pivot' };
 
 // Model GLBs are merged here, off the main thread: per node, the primitives
 // drawn with the same material (and light: interior with its light map, or
@@ -135,7 +135,7 @@ async function loadModel({ url }) {
       }
       const attributes = primitive.attributes;
       const key = [primitive.material, extras.light === 'interior', lightmap, 'TEXCOORD_1' in attributes,
-        '_MOCV' in attributes].join('|');
+        '_MOCV' in attributes, '_PIVOT' in attributes].join('|');
       if (!byKey.has(key)) byKey.set(key, { node: index, lightmap, primitives: [] });
       byKey.get(key).primitives.push(primitive);
     }
@@ -213,6 +213,7 @@ function packMeshes(json, binary, groups) {
       lightmap, vertices,
       position: merged('POSITION'), normal: merged('NORMAL'), uv: merged('TEXCOORD_0'), uv1: merged('TEXCOORD_1'),
       mocv: merged('_MOCV'), indices: indices.length, indexOffset: place(indices), wide: wide ? 1 : 0,
+      pivot: merged('_PIVOT'),
     };
     MESH_FIELDS.forEach((field, column) => { table[row * MESH_FIELDS.length + column] = fields[field]; });
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
