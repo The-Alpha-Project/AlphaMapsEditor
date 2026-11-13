@@ -123,7 +123,7 @@ async function loadModel({ url }) {
   const lightmaps = [];
   const groups = [];   // {node, lightmap, primitives}
   (json.nodes || []).forEach((node, index) => {
-    if (node.mesh === undefined) return;
+    if (node.mesh === undefined || (node.extras && node.extras.hidden)) return;
     const byKey = new Map();
     for (const primitive of json.meshes[node.mesh].primitives) {
       const extras = primitive.extras || {};
@@ -144,11 +144,17 @@ async function loadModel({ url }) {
   const packed = packMeshes(json, binary, groups);
   const scene = json.scenes[json.scene || 0];
   const sceneExtras = scene.extras || {};
+  const doodads = packDoodads(sceneExtras.doodads || []);
   const meta = {
     nodes: (json.nodes || []).map((node) => ({ name: node.name, children: node.children, extras: node.extras,
       translation: node.translation, rotation: node.rotation, scale: node.scale })),
     roots: scene.nodes,
     ambient: sceneExtras.ambient || null,
+    radius: sceneExtras.radius || 0,
+    boundsMin: sceneExtras.bounds_min || null,
+    boundsMax: sceneExtras.bounds_max || null,
+    doodadSets: sceneExtras.doodad_sets || [],
+    doodadModels: doodads.models,
     materials: json.materials || [],
     textures: (json.textures || []).map((texture) => {
       const sampler = texture.sampler === undefined ? {} : json.samplers[texture.sampler];
@@ -158,9 +164,30 @@ async function loadModel({ url }) {
     lightmaps,
   };
   return {
-    result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta) },
-    transfer: [packed.buffer, packed.table.buffer, packed.bounds.buffer],
+    result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta),
+      doodads: doodads.values, doodadModel: doodads.model },
+    transfer: [packed.buffer, packed.table.buffer, packed.bounds.buffer, doodads.values.buffer, doodads.model.buffer],
   };
+}
+
+// translation (3), rotation (4), scale, colour RGBA 0..255 (4): WMO-local, glTF axes.
+const DOODAD_FLOATS = 12;
+
+function packDoodads(doodads) {
+  const models = [];
+  const index = new Map();
+  const values = new Float32Array(doodads.length * DOODAD_FLOATS);
+  const model = new Int32Array(doodads.length);
+  doodads.forEach((doodad, number) => {
+    if (!doodad.exists) {
+      model[number] = -1;
+    } else {
+      if (!index.has(doodad.model)) index.set(doodad.model, models.push(doodad.model) - 1);
+      model[number] = index.get(doodad.model);
+    }
+    values.set([...doodad.translation, ...doodad.rotation, doodad.scale, ...doodad.color], number * DOODAD_FLOATS);
+  });
+  return { models, values, model };
 }
 
 // Merged arrays of every mesh, 4-byte aligned, in one buffer; offsets in bytes, -1 = absent.

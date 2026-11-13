@@ -185,6 +185,8 @@ Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar fi
 
 **Modellerna i cache.** `cache/models/v<n>/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) och WMO:ns ambientfärg ligger i scenens `extras`. En grupp med vätska får en barnnod `liquid` med platta celler och ett enkelt material per typ (vatten, magma, slem), med typen i `extras.liquid`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`.
 
+**Doodads (step 3.4).** Terrain doodads (MDDF, from the tile placements, kept once by `unique_id`) and the doodads of placed WMOs (doodad set 0 and the placement's set, transformed by the WMO) are drawn as one `InstancedMesh` per model part. Light, as the client's static entities (`MapDoodadDef.cpp`, approximated): outside, the sun as on the terrain; inside a WMO, the doodad's MODD colour from the client's fixed interior direction plus half of it as ambient; the work light shows plain texture. All MDX blend modes (alpha test at 0.75, blend, add, add alpha, modulate, modulate 2x). The six materials with a replaceable texture (set per display) are drawn untextured until displays come in 3.5. Distances: `lod.doodad_render_radius` (500) and `lod.doodad_preload_radius` (800).
+
 **WMO light (decided in step 3.3, replacing the 2.6e decision).** As the 0.5.3 client (`WorldClient/MapObjRender.cpp`):
 
 - **Interior or exterior** is decided by `flags & 0x48`: a group with 0x08 or 0x40 is exterior, any other group is interior. *The 2.6e rule (interior = no 0x08) was wrong:* it made 197 exterior groups interior, among them 93 of Stormwind's 313. Fixed in models v4.
@@ -347,7 +349,7 @@ Varje delsteg ska ge något som går att köra och se.
    1. Terräng (fin och WDL), vätska, kamera och streaming med buffringsringarna i Goldshire; terrängshader med lager, alfakartor och skugga; ljus och dimma från `lights.lit` (klart).
    2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka (klart).
    3. WMO buildings with liquid, light maps for interiors (as the client) and the work light (done).
-   4. MDX-doodads (träd, staket), instansierade per modell, dubbletter borttagna via `unique_id`.
+   4. MDX doodads (trees, fences, rocks, WMO furniture), instanced per model, duplicates removed via `unique_id` (done).
    5. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
 
    Uppgifter när steg 3 är klart:
@@ -381,6 +383,12 @@ Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och 
 | 3.3 | ground, fog | 0.94 ms (1 071 fps) | 0.85 ms | 0.70 ms | 147 | 428 185 | 523 MB |
 | 3.3 | ground, work mode | 1.11 ms (903 fps) | 1.03 ms | 0.85 ms | 214 | 471 426 | 523 MB |
 | 3.3 | Stormwind gate, fog | 3.45 ms (291 fps) | 3.34 ms | 0.90 ms | 1 381 | 462 706 | 503 MB |
+| 3.4 | start, fog | 1.07 ms (933 fps) | 1.00 ms | 0.92 ms | 319 | 490 043 | 704 MB |
+| 3.4 | start, work mode | 1.38 ms (724 fps) | 1.31 ms | 1.19 ms | 681 | 578 762 | 704 MB |
+| 3.4 | ground, fog | 1.26 ms (793 fps) | 1.19 ms | 1.13 ms | 373 | 629 758 | 711 MB |
+| 3.4 | ground, work mode | 1.44 ms (695 fps) | 1.36 ms | 1.26 ms | 440 | 672 999 | 711 MB |
+| 3.4 | Stormwind gate, fog | 3.34 ms | 3.24 ms | 1.16 ms | 1 681 | 677 451 | 696 MB |
+| 3.4 | Stormwind trade district, fog | 3.82 ms | 3.73 ms | 1.07 ms | 1 805 | 914 161 | 682 MB |
 
 From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a straight line at 150 yards/s, 160 yards up, from Duskwood's edge over Goldshire into Stormwind, starting outside Stormwind's preload radius, so the city loads during the flight. Reported: median, 99th percentile and worst frame.
 
@@ -389,6 +397,16 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | 3.3, first version | 2.1 km, fog | 0.7 ms | 7.4 ms | 59 ms | 1-3 |
 | 3.3, done | 2.1 km, fog | 0.6 ms | 6.3-7.3 ms | 17-71 ms | 0-1 (one first-draw stall in about half of the runs) |
 | before 3.4, stall fixed | 2.1 km, fog | 0.6-0.7 ms | 5.6-6.3 ms | 12-18 ms | 0 (in 4 of 4 runs) |
+| 3.4, with doodads | 2.1 km, fog | 0.3-0.4 ms | 6.4-6.7 ms | 36-42 ms | 1 (one frame at about 100 yards, outside the frame's own work; see below) |
+
+**Step 3.4 (doodads), what was found on the way.**
+
+- three.js 0.186's `updateMatrixWorld` recurses into every child whatever `matrixWorldAutoUpdate` says; with Stormwind and its doodads that walk cost 10-34 ms per frame. The scene's walk is off (`scene.matrixWorldAutoUpdate = false`); placed objects compute their world matrix once, the sky its own each frame. Stormwind's CPU per frame fell from 5-6 to 3-4 ms.
+- A liquid first coming into view compiled its program mid-flight (88 ms); every program the view uses (WMO, MDX, liquid, the texture pool's flush) is now drawn once at start-up.
+- New geometry is spread over frames by `streaming.first_draw_mb` (live, 4 MB per frame): an object never drawn becomes visible when the frame's budget allows.
+- Texture pool pages written ahead of use are sampled once per frame (`TexturePool.flush`), so ANGLE applies the queued uploads a frame's worth at a time.
+- The doodad plan (which instances are drawn) walks a 64-yard grid near the camera, a slice per frame, and rewrites instance buffers a few models per frame.
+- Left: one frame of 36-42 ms at about 100 yards into the flight in most runs; none of the frame's own steps take that long, so it is outside the frame's work (garbage collection or the browser's compositor). Inside Stormwind, the densest views reach about 25 ms frames during the flight (rendering about 10 ms plus a doodad slice); standing still there costs 3.2-3.7 ms of CPU, below the 8 ms at which merging per material would be proposed.
 
 **The first-draw stall (fixed before 3.4).** What was measured and ruled out, in order:
 

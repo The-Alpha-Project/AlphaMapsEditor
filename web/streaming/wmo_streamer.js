@@ -1,7 +1,7 @@
-// Owner of WMO buildings around the camera: their placements (cache/
-// placements, one file per tile, a WMO listed by every tile it overlaps and
-// kept once by unique_id), their models (one WmoModel per GLB, shared by all
-// its placements) and which instances are drawn. Distances are to the WMO's
+// Owner of WMO buildings around the camera: their instances (from the
+// PlacementStore, kept once by unique_id), their models (one WmoModel per
+// GLB, shared by all its placements) and which instances are drawn. A placed
+// WMO hands its doodads (set 0 and its own set) to the DoodadStreamer. Distances are to the WMO's
 // world box (MODF), so a city as large as Stormwind counts as near when its
 // edge is. Settings (all live):
 //
@@ -19,18 +19,16 @@
 // of meshes of a far city.
 
 import { Frustum, Matrix4 } from 'three';
-import { TILE_SIZE, tileKey, tilesWithin } from '../renderer/coordinates.js';
 import { WmoModel } from '../wmo/wmo_model.js';
 import { LoadQueue } from './load_queue.js';
 
 export class WmoStreamer {
-  constructor({ scene, loader, catalog, map, settings, shared, wmoLight, memory, residency, textures,
-    liquidMaterials }) {
-    Object.assign(this, { scene, loader, catalog, map, settings, shared, wmoLight, memory, residency, textures,
-      liquidMaterials });
-    this.placementQueue = new LoadQueue('placements', 4);
+  constructor({ scene, loader, catalog, settings, shared, wmoLight, memory, residency, textures, liquidMaterials,
+    placements, doodads, firstDraws }) {
+    Object.assign(this, { scene, loader, catalog, settings, shared, wmoLight, memory, residency, textures,
+      liquidMaterials, placements, doodads, firstDraws });
     this.modelQueue = new LoadQueue('wmo', 1);
-    this.tiles = new Map();         // tile key -> 'loading' | 'loaded' | 'failed'
+    this.seenVersion = -1;
     this.instances = new Map();     // unique_id -> {placement, distance, group, model path}
     this.models = new Map();        // path -> {state, model, data, instances: Set, distance, lastUsed}
     this.building = [];             // model records being built, oldest first
@@ -48,8 +46,8 @@ export class WmoStreamer {
 
   // camera: the three.js camera, for culling groups; fogFar: nothing is drawn beyond it (Infinity without fog).
   update(eye, camera, fogFar) {
+    if (this.placements.version !== this.seenVersion) this.addPlacements();
     if (this.needsPlan(eye)) this.plan(eye);
-    this.placementQueue.pump();
     this.modelQueue.pump();
     this.build(this.settings.value('streaming.attach_budget_ms'));
     this.showAndHide(eye, camera, fogFar);
@@ -64,7 +62,6 @@ export class WmoStreamer {
   plan(eye) {
     this.lastPlan = { x: eye.x, y: eye.y, z: eye.z };
     const preload = this.settings.value('lod.wmo_preload_radius');
-    this.requestPlacements(eye, preload);
     const unload = this.settings.value('lod.wmo_unload_radius');
     for (const record of this.models.values()) record.distance = Infinity;
     for (const instance of this.instances.values()) {
@@ -87,32 +84,12 @@ export class WmoStreamer {
     }
   }
 
-  // Placement files of the tiles within the radius (plus a tile: a WMO is listed where its box is).
-  requestPlacements(eye, radius) {
-    const keys = tilesWithin(eye.x, eye.y, radius + TILE_SIZE).map(({ row, col }) => tileKey(row, col))
-      .filter((key) => this.map.placementTiles.has(key));
-    if (this.map.placementGlobal) keys.push('global');
-    for (const key of keys) {
-      if (this.tiles.has(key)) continue;
-      this.tiles.set(key, 'loading');
-      const url = `${this.catalog.base('placements')}/${this.map.key}/${key}.json`;
-      this.placementQueue.enqueue(key, 0, () => this.loader.request('json', { url }).then(
-        (document) => {
-          this.tiles.set(key, 'loaded');
-          for (const placement of document.wmos) this.addPlacement(placement);
-          this.lastPlan = null;
-        },
-        (error) => {
-          this.tiles.set(key, 'failed');
-          throw error;
-        },
-      ));
+  addPlacements() {
+    this.seenVersion = this.placements.version;
+    for (const [id, placement] of this.placements.wmos) {
+      if (!this.instances.has(id)) this.instances.set(id, { placement, path: placement.model, distance: Infinity, group: null });
     }
-  }
-
-  addPlacement(placement) {
-    if (!placement.exists || this.instances.has(placement.unique_id)) return;
-    this.instances.set(placement.unique_id, { placement, path: placement.model, distance: Infinity, group: null });
+    this.lastPlan = null;
   }
 
   want(instance, eye) {
@@ -194,6 +171,8 @@ export class WmoStreamer {
     instance.parts = parts;
     instance.group.visible = false;
     this.scene.add(instance.group);
+    const placement = instance.placement;
+    this.doodads.addWmoDoodads(placement.unique_id, group.matrixWorld, instance.record.model.doodads(placement.doodad_set));
   }
 
   showAndHide(eye, camera, fogFar) {
@@ -212,7 +191,8 @@ export class WmoStreamer {
       for (const part of instance.parts) {
         const sphere = part.sphere;
         part.object.visible = this.frustum.intersectsSphere(sphere)
-          && camera.position.distanceTo(sphere.center) - sphere.radius <= reach;
+          && camera.position.distanceTo(sphere.center) - sphere.radius <= reach
+          && this.firstDraws.allow(part.object, part.bytes);
       }
     }
   }
@@ -220,7 +200,10 @@ export class WmoStreamer {
   // Called by the Residency: the model and all its instances go.
   release(record) {
     for (const instance of record.instances) {
-      if (instance.group !== null) this.scene.remove(instance.group);
+      if (instance.group !== null) {
+        this.scene.remove(instance.group);
+        this.doodads.removeWmoDoodads(instance.placement.unique_id);
+      }
       instance.group = null;
       instance.parts = null;
       instance.building = null;
@@ -241,7 +224,7 @@ export class WmoStreamer {
       building: this.building.length + count('textures') + this.placing.length,
       placements: this.instances.size,
       shown,
-      failed: this.modelQueue.failed + this.placementQueue.failed,
+      failed: this.modelQueue.failed + this.placements.failed,
     };
   }
 }

@@ -1,7 +1,7 @@
 // Owner of the 3D view: the WebGL renderer, the scene and the frame loop.
 // Builds the parts top-down and hands each frame to them in order:
 //
-//   camera -> minimap -> light at the camera -> shared uniforms -> terrain and WMO streaming
+//   camera -> minimap -> light at the camera -> shared uniforms -> terrain, placement, WMO and doodad streaming
 //   -> model textures -> memory budget -> sky -> render -> stats
 //
 // Colour: the client lights and blends in its own (gamma) colour space, and
@@ -12,7 +12,7 @@ import { ColorManagement, LinearSRGBColorSpace, Scene, WebGLRenderer } from 'thr
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
 import { SkyDome } from '../lights/sky_dome.js';
-import { createLiquidMaterials } from '../liquid/liquid_material.js';
+import { createLiquidMaterials, liquidProgramVariants } from '../liquid/liquid_material.js';
 import { ModelTextures } from '../models/model_textures.js';
 import { MinimapView } from '../minimap/minimap_view.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
@@ -22,9 +22,13 @@ import { LoadQueue } from '../streaming/load_queue.js';
 import { Residency } from '../streaming/residency.js';
 import { TerrainStreamer } from '../streaming/terrain_streamer.js';
 import { WmoStreamer } from '../streaming/wmo_streamer.js';
+import { DoodadStreamer } from '../streaming/doodad_streamer.js';
+import { PlacementStore } from '../streaming/placement_store.js';
+import { mdxProgramVariants } from '../mdx/mdx_material.js';
 import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
+import { FirstDrawBudget } from './first_draw_budget.js';
 import { GpuUploader } from './gpu_uploader.js';
 import { CLAMP, REPEAT, TexturePool } from './texture_pool.js';
 import { MapCatalog } from './map_catalog.js';
@@ -59,11 +63,13 @@ export class WorldView {
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
-    // The scene itself never moves. With matrixAutoUpdate on it marks itself changed every frame and
-    // forces the matrix walk into every object, even the placed ones that opt out
-    // (matrixWorldAutoUpdate = false): 10-14 ms per frame once Stormwind was in the scene.
+    // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
+    // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
+    // frame with Stormwind and its doodads in the scene. Everything placed computes its world
+    // matrix once when it is made (tiles, WMO instances, instanced doodads at identity); the one
+    // object that moves, the sky, updates its own (SkyDome.follow).
     this.scene.matrixAutoUpdate = false;
-    this.scene.updateMatrix();
+    this.scene.matrixWorldAutoUpdate = false;
     this.memory = new GpuMemory();
     this.shared = new SceneUniforms();
     this.dayLight = new DayLight();
@@ -85,6 +91,7 @@ export class WorldView {
     ]);
     this.wmoLight = new WmoLightUniforms();
     const liquidMaterials = createLiquidMaterials(this.shared.uniforms);
+    this.liquidMaterials = liquidMaterials;
     const parts = { scene: this.scene, renderer: this.renderer, loader, catalog, map, settings, shared: this.shared, memory: this.memory,
       residency: this.residency, liquidMaterials, pool: this.pool };
     this.streamer = new TerrainStreamer(parts);
@@ -92,18 +99,26 @@ export class WorldView {
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
       pool: this.pool,
     });
-    this.wmos = new WmoStreamer({ ...parts, wmoLight: this.wmoLight, textures: this.modelTextures });
+    this.placements = new PlacementStore({ loader, catalog, map });
+    this.firstDraws = new FirstDrawBudget(settings);
+    const models = { ...parts, wmoLight: this.wmoLight, textures: this.modelTextures, placements: this.placements,
+      firstDraws: this.firstDraws };
+    this.doodads = new DoodadStreamer(models);
+    this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
-    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, residency: this.residency,
+    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, residency: this.residency,
       textures: this.modelTextures, pool: this.pool });
     this.minimap = new MinimapView(elements.minimap, settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles,
     });
     this.lastFrame = null;
     this.applySettings();
-    this.warmPrograms = wmoProgramVariants(this.shared.uniforms, this.wmoLight);
-    this.uploader.warmUp(this.warmPrograms.group, this.camera.camera);
+    // Every program the view can need, used once now (see renderer/gpu_uploader.js).
+    this.warmPrograms = [wmoProgramVariants(this.shared.uniforms, this.wmoLight),
+      mdxProgramVariants(this.shared.uniforms, this.wmoLight), liquidProgramVariants(this.liquidMaterials)];
+    for (const variants of this.warmPrograms) this.uploader.warmUp(variants.group, this.camera.camera);
+    this.pool.warmUp();
     new ResizeObserver(() => this.resize()).observe(this.canvas);
     this.resize();
   }
@@ -115,6 +130,7 @@ export class WorldView {
     this.minimap.applySettings();
     this.streamer.applySettings();
     this.wmos.applySettings();
+    this.doodads.applySettings();
     this.wmoLight.apply(this.settings);
     this.loader.resize(value('streaming.decode_workers'));
     this.stats.setVisible(value('render.stats_box') === true);
@@ -160,10 +176,17 @@ export class WorldView {
     this.camera.setFar(this.farPlane());
     this.renderer.setClearColor(this.shared.fog.color);
     const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };
+    const fogFar = this.shared.fog.enabled ? this.shared.fog.far : Infinity;
+    this.firstDraws.startFrame();
     this.streamer.update(eye);
-    this.wmos.update(eye, this.camera.camera, this.shared.fog.enabled ? this.shared.fog.far : Infinity);
+    this.placements.request(eye, Math.max(this.settings.value('lod.wmo_preload_radius'),
+      this.settings.value('lod.doodad_preload_radius')));
+    this.placements.update();
+    this.wmos.update(eye, this.camera.camera, fogFar);
+    this.doodads.update(eye, fogFar);
     this.modelTextures.update(this.settings);
     this.residency.enforce();
+    this.pool.flush();
     this.sky.follow(this.camera.camera);
     const rendering = performance.now();
     this.gpuTimer.begin();

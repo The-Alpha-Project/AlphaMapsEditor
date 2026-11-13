@@ -1,0 +1,192 @@
+// MDX materials for instanced doodads (extractor/models/mdx.py, the GLB's
+// material per geoset layer):
+//
+//   alphaMode OPAQUE / MASK (cutoff 0.75) / BLEND, and extras.blend:
+//     add         one + one          (filter mode 3)
+//     add_alpha   alpha + one        (4)
+//     modulate    destination x source (5)
+//     modulate2x  destination x source x 2 (6)
+//   doubleSided (shading 0x10), KHR_materials_unlit (shading 0x01)
+//
+// Light, as the client's static entities (WorldClient/MapDoodadDef.cpp,
+// approximated): outside, the sun as on the terrain (ambient + direct x N.L);
+// inside a WMO, the doodad's own colour (MODD) from a fixed interior
+// direction (interiorSunDir) plus half of it as ambient; with the work light,
+// plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0).
+// Fog as everywhere; additive layers fade to black, so they do not glow in fog.
+
+import {
+  AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DstColorFactor, FrontSide, GLSL3, Group,
+  InstancedBufferAttribute, InstancedMesh, OneFactor, ShaderMaterial, SrcAlphaFactor, SrcColorFactor, Vector3, Vector4,
+  ZeroFactor,
+} from 'three';
+import { worldToThree } from '../renderer/coordinates.js';
+import { FOG_GLSL } from '../renderer/scene_uniforms.js';
+
+export const MASK_CUTOFF = 0.75;
+// CMapStaticEntity::interiorSunDir, world axes (x north, y west, z up).
+const INTERIOR_DIRECTION = worldToThree(-0.30822, -0.30822, -0.9, new Vector3()).normalize();
+
+const VERTEX = /* glsl */ `
+in vec4 instanceLight;
+uniform vec3 uAmbient;
+uniform vec3 uDirect;
+uniform vec3 uLightDirection;
+uniform vec3 uInteriorDirection;
+uniform float uWorkLight;
+out vec2 vUv;
+out vec3 vLight;
+out float vDistance;
+
+void main() {
+#ifdef USE_INSTANCING
+  mat4 placed = modelMatrix * instanceMatrix;
+#else
+  mat4 placed = modelMatrix;
+#endif
+  vec4 viewPosition = viewMatrix * placed * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewPosition;
+  vDistance = length(viewPosition.xyz);
+  vUv = uv;
+  vec3 n = normalize(mat3(placed) * normal);
+  if (instanceLight.a > 0.5) {
+    vec3 color = instanceLight.rgb;
+    vec3 lit = min(color * 0.5 + color * max(dot(n, -uInteriorDirection), 0.0), vec3(1.0));
+    vLight = mix(lit, vec3(1.0), uWorkLight);
+  } else {
+    vLight = min(uAmbient + uDirect * max(dot(n, -uLightDirection), 0.0), vec3(1.0));
+  }
+}
+`;
+
+const FRAGMENT = /* glsl */ `
+precision highp sampler2DArray;
+uniform sampler2DArray uMap;
+uniform float uMapLayer;
+uniform vec4 uColor;
+in vec2 vUv;
+in vec3 vLight;
+in float vDistance;
+out vec4 outColor;
+${FOG_GLSL}
+
+void main() {
+#ifdef HAS_MAP
+  vec4 base = texture(uMap, vec3(vUv, uMapLayer)) * uColor;
+#else
+  vec4 base = uColor;
+#endif
+#ifdef ALPHA_TEST
+  if (base.a < ${MASK_CUTOFF.toFixed(2)}) discard;
+#endif
+#ifdef UNLIT
+  vec3 color = base.rgb;
+#else
+  vec3 color = base.rgb * vLight;
+#endif
+#if defined(ADDITIVE)
+  float visible = clamp((uFogFar - vDistance) / (uFogFar - uFogNear), 0.0, 1.0);
+  outColor = vec4(color * mix(1.0, visible, uFogEnabled), base.a);
+#elif defined(MODULATE)
+  outColor = vec4(base.rgb, 1.0);
+#else
+  outColor = vec4(applyFog(color, vDistance), base.a);
+#endif
+}
+`;
+
+export const MDX_BLENDS = ['opaque', 'mask', 'blend', 'add', 'add_alpha', 'modulate', 'modulate2x'];
+
+// The blend of a GLB material, one of MDX_BLENDS.
+export function blendOf(gltf) {
+  const extra = gltf.extras && gltf.extras.blend;
+  if (extra) return extra;
+  if (gltf.alphaMode === 'MASK') return 'mask';
+  if (gltf.alphaMode === 'BLEND') return 'blend';
+  return 'opaque';
+}
+
+// shared: SceneUniforms.uniforms; wmoLight: WmoLightUniforms (its work light); gltf: the GLB's material;
+// map: a ModelTextures entry or null.
+export function createMdxMaterial(shared, wmoLight, gltf, map) {
+  const blend = blendOf(gltf);
+  const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
+  const defines = {};
+  if (map) defines.HAS_MAP = '';
+  if (unlit) defines.UNLIT = '';
+  if (blend === 'mask') defines.ALPHA_TEST = '';
+  if (blend === 'add' || blend === 'add_alpha') defines.ADDITIVE = '';
+  if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
+  const color = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
+  const material = new ShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    defines,
+    side: gltf.doubleSided ? DoubleSide : FrontSide,
+    uniforms: {
+      uAmbient: shared.uAmbient,
+      uDirect: shared.uDirect,
+      uLightDirection: shared.uLightDirection,
+      uFogEnabled: shared.uFogEnabled,
+      uFogColor: shared.uFogColor,
+      uFogNear: shared.uFogNear,
+      uFogFar: shared.uFogFar,
+      uWorkLight: wmoLight.uWorkLight,
+      uInteriorDirection: { value: INTERIOR_DIRECTION },
+      uMap: map ? map.map : { value: null },
+      uMapLayer: map ? map.layer : { value: 0 },
+      uColor: { value: new Vector4(...color) },
+    },
+  });
+  applyBlend(material, blend);
+  return material;
+}
+
+function applyBlend(material, blend) {
+  if (blend === 'opaque' || blend === 'mask') return;
+  material.transparent = true;
+  material.depthWrite = false;
+  if (blend === 'blend') return;
+  material.blending = CustomBlending;
+  material.blendEquation = AddEquation;
+  const factors = {
+    add: [OneFactor, OneFactor],
+    add_alpha: [SrcAlphaFactor, OneFactor],
+    modulate: [DstColorFactor, ZeroFactor],
+    modulate2x: [DstColorFactor, SrcColorFactor],
+  }[blend];
+  material.blendSrc = factors[0];
+  material.blendDst = factors[1];
+}
+
+// Every program variant an MDX material can need, as instanced meshes to draw once at start-up
+// (GpuUploader.warmUp). The materials must be kept, so three.js keeps their programs.
+export function mdxProgramVariants(shared, wmoLight) {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(9), 3));
+  geometry.setAttribute('uv', new BufferAttribute(new Float32Array(6), 2));
+  geometry.setAttribute('instanceLight', new InstancedBufferAttribute(new Float32Array(4), 4));
+  const map = { map: { value: null }, layer: { value: 0 } };   // stands in for a ModelTextures entry
+  const group = new Group();
+  const materials = [];
+  for (const texture of [map, null]) {
+    for (const blend of MDX_BLENDS) {
+      for (const doubleSided of [false, true]) {
+        for (const unlit of [false, true]) {
+          const gltf = {
+            alphaMode: { mask: 'MASK', opaque: 'OPAQUE' }[blend] || 'BLEND',
+            extras: ['add', 'add_alpha', 'modulate', 'modulate2x'].includes(blend) ? { blend } : {},
+            doubleSided,
+            extensions: unlit ? { KHR_materials_unlit: {} } : undefined,
+          };
+          const material = createMdxMaterial(shared, wmoLight, gltf, texture);
+          materials.push(material);
+          group.add(new InstancedMesh(geometry, material, 1));
+        }
+      }
+    }
+  }
+  return { group, materials };
+}

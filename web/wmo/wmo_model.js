@@ -12,9 +12,9 @@
 //   placed = model.instance(placement); while (!placed.step(deadline)) {...}   placed.group, placed.parts
 //   model.dispose()
 
-import { Box3, BufferAttribute, BufferGeometry, Group, Mesh, Sphere, Vector3 } from 'three';
+import { Box3, Group, Matrix4, Mesh, Quaternion, Sphere, Vector3 } from 'three';
 import { LIQUID_KINDS } from '../liquid/liquid_material.js';
-import { meshCount, meshRow } from '../models/mesh_table.js';
+import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { createWmoMaterial } from './wmo_material.js';
@@ -22,18 +22,16 @@ import { createWmoMaterial } from './wmo_material.js';
 const LIQUID_KIND_OF = { water: LIQUID_KINDS.river, magma: LIQUID_KINDS.magma, slime: LIQUID_KINDS.slime };
 
 export class WmoModel {
-  // data: {buffer, table, bounds, meta (JSON string)} from the loader worker.
+  // data: {buffer, table, bounds, meta (JSON string), doodads, doodadModel} from the loader worker.
   constructor({ path, data, textures, shared, wmoLight, liquidMaterials, memory }) {
     Object.assign(this, { path, textures, shared, wmoLight, liquidMaterials, memory });
-    this.buffer = data.buffer;
-    this.table = data.table;
-    this.boundsTable = data.bounds;
-    this.meta = JSON.parse(data.meta);
+    this.data = data;
+    const { rows, meta } = unpackModel(data);
+    this.meta = meta;
     this.meshesOfNode = new Map();  // node index -> mesh rows
-    for (let row = 0; row < meshCount(this.table); row += 1) {
-      const fields = meshRow(this.table, row);
-      if (!this.meshesOfNode.has(fields.node)) this.meshesOfNode.set(fields.node, []);
-      this.meshesOfNode.get(fields.node).push({ row, fields });
+    for (const entry of rows) {
+      if (!this.meshesOfNode.has(entry.fields.node)) this.meshesOfNode.set(entry.fields.node, []);
+      this.meshesOfNode.get(entry.fields.node).push(entry);
     }
     this.template = new Group();
     this.template.name = path;
@@ -96,24 +94,31 @@ export class WmoModel {
     return group;
   }
 
-  // Views into the model's buffer: nothing is copied on the main thread.
   geometry(row, fields) {
-    const geometry = new BufferGeometry();
-    const count = fields.vertices;
-    const view = (Type, offset, width) => new Type(this.buffer, offset, count * width);
-    geometry.setAttribute('position', new BufferAttribute(view(Float32Array, fields.position, 3), 3));
-    if (fields.normal >= 0) geometry.setAttribute('normal', new BufferAttribute(view(Float32Array, fields.normal, 3), 3));
-    if (fields.uv >= 0) geometry.setAttribute('uv', new BufferAttribute(view(Float32Array, fields.uv, 2), 2));
-    if (fields.uv1 >= 0) geometry.setAttribute('uv1', new BufferAttribute(view(Float32Array, fields.uv1, 2), 2));
-    if (fields.mocv >= 0) geometry.setAttribute('mocv', new BufferAttribute(view(Uint8Array, fields.mocv, 4), 4, true));
-    const IndexType = fields.wide ? Uint32Array : Uint16Array;
-    geometry.setIndex(new BufferAttribute(new IndexType(this.buffer, fields.indexOffset, fields.indices), 1));
-    const b = this.boundsTable.subarray(row * 6, row * 6 + 6);
-    geometry.boundingBox = new Box3(new Vector3(b[0], b[1], b[2]), new Vector3(b[3], b[4], b[5]));
-    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new Sphere());
+    const geometry = packedGeometry(this.data, row, fields);
     this.geometries.push(geometry);
     this.bytes += geometryBytes(geometry);
     return geometry;
+  }
+
+  // The doodads the client shows for a placement: set 0 (the global set) and the placement's set.
+  // Each: {model (GLB path), matrix (WMO-local, three.js axes), color [r, g, b, a] 0..255}.
+  doodads(doodadSet) {
+    const sets = this.meta.doodadSets;
+    const chosen = [sets[0], doodadSet > 0 ? sets[doodadSet] : undefined].filter((set) => set !== undefined);
+    const values = this.data.doodads;
+    const result = [];
+    for (const set of chosen) {
+      for (let index = set.start; index < set.start + set.count && index < this.data.doodadModel.length; index += 1) {
+        const model = this.data.doodadModel[index];
+        if (model < 0) continue;
+        const v = values.subarray(index * 12, index * 12 + 12);
+        const matrix = new Matrix4().compose(new Vector3(v[0], v[1], v[2]), new Quaternion(v[3], v[4], v[5], v[6]),
+          new Vector3(v[7], v[7], v[7]));
+        result.push({ model: this.meta.doodadModels[model], matrix, color: [v[8], v[9], v[10], v[11]], index });
+      }
+    }
+    return result;
   }
 
   material(fields) {
@@ -152,6 +157,8 @@ export class WmoModel {
     group.position.fromArray(placement.translation);
     group.quaternion.fromArray(placement.rotation);
     group.scale.setScalar(placement.scale);
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     const pending = this.template.children.map((child) => [child, group]);
     const parts = [];
     this.instances += 1;
@@ -172,7 +179,9 @@ export class WmoModel {
         const bounds = object.userData.bounds;
         if (bounds === undefined) return;
         const box = new Box3(new Vector3().fromArray(bounds.min), new Vector3().fromArray(bounds.max));
-        parts.push({ object, sphere: box.applyMatrix4(object.matrixWorld).getBoundingSphere(new Sphere()) });
+        let bytes = 0;   // the group's geometry, for the first-draw budget
+        for (const child of object.children) if (child.isMesh) bytes += geometryBytes(child.geometry);
+        parts.push({ object, bytes, sphere: box.applyMatrix4(object.matrixWorld).getBoundingSphere(new Sphere()) });
       });
       return true;
     };

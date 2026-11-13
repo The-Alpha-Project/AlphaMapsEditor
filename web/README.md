@@ -22,8 +22,12 @@ Läs uppifrån och ned från `main.js`. Varje ansvar har en ägare:
 | `terrain/` | Fin tile, WDL-tile, terrängshadern och den delade texturarrayen. |
 | `liquid/` | Vätskans material. |
 | `workers/` | Web Workers som hämtar och avkodar; huvudtråden laddar bara upp till GPU:n. Model GLBs are merged per material in the worker and sent as one buffer; texture mip chains are made there too. |
-| `renderer/gpu_uploader.js` | Gets new meshes onto the GPU a slice per frame before they show; draws every shader variant once at start-up. |
-| `models/` | Model textures shared by all models (`model_textures.js`) and the merged-mesh table layout (`mesh_table.js`). |
+| `renderer/gpu_uploader.js` | Draws every shader program variant once at start-up (new meshes are not pre-drawn: that stalled, see the file). |
+| `models/` | Model textures shared by all models (`model_textures.js`, layers of the texture pool), the merged-mesh table layout and packed geometry (`mesh_table.js`, `packed_geometry.js`), the texture size classes (`texture_sizes.js`). |
+| `mdx/` | MDX models (doodads) and their instanced material. |
+| `renderer/texture_pool.js` | Textures as layers of texture-array pages (creating a texture costs 3-60 ms under ANGLE/Vulkan). |
+| `renderer/first_draw_budget.js` | How much new geometry may reach the GPU per frame. |
+| `streaming/placement_store.js`, `streaming/doodad_streamer.js` | Tile placements (WMOs and doodads, once by `unique_id`); doodads instanced per model, planned on a grid a slice per frame. |
 | `wmo/` | WMO models (template and instances, built in slices) and their material: exterior lit by the sun, interior texture x light map, work light. |
 | `stats/` | Statistikrutan, GPU-tiden (`EXT_disjoint_timer_query_webgl2`) och GPU-minnesräkningen. |
 | `minimap/` | Minimappen: liten kvadrat uppe till höger som följer kameran, `M` fullbild, `Esc` tillbaka. Tiles via loader-workern. |

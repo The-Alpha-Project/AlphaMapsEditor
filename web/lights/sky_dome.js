@@ -51,8 +51,10 @@ export class SkyDome {
   }
 
   // Centred on the camera, inside the far plane.
+  // The scene does not walk matrices each frame (renderer/world_view.js), so the sky updates its own.
   follow(camera) {
     this.mesh.position.copy(camera.position);
     this.mesh.scale.setScalar(camera.far * 0.5);
+    this.mesh.updateMatrixWorld();
   }
 }

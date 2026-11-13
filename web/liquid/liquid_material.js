@@ -4,7 +4,7 @@
 // texture starts from); magma and slime, which 0.5.3 does not use, get
 // fixed colours. Fogged like the terrain, seen from both sides.
 
-import { DoubleSide, GLSL3, ShaderMaterial, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, DoubleSide, GLSL3, Group, Mesh, ShaderMaterial, Vector3 } from 'three';
 import { FOG_GLSL } from '../renderer/scene_uniforms.js';
 
 export const LIQUID_KINDS = { river: 0x04, ocean: 0x08, magma: 0x10, slime: 0x20 };
@@ -62,4 +62,14 @@ export function createLiquidMaterials(shared) {
     }));
   }
   return materials;
+}
+
+// The liquid materials as meshes to draw once at start-up (GpuUploader.warmUp): a liquid first
+// coming into view mid-flight compiled its program then (88 ms, measured at a river).
+export function liquidProgramVariants(materials) {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(9), 3));
+  const group = new Group();
+  for (const material of materials.values()) group.add(new Mesh(geometry, material));
+  return { group, materials: [...materials.values()] };
 }

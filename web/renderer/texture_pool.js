@@ -16,11 +16,19 @@
 //
 //   const slot = pool.allocate(size, wrapS, wrapT, mipmaps)   -> {texture, layer} (texture = the page)
 //   pool.write(slot, levels)                                   levels: Uint8Array RGBA per mip level
+//   pool.flush(camera)                                         once per frame, before rendering
 //   pool.free(slot)
+//
+// ANGLE (Vulkan) queues a texture's uploads and applies them all at the
+// texture's next use in a draw. Pages filled for seconds before anything on
+// screen sampled them stalled the frame that first did by about 90 ms
+// (measured, when the camera turned toward Stormwind). So flush() samples
+// every page written this frame once, with a one-point draw into a 1 x 1
+// target, and the uploads are applied a frame's worth at a time.
 
 import {
-  ClampToEdgeWrapping, DataArrayTexture, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, RepeatWrapping,
-  UnsignedByteType,
+  BufferAttribute, BufferGeometry, ClampToEdgeWrapping, DataArrayTexture, GLSL3, LinearFilter, LinearMipmapLinearFilter,
+  OrthographicCamera, Points, RGBAFormat, RepeatWrapping, ShaderMaterial, UnsignedByteType, WebGLRenderTarget,
 } from 'three';
 import { textureBytes } from '../stats/gpu_memory.js';
 
@@ -40,6 +48,28 @@ export class TexturePool {
     this.allocatedBytes = 0;
     const gl = renderer.getContext();
     this.maxLayers = Math.min(MAX_PAGE_LAYERS, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS));
+    this.written = new Set();   // pages written since the last flush
+    this.sampler = samplerPoint();
+  }
+
+  // At start-up: compile and use the flush program once, so its first use is not mid-flight.
+  warmUp() {
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.sampler.target);
+    this.renderer.render(this.sampler.point, this.sampler.camera);
+    this.renderer.setRenderTarget(previous);
+  }
+
+  flush() {
+    if (this.written.size === 0) return;
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.sampler.target);
+    for (const page of this.written) {
+      this.sampler.material.uniforms.uPage.value = page;
+      this.renderer.render(this.sampler.point, this.sampler.camera);
+    }
+    this.renderer.setRenderTarget(previous);
+    this.written.clear();
   }
 
   get pageCount() {
@@ -102,6 +132,7 @@ export class TexturePool {
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, slot.layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE,
         levels[level]);
     }
+    this.written.add(slot.texture);
   }
 
   classOf(size, wrapS, wrapT, mipmaps) {
@@ -145,4 +176,20 @@ function mipPlaceholders(size) {
   const levels = [];
   for (let side = size; side >= 1; side = Math.floor(side / 2)) levels.push({ width: side, height: side });
   return levels;
+}
+
+// A one-point draw that samples a page, so its queued uploads are applied now.
+function samplerPoint() {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(3), 3));
+  const material = new ShaderMaterial({
+    glslVersion: GLSL3,
+    uniforms: { uPage: { value: null } },
+    vertexShader: 'void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }',
+    fragmentShader: 'precision highp sampler2DArray; uniform sampler2DArray uPage; out vec4 color; '
+      + 'void main() { color = texture(uPage, vec3(0.5, 0.5, 0.0)); }',
+  });
+  const point = new Points(geometry, material);
+  point.frustumCulled = false;
+  return { point, material, camera: new OrthographicCamera(), target: new WebGLRenderTarget(1, 1) };
 }

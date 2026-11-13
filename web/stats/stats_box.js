@@ -55,6 +55,7 @@ export class StatsBox {
     const sources = this.sources;
     const streaming = sources === null ? null : sources.terrain.stats();
     const wmo = sources === null ? null : sources.wmo.stats();
+    const doodads = sources === null ? null : sources.doodads.stats();
     this.snapshot = {
       fps: (this.frames * 1000) / periodMs,
       frameMs: this.frames ? this.frameTime / this.frames : 0,
@@ -70,6 +71,7 @@ export class StatsBox {
       workerJobs: this.loader.inFlight,
       streaming,
       wmo,
+      doodads,
       released: sources === null ? 0 : sources.residency.released,
       modelTextures: sources === null ? 0 : sources.textures.count,
       budgetMb: sources === null ? 0 : sources.residency.budgetBytes / MB,
@@ -99,8 +101,10 @@ export class StatsBox {
         `Tiles       fine ${t.fineAttached} · WDL ${t.farAttached} · texture layers ${t.textureLayers}`,
         `WMO         ${s.wmo.models} models · ${s.wmo.shown}/${s.wmo.placements} shown · queue ${s.wmo.queued}+${s.wmo.active}`
           + ` · building ${s.wmo.building}`,
+        `Doodads     ${s.doodads.models} models · ${s.doodads.shown}/${s.doodads.instances} shown`
+          + ` · queue ${s.doodads.queued}+${s.doodads.active} · building ${s.doodads.building}`,
         `Tex. pool   ${s.poolPages} pages, ${s.poolMb.toFixed(0)} MB allocated · model textures ${s.modelTextures}`,
-        `Workers     ${s.workers} (${s.workerJobs} jobs)${t.failed + s.wmo.failed ? ` · failed ${t.failed + s.wmo.failed}` : ''}`,
+        `Workers     ${s.workers} (${s.workerJobs} jobs)${t.failed + s.wmo.failed + s.doodads.failed ? ` · failed ${t.failed + s.wmo.failed + s.doodads.failed}` : ''}`,
       );
     }
     return lines.join('\n');
