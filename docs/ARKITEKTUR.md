@@ -363,6 +363,12 @@ Varje delsteg ska ge något som går att köra och se.
       - The slow frame at about 100 yards: confirm or rule out garbage collection with a Chrome performance trace, and cut per-frame allocations if it is.
       - Dense Stormwind views during the flight (about 25 ms): split CPU from GPU and propose fixes (merging per material, portal culling).
 
+   7. Visual fidelity (after 3.6), in this order; for each part the report says what the client does, what we do, with screenshots:
+      1. Animated liquid textures (water, ocean, Ironforge's lava, slime) from the client's texture sequences and scrolling, replacing the flat colours.
+      2. MDX texture animations (`TXAN`, UV scrolling), e.g. some fires and waterfalls.
+      3. Particle emitters and ribbons (fire, chimney smoke, braziers), with a setting `render.particles`; its default is decided after seeing it.
+      4. Bugs found with camera lines from testing:
+         - Duskwood spider web, `#x=-10275.6&y=519.3&z=42.5&facing=4.46&pitch=0.06`: the web is geoset 2 of `duskwoodtreecanopy02` (filter mode 2, alpha blend, double-sided, `duskwoodtree01_web.png`, alpha 0 on 53 609 of 65 536 texels). In the headless Chromium (ANGLE/Vulkan) it draws as a thin web; in the tester's browser as a solid pale sheet. So the model and its blend are right and the difference is in that browser, most likely the texture's alpha lost in the worker's decode (`createImageBitmap` with `premultiplyAlpha: 'none'`, drawn to an `OffscreenCanvas`). The lamp-glow rectangle seen earlier may be the same. To check: the browser and GPU, and a decode that keeps alpha in every browser. Lock-axis billboards are not involved here.
    Uppgifter när steg 3 är klart:
    - The stats box (`render.stats_box`) defaults to off (done early, after 3.5, migration 011); `render.stats_toggle_key` (I) shows and hides it on the page, and it shows the camera position as a link fragment (`#x=...&pitch=...`).
 
