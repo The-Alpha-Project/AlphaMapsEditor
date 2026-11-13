@@ -27,6 +27,7 @@ import { geometryBytes } from '../stats/gpu_memory.js';
 import { PARTICLE_RENDER_ORDER } from '../particles/particle_material.js';
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { createMdxMaterial } from './mdx_material.js';
+import { stillClock, textureMatrix } from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
 
@@ -108,7 +109,10 @@ export class MdxModel {
       map = this.textures.acquire(this.replaceable[replaceable], CLAMP, CLAMP);
     }
     if (map !== null) this.acquired.push(map);
-    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard);
+    // A texture animation (TXAN): its transform at the still pose, the start of the Stand sequence.
+    const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
+    const uv = animation ? textureMatrix(animation, stillClock(this.meta)) : undefined;
+    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv);
     this.materials.set(key, material);
     return material;
   }

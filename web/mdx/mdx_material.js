@@ -15,6 +15,8 @@
 // plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0); outside, rgb
 // scales the sun's light (1 for doodads, dimmer for ignored spawns: streaming/spawn_streamer.js).
 // Fog as everywhere; additive layers fade to black, so they do not glow in fog.
+// A layer with a texture animation (TXAN) moves its uv by the animation's transform: the still pose
+// now (mdx/mdx_model.js), every frame once the play key runs.
 // Vertices on billboarded bones (the GLB's _PIVOT: per vertex its bone's pivot
 // and 1) turn to face the camera around that pivot, as the client turns the
 // bone: the model's forward axis toward the camera, its up axis up the screen.
@@ -39,6 +41,8 @@ uniform vec3 uDirect;
 uniform vec3 uLightDirection;
 uniform vec3 uInteriorDirection;
 uniform float uWorkLight;
+uniform vec3 uUvRow0;   // the layer's texture animation (mdx/mdx_tracks.js): u' = row0 . (u, v, 1)
+uniform vec3 uUvRow1;
 #ifdef BILLBOARD
 in vec4 pivot;
 #endif
@@ -62,7 +66,7 @@ void main() {
 #endif
   gl_Position = projectionMatrix * viewPosition;
   vDistance = length(viewPosition.xyz);
-  vUv = uv;
+  vUv = vec2(dot(uUvRow0, vec3(uv, 1.0)), dot(uUvRow1, vec3(uv, 1.0)));
   vec3 n = normalize(mat3(placed) * normal);
   if (instanceLight.a > 0.5) {
     vec3 color = instanceLight.rgb;
@@ -122,8 +126,9 @@ export function blendOf(gltf) {
 }
 
 // shared: SceneUniforms.uniforms; wmoLight: WmoLightUniforms (its work light); gltf: the GLB's material;
-// map: a ModelTextures entry or null; billboard: the geometry has per-vertex pivots.
-export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false) {
+// map: a ModelTextures entry or null; billboard: the geometry has per-vertex pivots;
+// uv: the layer's texture transform [a, b, c, d, e, f] (mdx/mdx_tracks.js textureMatrix), identity by default.
+export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false, uv = [1, 0, 0, 0, 1, 0]) {
   const blend = blendOf(gltf);
   const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
   const defines = {};
@@ -153,6 +158,8 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false
       uMap: map ? map.map : { value: null },
       uMapLayer: map ? map.layer : { value: 0 },
       uColor: { value: new Vector4(...color) },
+      uUvRow0: { value: new Vector3(uv[0], uv[1], uv[2]) },
+      uUvRow1: { value: new Vector3(uv[3], uv[4], uv[5]) },
     },
   });
   applyBlend(material, blend);

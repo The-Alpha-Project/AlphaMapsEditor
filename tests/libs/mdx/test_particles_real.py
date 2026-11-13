@@ -5,7 +5,8 @@
 import pytest
 
 from libs.mdx.model import read_mdx
-from libs.mdx.particles import PLANE, read_emitters, still_time
+from libs.mdx.particles import PLANE, read_emitters
+from libs.mdx.tracks import still_time
 from libs.mpq.game_data import GameData
 
 CHIMNEY = "World\\Generic\\Human\\Passive Doodads\\Chimneys\\GeneralChimney01.mdx"

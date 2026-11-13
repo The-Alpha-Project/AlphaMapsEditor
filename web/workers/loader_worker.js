@@ -199,7 +199,10 @@ async function loadModel({ url }) {
         wrapS: sampler.wrapS || 10497, wrapT: sampler.wrapT || 10497 };
     }),
     lightmaps,
-    portals: sceneExtras.portals || null,   // WMO portals (extractor/models/wmo.py)
+    portals: sceneExtras.portals || null,
+    sequences: sceneExtras.sequences || [],             // MDX: [name, start, end]
+    globalSequences: sceneExtras.global_sequences || [],
+    textureAnimations: sceneExtras.texture_animations || [],   // WMO portals (extractor/models/wmo.py)
     // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
     emitters: (sceneExtras.emitters || []).map((emitter) => ({ ...emitter,
       texture: new URL(emitter.texture, base).href })),

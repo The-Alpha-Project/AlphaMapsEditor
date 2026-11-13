@@ -3,7 +3,7 @@
 """Particle emitters of an MDX model (PRE2), with their values at the still pose.
 
     emitters = read_emitters(model)   -> list[ParticleEmitter]
-    still = still_time(model)         -> (time, sequence end) in the model's milliseconds
+    (the still pose: libs/mdx/tracks.py still_sequence)
 
 0.5.3 layout (the client's MdxReadEmitters2 and CreateEmitter,
 Engine/Source/Model/MdlParticleEmitter2.cpp, and MDLFile/ParticleEmitter2.cpp),
@@ -54,10 +54,10 @@ import struct
 from dataclasses import dataclass
 
 from libs.mdx.model import MdxError, MdxModel
+from libs.mdx.tracks import still_sequence
 
 _NODE = struct.Struct("<I80siiI")  # size, name, object id, parent id, flags
 _PIVOT = struct.Struct("<3f")
-_SEQUENCE_SIZE = 140
 MAX_EMITTERS = 256
 MAX_KEYS = 1 << 16
 # Track tag -> the static field it animates.
@@ -129,38 +129,6 @@ class ParticleEmitter:
     tracks: dict[str, Track]
 
 
-def still_time(model: MdxModel) -> int:
-    """The model's still pose: the start of its first Stand sequence, else of its first; 0 without any."""
-    raw = model.chunks.get("SEQS", b"")
-    if len(raw) < 4:
-        return 0
-    count = struct.unpack_from("<I", raw, 0)[0]
-    if 4 + count * _SEQUENCE_SIZE > len(raw):
-        raise MdxError(f"SEQS says {count} sequences in {len(raw)} bytes")
-    starts: list[tuple[str, int, int]] = []
-    for index in range(count):
-        offset = 4 + index * _SEQUENCE_SIZE
-        name = raw[offset : offset + 80].split(b"\0", 1)[0].decode("latin-1")
-        start, end = struct.unpack_from("<ii", raw, offset + 80)
-        starts.append((name, int(start), int(end)))
-    for name, start, _end in starts:
-        if name.lower().startswith("stand"):
-            return start
-    return starts[0][1] if starts else 0
-
-
-def _sequence_end(model: MdxModel, time: int) -> int:
-    raw = model.chunks.get("SEQS", b"")
-    if len(raw) < 4:
-        return time
-    count = struct.unpack_from("<I", raw, 0)[0]
-    for index in range(count):
-        start, end = struct.unpack_from("<ii", raw, 4 + index * _SEQUENCE_SIZE + 80)
-        if start == time:
-            return int(end)
-    return time
-
-
 def track_value(track: Track, time: int, end: int, static: float) -> float:
     """A track's value at `time` within the sequence [time, end] (global sequences at 0)."""
     if track.global_sequence >= 0:
@@ -177,8 +145,8 @@ def read_emitters(model: MdxModel) -> list[ParticleEmitter]:
     count = struct.unpack_from("<I", raw, 0)[0]
     if count > MAX_EMITTERS:
         raise MdxError(f"PRE2 says {count} emitters")
-    time = still_time(model)
-    end = _sequence_end(model, time)
+    still = still_sequence(model)
+    time, end = (still.start, still.end) if still is not None else (0, 0)
     emitters = []
     offset = 4
     for _ in range(count):

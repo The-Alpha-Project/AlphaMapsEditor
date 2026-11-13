@@ -18,9 +18,12 @@ Layout of the GLB:
     object per emitter with its values at the still pose, its pivot in
     the model's own axes (the client's emitter space is the pivot turned
     a quarter turn about z) and its texture's URI (clamped, as the client
-    loads it). Spline emitters, emitters that throw models or emitters,
-    replaceable textures and ones off at the still pose are left out with
-    a warning or silently (off).
+    loads it); its sequences ([name, start, end]) and global sequence lengths; and its texture
+    animations (libs/mdx/texture_animations.py) as tracks of keys [time, value..., tangents...],
+    named by the materials' extras.texture_animation (-1: none). Spline
+    emitters, emitters that throw models or emitters, replaceable textures
+    and ones off at the still pose are left out with a warning or silently
+    (off).
 
 A geoset whose static alpha (GEOA) is 0 and not animated is marked
 hidden; one with animated visibility is kept visible and marked
@@ -62,6 +65,8 @@ from libs.gltf.builder import (
 from libs.mdx.bones import vertex_pivots
 from libs.mdx.model import MdxError, MdxLayer, MdxModel
 from libs.mdx.particles import SPLINE, ParticleEmitter, read_emitters
+from libs.mdx.texture_animations import read_texture_animations
+from libs.mdx.tracks import Track, global_sequences, sequences
 
 MASK_CUTOFF = 0.75
 SHADING_UNLIT = 0x01
@@ -107,6 +112,7 @@ class _Materials:
             "priority_plane": priority,
             "layer": index,
             "alpha_animated": bool(layer.tracks),
+            "texture_animation": layer.texture_animation,
         }
         if blend is not None:
             extras["blend"] = blend
@@ -167,6 +173,26 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     emitters = _emitters(model, links, warnings)
     if emitters:
         extras["emitters"] = emitters
+    try:
+        animations = read_texture_animations(model)
+        extras["sequences"] = [[sequence.name, sequence.start, sequence.end] for sequence in sequences(model)]
+        extras["global_sequences"] = global_sequences(model)
+    except MdxError as error:
+        warnings.append(f"texture animations: {error}")
+        animations = []
+    if animations:
+        extras["texture_animations"] = [
+            {
+                name: _track_extras(track)
+                for name, track in (
+                    ("translation", animation.translation),
+                    ("rotation", animation.rotation),
+                    ("scale", animation.scale),
+                )
+                if track is not None
+            }
+            for animation in animations
+        ]
     return builder.build([root], extras=extras), warnings
 
 
@@ -216,6 +242,24 @@ def _scene_extras(model: MdxModel) -> dict[str, object]:
         "bounds_min": [round(float(value), 4) for value in corners.min(axis=0)],
         "bounds_max": [round(float(value), 4) for value in corners.max(axis=0)],
         "raw_chunks": [tag for tag in RAW_CHUNKS_OF_INTEREST if tag in model.chunks],
+    }
+
+
+def _track_extras(track: Track) -> dict[str, object]:
+    """A track for web/mdx/mdx_tracks.js: keys as [time, value..., in tangent..., out tangent...]."""
+    return {
+        "interpolation": track.interpolation,
+        "global_sequence": track.global_sequence,
+        "keys": [
+            [
+                key.time,
+                *(
+                    round(value, 6)
+                    for value in (*key.value, *(key.in_tangent or ()), *(key.out_tangent or ()))
+                ),
+            ]
+            for key in track.keys
+        ],
     }
 
 
