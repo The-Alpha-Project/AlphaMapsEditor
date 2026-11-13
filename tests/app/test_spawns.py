@@ -222,6 +222,7 @@ def test_tile_document_lists_each_display_once(tmp_path: Path) -> None:
         "model": "models/v5/world/firewood.glb",
         "wmo": False,
         "effect_only": False,
+        "invisible": False,
     }
     json.dumps(document)  # plain JSON
 
@@ -242,7 +243,7 @@ def test_weapons_in_hand_sheathed_and_ranged() -> None:
     assert place_weapons(off_hand_sword, NORMAL_MODE) == [(1, 2)]  # the alternate link: left hand
 
 
-def test_display_zero_and_effect_models_are_effect_only(tmp_path: Path) -> None:
+def test_display_zero_is_invisible(tmp_path: Path) -> None:
     _write_lookups(tmp_path)
     trap = gameobject_from_row(
         {
@@ -266,4 +267,9 @@ def test_display_zero_and_effect_models_are_effect_only(tmp_path: Path) -> None:
         }
     )
     document = tile_document(0, 49, 31, [], [trap], LookupOwner(tmp_path))
-    assert document["gameobject_displays"]["0"] == {"model": None, "wmo": False, "effect_only": True}
+    assert document["gameobject_displays"]["0"] == {
+        "model": None,
+        "wmo": False,
+        "effect_only": False,
+        "invisible": True,
+    }

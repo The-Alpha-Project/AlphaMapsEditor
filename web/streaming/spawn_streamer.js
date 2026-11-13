@@ -12,8 +12,10 @@
 //   spawns.show_ignored          also show ignored spawns (content 0.5.3 does not have), dimmed
 //   spawns.ignored_brightness    how dim
 //   spawns.marker_size           marker height scale, yards
-//   render.show_effect_markers   also mark game objects the client draws nothing for (display 0,
-//                                or a model of particle emitters and ribbons only); off by default
+//   render.show_effect_markers   mark game objects whose model is only particle emitters or ribbons
+//                                (off by default)
+//   render.show_invisible_objects  mark real game objects the client draws nothing for (display 0:
+//                                traps, triggers) with a small, faint, pale marker (on by default)
 //   streaming.concurrency_models simultaneous model fetches
 //
 // Placement, as the client: an NPC turned by its orientation around the up
@@ -35,7 +37,9 @@ import { ModelStreamer } from './model_streamer.js';
 
 const GRID_CELL = 64;            // yards, for the marker plan
 const MARKER_REPLAN_MS = 150;    // at most this often while models come and go
-const TINT = { creature: [1.0, 0.82, 0.2], gameobject: [0.3, 0.8, 1.0] };
+const TINT = { creature: [1.0, 0.82, 0.2], gameobject: [0.3, 0.8, 1.0], invisible: [0.92, 0.92, 1.0] };
+const INVISIBLE_SIZE = 0.6;      // of spawns.marker_size
+const INVISIBLE_OPACITY = 0.45;
 const UP = new Vector3(0, 1, 0);
 
 export class SpawnStreamer {
@@ -51,6 +55,8 @@ export class SpawnStreamer {
         shows: (kind) => this.showsModel(kind),
       } });
     this.markers = new SpawnMarkers(scene, shared.uniforms);
+    this.faintMarkers = new SpawnMarkers(scene, shared.uniforms, { opacity: INVISIBLE_OPACITY,
+      name: 'invisible object markers' });
     this.entries = new Map();     // 'c<id>' | 'g<id>' -> {key, type, ignored, position (three.js), instance}
     this.grid = new Map();        // cell key -> entries in it
     this.variants = new Map();    // variant key -> variant
@@ -126,6 +132,7 @@ export class SpawnStreamer {
     const display = spawn.display === null ? undefined : this.spawns.gameobjectDisplays.get(spawn.display);
     let instance = null;
     const effect = display !== undefined && display.effect_only === true;
+    const invisible = display !== undefined && display.invisible === true;
     if (display !== undefined && display.model !== null && !display.wmo && !effect) {
       // World axes to three.js axes, as positions: (x, y, z) -> (-y, z, -x); w stays.
       const [qx, qy, qz, qw] = spawn.rotation;
@@ -133,7 +140,8 @@ export class SpawnStreamer {
       const matrix = new Matrix4().compose(position, rotation, new Vector3().setScalar(spawn.scale));
       instance = this.addInstance(`g${id}`, this.modelVariant(display.model), 'gameobject', spawn, matrix);
     }
-    this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect });
+    this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect,
+      invisible });
   }
 
   // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling).
@@ -218,29 +226,38 @@ export class SpawnStreamer {
     const shows = { creature: [this.showsType('creature', false), this.showsType('creature', true)],
       gameobject: [this.showsType('gameobject', false), this.showsType('gameobject', true)] };
     const effects = this.settings.value('render.show_effect_markers') === true;
+    const invisibles = this.settings.value('render.show_invisible_objects') === true;
     const chosen = [];
+    const faint = [];
     for (const cell of this.cellsNear(reach)) {
       for (const entry of cell) {
         if (!shows[entry.type][entry.ignored ? 1 : 0]) continue;
         if (entry.effect && !effects) continue;
+        if (entry.invisible && !invisibles) continue;
         if (entry.instance !== null && entry.instance.drawn) continue;
         if (entry.position.distanceTo(this.eyeThree) > reach) continue;
-        chosen.push(entry);
+        (entry.invisible ? faint : chosen).push(entry);
       }
     }
+    this.writeMarkers(this.markers, chosen, size, dim, (entry) => TINT[entry.type]);
+    this.writeMarkers(this.faintMarkers, faint, size * INVISIBLE_SIZE, dim, () => TINT.invisible);
+    this.shownMarkers = chosen.length + faint.length;
+  }
+
+  // Each marker stands on its spawn point (the diamond is 1.6 tall at size 1).
+  writeMarkers(markers, entries, size, dim, tintOf) {
     const lift = new Vector3();
-    this.markers.set(chosen.length, (index, matrix, tint) => {
-      const entry = chosen[index];
+    markers.set(entries.length, (index, matrix, tint) => {
+      const entry = entries[index];
       lift.copy(entry.position);
-      lift.y += size * 0.8;   // the diamond (1.6 tall at size 1) stands on the spawn point
+      lift.y += size * 0.8;
       matrix.makeScale(size, size, size).setPosition(lift);
       const brightness = entry.ignored ? dim : 1;
-      const base = TINT[entry.type];
+      const base = tintOf(entry);
       tint[0] = base[0] * brightness;
       tint[1] = base[1] * brightness;
       tint[2] = base[2] * brightness;
     });
-    this.shownMarkers = chosen.length;
   }
 
   cellsNear(radius) {

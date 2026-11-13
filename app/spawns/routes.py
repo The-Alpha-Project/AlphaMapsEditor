@@ -13,15 +13,16 @@ GET /api/spawns/<map>/<row>_<col>
      "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
                                   equipment: [{attachment, model, texture}],
                                   attachments: {id: [x, y, z]}}},
-     "gameobject_displays": {id: {model, wmo, effect_only}}}
+     "gameobject_displays": {id: {model, wmo, effect_only, invisible}}}
 
 Positions and rotations are in world axes (x north, y west, z up); paths are
 relative to /cache/. Ignored spawns are included with ignored = true: the page
 decides whether to show them (spawns.show_ignored). A display the lookups do not
-know comes back with model null, so the page shows a marker. effect_only says
-the client draws nothing for the display: display 0 (no model at all, e.g. a
-trap) or a model of particle emitters and ribbons only; the page hides those
-markers unless render.show_effect_markers is on.
+know comes back with model null, so the page shows a marker. Two kinds the
+client draws nothing for: effect_only, a model of particle emitters and ribbons
+only (marked when render.show_effect_markers is on), and invisible, display 0:
+a real object with no model at all, such as a trap or trigger (marked, faint,
+when render.show_invisible_objects is on).
 """
 
 from typing import Any
@@ -173,5 +174,10 @@ def _creature_display(display: CreatureDisplay | None) -> dict[str, Any]:
 
 def _gameobject_display(display_id: int, display: GameObjectDisplay | None) -> dict[str, Any]:
     if display is None:
-        return {"model": None, "wmo": False, "effect_only": display_id == 0}
-    return {"model": display.model, "wmo": display.wmo, "effect_only": display.effect_only}
+        return {"model": None, "wmo": False, "effect_only": False, "invisible": display_id == 0}
+    return {
+        "model": display.model,
+        "wmo": display.wmo,
+        "effect_only": display.effect_only,
+        "invisible": False,
+    }
