@@ -480,7 +480,7 @@ function boundsOf(drawn, geometry) {
 }
 
 // An instance's phase clock (0 .. clocks - 1), stable for its key, so a crowd is spread over the clocks.
-function phaseOf(key, clocks) {
+export function phaseOf(key, clocks) {
   let hash = 2166136261;
   for (let i = 0; i < key.length; i += 1) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
   return (hash >>> 0) % Math.max(1, clocks);

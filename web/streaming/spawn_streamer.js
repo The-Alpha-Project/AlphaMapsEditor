@@ -33,7 +33,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 import { SpawnMarkers } from '../spawns/spawn_markers.js';
-import { ModelStreamer } from './model_streamer.js';
+import { ModelStreamer, phaseOf } from './model_streamer.js';
 
 const GRID_CELL = 64;            // yards, for the marker plan
 const MARKER_REPLAN_MS = 150;    // at most this often while models come and go
@@ -47,6 +47,7 @@ export class SpawnStreamer {
     spawns }) {
     Object.assign(this, { settings, spawns });
     this.worn = [];        // worn items still at their bind-pose points: {key, hostKey, hostMatrix, attachment}
+    this.wornAll = [];     // every worn item, to follow its creature's animation while playing
     this.seenReady = -1;
     this.models = new ModelStreamer({ scene, loader, settings, shared, wmoLight, memory, residency, textures,
       particles, firstDraws, config: {
@@ -160,8 +161,25 @@ export class SpawnStreamer {
       const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
       const key = `c${id}:${index}`;
       this.addInstance(key, this.itemVariant(item), 'creature', spawn, matrix);
-      this.worn.push({ key, hostKey, hostMatrix, attachment: item.attachment });
+      const worn = { key, hostKey, hostInstance: `c${id}`, hostMatrix, attachment: item.attachment, applied: -1 };
+      this.worn.push(worn);
+      this.wornAll.push(worn);
     });
+  }
+
+  // While playing: each worn item follows its creature's attachment point on the creature's phase clock, whenever
+  // that skeleton was posed again (mdx/mdx_model.js playAttachments).
+  followWorn() {
+    this.wornAll = this.wornAll.filter((worn) => this.models.instances.has(worn.key));
+    for (const worn of this.wornAll) {
+      const model = this.models.modelOf(worn.hostKey);
+      if (model === null || model.poseVersion === worn.applied || model.playAttachments.length === 0) continue;
+      const points = model.playAttachments[phaseOf(worn.hostInstance, model.clocks)];
+      const point = points && points[worn.attachment];
+      if (point === undefined) continue;
+      worn.applied = model.poseVersion;
+      this.models.moveInstance(worn.key, new Matrix4().multiplyMatrices(worn.hostMatrix, new Matrix4().fromArray(point)));
+    }
   }
 
   // Worn items whose creature model is ready move to its posed attachment points.
@@ -306,6 +324,7 @@ export class SpawnStreamer {
 
   dispose() {
     this.worn = [];
+    this.wornAll = [];
     this.models.dispose();
     for (const markers of [this.markers, this.faintMarkers]) markers.dispose();
     this.entries.clear();

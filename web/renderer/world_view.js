@@ -289,6 +289,7 @@ export class WorldView {
     const budget = { left: SKELETON_BUDGET_MS };   // posing skeletons, shared by spawns and doodads, nearest kind first
     this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget);
     this.doodads.models.animate(clock.seconds, frameSeconds, radius, budget);
+    this.spawns.followWorn();
   }
 
   frame(now) {

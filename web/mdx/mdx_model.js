@@ -28,7 +28,7 @@ import { geometryBytes } from '../stats/gpu_memory.js';
 import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_material.js';
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { createMdxMaterial } from './mdx_material.js';
-import { groupMatrices, nodePose } from './mdx_pose.js';
+import { attachmentMatrices, groupMatrices, nodePose } from './mdx_pose.js';
 import { playClock, stillClock, textureMatrix } from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
@@ -56,6 +56,8 @@ export class MdxModel {
     this.animation = null;
     this.lastAnimated = 0;
     this.usedClocks = null;   // the clocks drawn instances use (streaming/model_streamer.js)
+    this.playAttachments = [];   // per clock, while playing: attachment id -> 16 numbers (model space, glTF axes)
+    this.poseVersion = 0;        // grows with every skeleton update
     this.emitters = [...(meta.emitters || [])];
     this.bytes = 0;
     this.ready = null;
@@ -128,6 +130,7 @@ export class MdxModel {
     for (let clock = 0; clock < this.clocks; clock += 1) {
       if (clocks !== null && clocks !== undefined && !clocks.has(clock)) continue;
       const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks));
+      this.playAttachments[clock] = attachmentMatrices(animation.nodes, pose);   // worn items follow these
       const groups = groupMatrices(pose, animation.groups);
       groups.forEach((g, index) => {
         const s = inverse.subarray(index * 16, index * 16 + 16);
@@ -147,6 +150,7 @@ export class MdxModel {
       });
     }
     texture.needsUpdate = true;
+    this.poseVersion += 1;
   }
 
   // The attachment points at the frozen pose: attachment id -> Matrix4 (model space, glTF axes), as the
