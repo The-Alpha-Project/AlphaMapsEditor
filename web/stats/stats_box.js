@@ -6,6 +6,8 @@
 // twice a second; the latest numbers are also kept in `snapshot` (and on
 // window.alphaMapsStats) for the headless screenshots.
 
+import { loadFailures } from '../streaming/load_failures.js';
+
 const REFRESH_MS = 500;
 const MB = 1024 * 1024;
 
@@ -102,6 +104,7 @@ export class StatsBox {
       budgetMb: sources === null ? 0 : sources.residency.budgetBytes / MB,
       poolMb: sources === null ? 0 : sources.pool.allocatedBytes / MB,
       poolPages: sources === null ? 0 : sources.pool.pageCount,
+      failures: loadFailures.recent.map((failure) => `${failure.queue}: ${failure.message}`),
     };
     window.alphaMapsStats = this.snapshot;
     if (!this.element.hidden) this.element.textContent = this.format(this.snapshot);
@@ -135,6 +138,9 @@ export class StatsBox {
         `Tex. pool   ${s.poolPages} pages, ${s.poolMb.toFixed(0)} MB allocated · model textures ${s.modelTextures}`,
         `Workers     ${s.workers} (${s.workerJobs} jobs)${failed ? ` · failed ${failed}` : ''}`,
       );
+    }
+    for (const failure of loadFailures.recent.slice(-3)) {
+      lines.push(`Failed      ${failure.queue}: ${failure.message}`);
     }
     if (this.camera !== null) {
       const { x, y, z } = this.camera.world;

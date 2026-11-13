@@ -39,6 +39,9 @@ const JOBS = {
 
 // Atlas images are data (alpha and shadow maps): no colour conversion, no premultiplying.
 const DATA_IMAGE = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+// Colour images (model and terrain textures, minimaps) for mipLevels: decoded as the browser
+// decodes for a canvas, so drawing and getImageData give their straight alpha back.
+const COLOR_IMAGE = { colorSpaceConversion: 'none' };
 
 self.addEventListener('message', (event) => {
   const { id, job, args } = event.data;
@@ -49,7 +52,7 @@ self.addEventListener('message', (event) => {
   }
   handler(args).then(
     ({ result, transfer }) => self.postMessage({ id, result }, transfer),
-    (error) => self.postMessage({ id, error: String(error.message || error) }),
+    (error) => self.postMessage({ id, error: `${String(error.message || error)} (${job} ${(args && args.url) || ''})` }),
   );
 });
 
@@ -79,25 +82,32 @@ async function loadDisplayImage({ url }) {
 // level, with no cross-process image copy and no mipmap generation on the GPU mid-flight.
 async function loadModelTexture({ url }) {
   const blob = await (await fetchOk(url)).blob();
-  const source = await createImageBitmap(blob, DATA_IMAGE);
+  const source = await createImageBitmap(blob, COLOR_IMAGE);
   const size = sizeClass(source.width, source.height);
   const levels = (await mipLevels(source, size, size)).map((level) => level.data);
   source.close();
   return { result: { levels, size }, transfer: levels.map((level) => level.buffer) };
 }
 
-// {width, height, data} from the full size down to 1 x 1, each level resized from the source.
+// {width, height, data} from the full size down to 1 x 1, straight (not premultiplied) RGBA:
+// each level is drawn from the one before with high-quality smoothing and read back with
+// getImageData, which returns straight alpha in every browser. (Resizing with
+// createImageBitmap(bitmap, {premultiplyAlpha: 'none', resizeWidth, ...}) inside this module
+// worker lost the alpha in Firefox 140 / Waterfox 6.6: a spider web texture, 82 % fully
+// transparent, came back with no transparent texel at all; Chromium kept it.)
 async function mipLevels(source, width, height) {
   const levels = [];
+  let previous = source;
   for (let level = 0; level < 16; level += 1) {
     const w = Math.max(1, width >> level);
     const h = Math.max(1, height >> level);
-    const bitmap = await createImageBitmap(source, { ...DATA_IMAGE, resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
     const canvas = new OffscreenCanvas(w, h);
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.drawImage(bitmap, 0, 0);
-    bitmap.close();
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(previous, 0, 0, w, h);
     levels.push({ width: w, height: h, data: new Uint8Array(context.getImageData(0, 0, w, h).data.buffer) });
+    previous = canvas;
     if (w === 1 && h === 1) break;
   }
   return levels;
@@ -392,7 +402,7 @@ async function loadLayout({ url }) {
 // array without three.js regenerating mipmaps for every layer (12 ms per new texture, measured).
 async function loadTexture({ url, size }) {
   const blob = await (await fetchOk(url)).blob();
-  const source = await createImageBitmap(blob, DATA_IMAGE);
+  const source = await createImageBitmap(blob, COLOR_IMAGE);
   const levels = (await mipLevels(source, size, size)).map((level) => level.data);
   source.close();
   return { result: { levels, size }, transfer: levels.map((level) => level.buffer) };
@@ -425,7 +435,8 @@ async function loadWdl({ url }) {
   let image = null;
   if (textureInfo !== undefined) {
     const source = json.images[json.textures[textureInfo.index].source];
-    const bitmap = await loadImage(new URL(source.uri, new URL(url, self.location.href)).href);
+    const minimapUrl = new URL(source.uri, new URL(url, self.location.href)).href;
+    const bitmap = await createImageBitmap(await (await fetchOk(minimapUrl)).blob(), COLOR_IMAGE);
     const size = sizeClass(bitmap.width, bitmap.height);
     image = { size, levels: (await mipLevels(bitmap, size, size)).map((level) => level.data) };
     bitmap.close();
@@ -453,8 +464,9 @@ function splitGlb(buffer) {
     if (type === CHUNK_BIN) binary = body;
     at += 8 + length;
   }
-  if (json === null || binary === null) throw new Error('GLB without JSON or BIN chunk');
-  return { json, binary };
+  if (json === null) throw new Error('GLB without a JSON chunk');
+  // A model with no geometry (particle emitters only, e.g. FreeStandingTorch02) has no BIN chunk.
+  return { json, binary: binary === null ? new ArrayBuffer(0) : binary };
 }
 
 // A fresh, tightly packed copy of one accessor (libs/gltf writes no strides or sparse data).

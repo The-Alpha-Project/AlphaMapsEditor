@@ -18,7 +18,7 @@ Läs uppifrån och ned från `main.js`. Varje ansvar har en ägare:
 | `renderer/scene_uniforms.js` | Ljus- och dimvärden som alla material delar, och dimmans GLSL. |
 | `camera/` | Flygkameran och dess tangenter. |
 | `lights/` | `lights.lit` utvärderat vid kameran och tiden (klientens regler) och himmelsvalvet. |
-| `streaming/` | Buffringsringarna, prioriteringen och laddköerna; `wmo_streamer.js` (WMO placements, models, instances, group culling) and `residency.js` (the GPU memory budget: nothing is released before it is reached, then farthest and least recently used first). |
+| `streaming/` | Buffringsringarna, prioriteringen och laddköerna; `wmo_streamer.js` (WMO placements, models, instances, group culling) , `residency.js` (the GPU memory budget: nothing is released before it is reached, then farthest and least recently used first) and `load_failures.js` (failed loads with their file, shown in the stats box). |
 | `terrain/` | Fin tile, WDL-tile, terrängshadern och den delade texturarrayen. |
 | `liquid/` | Vätskans material. |
 | `workers/` | Web Workers som hämtar och avkodar; huvudtråden laddar bara upp till GPU:n. Model GLBs are merged per material in the worker and sent as one buffer; texture mip chains are made there too. |

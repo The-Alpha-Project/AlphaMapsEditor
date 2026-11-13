@@ -2,6 +2,9 @@
 // Owns which jobs wait and which run: at most `concurrency` run at once,
 // the lowest priority value first. The streamer sets priorities and drops
 // jobs that are no longer wanted; the queue never decides what is wanted.
+// A failed job is counted here and recorded with its message in loadFailures.
+
+import { loadFailures } from './load_failures.js';
 
 export class LoadQueue {
   constructor(name, concurrency) {
@@ -60,7 +63,7 @@ export class LoadQueue {
       best.start()
         .catch((error) => {
           this.failed += 1;
-          console.warn(`${this.name} ${bestKey}:`, error.message || error);
+          loadFailures.record(this.name, bestKey, String(error.message || error));
         })
         .finally(() => {
           this.running.delete(bestKey);

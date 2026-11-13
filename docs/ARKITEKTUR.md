@@ -54,6 +54,14 @@ Regeln om ingen dynamisk minnesallokering gäller inte i Python och tas inte med
 
 ## Teknikval
 
+### Supported browsers
+
+Chromium (157 tested) and Firefox-based browsers (Waterfox 6.6.6, on Firefox 140, tested), on Linux with an AMD RX 580 (Mesa). Every visual check and `bench.sh` run is done in both, headless on the same GPU (`shoot.py` drives Chromium over DevTools, `shoot_fx.py` Waterfox over WebDriver BiDi), and both are reported. Requirements: WebGL 2, module workers, `OffscreenCanvas` with a 2D context in workers. GPU time needs `EXT_disjoint_timer_query_webgl2`, which Firefox does not expose; the stats box then says so.
+
+**Image decoding in the workers.** Colour textures (model and terrain textures, minimaps) are decoded with `createImageBitmap` (default alpha handling), and every mip level is drawn from the one before into an `OffscreenCanvas` and read back with `getImageData`, which gives straight (not premultiplied) RGBA in every browser. The earlier path, resizing with `createImageBitmap(bitmap, {premultiplyAlpha: 'none', resizeWidth, ...})`, lost the alpha in Firefox's module worker: the Duskwood spider web (82 % of its texels fully transparent) came back with no transparent texel and drew as a solid sheet, and the lantern glows as rectangles. Terrain alpha and shadow maps are data, not colour, and keep `premultiplyAlpha: 'none'`.
+
+**Failed loads** are recorded with the file (`web/streaming/load_failures.js`): the stats box lists the latest three and the console all. The first one found this way: GLBs of models without geometry have no BIN chunk, which the worker refused (FreeStandingTorch02); they now load as empty models.
+
 | Område | Val | Motivering |
 | --- | --- | --- |
 | Språk | Python 3.15 | Stabil sedan 9 okt 2026; snabbare JIT och `lazy` imports för kortare uppstart |
@@ -355,7 +363,7 @@ Varje delsteg ska ge något som går att köra och se.
    3. WMO buildings with liquid, light maps for interiors (as the client) and the work light (done).
    4. MDX doodads (trees, fences, rocks, WMO furniture), instanced per model, duplicates removed via `unique_id` (done).
    5. NPCs and GOs from the database as a model or a marker (done). Humanoid NPCs are drawn as their race and sex base model with their baked texture, hair and geosets; helmets, shoulder pads and the weapons the server gives them are item models at the model's attachment points, in the bind pose. Animations come later.
-   6. Performance pass (after 3.5). Goal: flight p99 under 16.6 ms and worst frame under 33 ms.
+   6. Performance pass (after 3.5). Goal: flight p99 under 16.6 ms and worst frame under 33 ms, measured in Chromium and Waterfox.
       - A RAM tier between the GPU and the network: evicted data stays decoded in RAM (setting `streaming.ram_budget_mb`; measure the practical per-tab limit first; the host has 128 GB).
       - GPU-ready DXT textures: keep the BLP's own DXT blocks and mip levels (e.g. KTX2) and upload them with `WEBGL_compressed_texture_s3tc` into the texture pool, skipping PNG decoding and worker mip generation. PNG stays for the minimap and debugging.
       - Preloading the work area at start-up (a radius setting) behind a progress bar.
@@ -368,7 +376,7 @@ Varje delsteg ska ge något som går att köra och se.
       2. MDX texture animations (`TXAN`, UV scrolling), e.g. some fires and waterfalls.
       3. Particle emitters and ribbons (fire, chimney smoke, braziers), with a setting `render.particles`; its default is decided after seeing it.
       4. Bugs found with camera lines from testing:
-         - Duskwood spider web, `#x=-10275.6&y=519.3&z=42.5&facing=4.46&pitch=0.06`: the web is geoset 2 of `duskwoodtreecanopy02` (filter mode 2, alpha blend, double-sided, `duskwoodtree01_web.png`, alpha 0 on 53 609 of 65 536 texels). In the headless Chromium (ANGLE/Vulkan) it draws as a thin web; in the tester's browser as a solid pale sheet. So the model and its blend are right and the difference is in that browser, most likely the texture's alpha lost in the worker's decode (`createImageBitmap` with `premultiplyAlpha: 'none'`, drawn to an `OffscreenCanvas`). The lamp-glow rectangle seen earlier may be the same. To check: the browser and GPU, and a decode that keeps alpha in every browser. Lock-axis billboards are not involved here.
+         - Duskwood spider web, `#x=-10275.6&y=519.3&z=42.5&facing=4.46&pitch=0.06`: fixed before 3.6. The web (geoset 2 of `duskwoodtreecanopy02`, alpha blend, double-sided) drew as a solid sheet in Firefox-based browsers because the worker's decode lost the texture's alpha there (see Supported browsers); the lantern-glow rectangles had the same cause. Lock-axis billboards were not involved.
    Uppgifter när steg 3 är klart:
    - The stats box (`render.stats_box`) defaults to off (done early, after 3.5, migration 011); `render.stats_toggle_key` (I) shows and hides it on the page, and it shows the camera position as a link fragment (`#x=...&pitch=...`).
 
@@ -412,6 +420,12 @@ Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och 
 | 3.5 | ground, work mode | 1.45 ms (690 fps) | 1.36 ms | 1.30 ms | 550 | 694 880 | 735 MB |
 | 3.5 | Stormwind gate, fog | 3.34 ms | 3.24 ms | 1.18 ms | 1 700 | 685 035 | 706 MB |
 | 3.5 | Stormwind trade district, fog | 4.35 ms | 4.25 ms | 1.14 ms | 1 952 | 945 389 | 728 MB |
+| 3.5, alpha fix, Chromium | start, fog | 1.18 ms | 1.10 ms | 0.93 ms | 338 | 499 471 | 728 MB |
+| 3.5, alpha fix, Chromium | ground, work mode | 1.23 ms | 1.14 ms | 0.90 ms | 551 | 694 880 | 735 MB |
+| 3.5, alpha fix, Waterfox | start, fog | 3.13 ms | 1.27 ms | – | 338 | 499 471 | 728 MB |
+| 3.5, alpha fix, Waterfox | start, work mode | 3.50 ms | 2.66 ms | – | 700 | 588 190 | 728 MB |
+| 3.5, alpha fix, Waterfox | ground, fog | 3.11 ms | 1.49 ms | – | 484 | 651 639 | 735 MB |
+| 3.5, alpha fix, Waterfox | ground, work mode | 3.59 ms | 2.45 ms | – | 551 | 694 880 | 735 MB |
 
 From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a straight line at 150 yards/s, 160 yards up, from Duskwood's edge over Goldshire into Stormwind, starting outside Stormwind's preload radius, so the city loads during the flight. Reported: median, 99th percentile and worst frame.
 
@@ -422,6 +436,8 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | before 3.4, stall fixed | 2.1 km, fog | 0.6-0.7 ms | 5.6-6.3 ms | 12-18 ms | 0 (in 4 of 4 runs) |
 | 3.4, with doodads | 2.1 km, fog | 0.3-0.4 ms | 6.4-6.7 ms | 36-42 ms | 1 (one frame at about 100 yards, outside the frame's own work; see below) |
 | 3.5, with NPCs and GOs | 2.1 km, fog | 0.4 ms | 6.7 ms | 32.3 ms | 0 (the slowest frames are deep in Stormwind, at 2 060-2 120 yards) |
+| 3.5, alpha fix, Chromium (3 runs) | 2.1 km, fog | 0.4-0.5 ms | 7.1-9.0 ms | 36-94 ms | 1-2 (the frame at about 110 yards in every run) |
+| 3.5, alpha fix, Waterfox | 2.1 km, fog | 3.5 ms | 21.6 ms | 34.5 ms | 1 (72 frames over 16 ms, mostly in Stormwind) |
 
 **Step 3.4 (doodads), what was found on the way.**
 
