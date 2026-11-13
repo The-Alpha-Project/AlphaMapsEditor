@@ -20,8 +20,12 @@ from dataclasses import dataclass
 from app.config import AppConfig
 from app.database.pool import ConnectionPool
 from app.events.hub import EventHub
+from app.lookups.owner import LookupOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
+from app.spawns.creatures.owner import CreatureSpawns
+from app.spawns.gameobjects.owner import GameObjectSpawns
+from app.spawns.services import SpawnServices
 from app.status.board import StatusBoard
 from app.status.monitor import StatusMonitor
 
@@ -38,6 +42,7 @@ class Services:
     status_board: StatusBoard
     status_monitor: StatusMonitor
     settings_watcher: SettingsVersionWatcher
+    spawns: SpawnServices
 
 
 def bootstrap(config: AppConfig) -> Services:
@@ -52,6 +57,13 @@ def bootstrap(config: AppConfig) -> Services:
     status_board = StatusBoard(hub)
     status_monitor = StatusMonitor(config, server_pool, settings, status_board)
     settings_watcher = SettingsVersionWatcher(settings, hub)
+    # Spawns are read from alpha-core's world database by schema name, on their own pool.
+    alpha_pool = ConnectionPool(config.database, database=None, max_size=8)
+    spawns = SpawnServices(
+        creatures=CreatureSpawns(alpha_pool, settings),
+        gameobjects=GameObjectSpawns(alpha_pool, settings),
+        lookups=LookupOwner(config.cache_dir),
+    )
 
     # Steps 2-6 once, synchronously, so the first page load already has a status.
     status_monitor.check_once()
@@ -69,4 +81,5 @@ def bootstrap(config: AppConfig) -> Services:
         status_board=status_board,
         status_monitor=status_monitor,
         settings_watcher=settings_watcher,
+        spawns=spawns,
     )

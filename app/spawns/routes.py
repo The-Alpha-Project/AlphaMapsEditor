@@ -1,0 +1,130 @@
+#!/usr/bin/env python3.15
+# -*- coding: utf-8 -*-
+"""HTTP routes for spawns. The spawn owners say what stands where; the lookup
+owner says what each display looks like.
+
+GET /api/spawns/<map>/<row>_<col>
+    {"map", "row", "col",
+     "creatures":   [{id, entry, entries, name, subname, position, orientation,
+                      display, displays, scale, ignored, movement_type, wander_distance}],
+     "gameobjects": [{id, entry, exists, name, type, position, rotation, display, scale,
+                      state, ignored}],
+     "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid}},
+     "gameobject_displays": {id: {model, wmo}}}
+
+Positions and rotations are in world axes (x north, y west, z up); paths are
+relative to /cache/. Ignored spawns are included with ignored = true: the page
+decides whether to show them (spawns.show_ignored). A display the lookups do not
+know comes back with model null, so the page shows a marker.
+"""
+
+from typing import Any
+
+from flask import Blueprint, Response, jsonify
+
+from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner
+from app.spawns.creatures.owner import CreatureSpawn
+from app.spawns.gameobjects.owner import GameObjectSpawn
+from app.spawns.services import SpawnServices
+
+
+def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
+    blueprint = Blueprint("spawns", __name__)
+
+    def tile(map_id: int, row: int, col: int) -> tuple[Response, int]:
+        try:
+            creatures = services.creatures.in_tile(map_id, row, col)
+            gameobjects = services.gameobjects.in_tile(map_id, row, col)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        return jsonify(tile_document(map_id, row, col, creatures, gameobjects, services.lookups)), 200
+
+    blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
+    return blueprint
+
+
+def tile_document(
+    map_id: int,
+    row: int,
+    col: int,
+    creatures: list[CreatureSpawn],
+    gameobjects: list[GameObjectSpawn],
+    lookups: LookupOwner,
+) -> dict[str, Any]:
+    creature_displays: dict[int, CreatureDisplay | None] = {}
+    for spawn in creatures:
+        if spawn.display_id is not None and spawn.display_id not in creature_displays:
+            creature_displays[spawn.display_id] = lookups.creature_display(spawn.display_id)
+    gameobject_displays: dict[int, GameObjectDisplay | None] = {}
+    for go in gameobjects:
+        if go.display_id is not None and go.display_id not in gameobject_displays:
+            gameobject_displays[go.display_id] = lookups.gameobject_display(go.display_id)
+    return {
+        "map": map_id,
+        "row": row,
+        "col": col,
+        "creatures": [_creature(spawn, creature_displays.get(spawn.display_id or -1)) for spawn in creatures],
+        "gameobjects": [_gameobject(go) for go in gameobjects],
+        "creature_displays": {str(key): _creature_display(value) for key, value in creature_displays.items()},
+        "gameobject_displays": {
+            str(key): _gameobject_display(value) for key, value in gameobject_displays.items()
+        },
+    }
+
+
+def effective_scale(spawn: CreatureSpawn, display: CreatureDisplay | None) -> float:
+    """OBJECT_FIELD_SCALE_X as alpha-core sets it: the template's, else the display's, else 1."""
+    if spawn.template_scale != 0:
+        return spawn.template_scale
+    return display.scale if display is not None else 1.0
+
+
+def _creature(spawn: CreatureSpawn, display: CreatureDisplay | None) -> dict[str, Any]:
+    return {
+        "id": spawn.spawn_id,
+        "entry": spawn.entry,
+        "entries": list(spawn.entries),
+        "name": spawn.name,
+        "subname": spawn.subname,
+        "position": list(spawn.position),
+        "orientation": spawn.orientation,
+        "display": spawn.display_id,
+        "displays": list(spawn.displays),
+        "scale": effective_scale(spawn, display),
+        "ignored": spawn.ignored,
+        "movement_type": spawn.movement_type,
+        "wander_distance": spawn.wander_distance,
+    }
+
+
+def _gameobject(spawn: GameObjectSpawn) -> dict[str, Any]:
+    return {
+        "id": spawn.spawn_id,
+        "entry": spawn.entry,
+        "exists": spawn.exists,
+        "name": spawn.name,
+        "type": spawn.type,
+        "position": list(spawn.position),
+        "rotation": list(spawn.rotation),
+        "display": spawn.display_id,
+        "scale": spawn.scale,
+        "state": spawn.state,
+        "ignored": spawn.ignored,
+    }
+
+
+def _creature_display(display: CreatureDisplay | None) -> dict[str, Any]:
+    if display is None:
+        return {"model": None, "textures": {}, "geosets": None, "humanoid": False}
+    return {
+        "model": display.model,
+        "textures": {str(slot): path for slot, path in display.textures.items()},
+        "geosets": list(display.geosets) if display.geosets is not None else None,
+        "humanoid": display.humanoid,
+    }
+
+
+def _gameobject_display(display: GameObjectDisplay | None) -> dict[str, Any]:
+    if display is None:
+        return {"model": None, "wmo": False}
+    return {"model": display.model, "wmo": display.wmo}

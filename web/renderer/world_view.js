@@ -1,8 +1,8 @@
 // Owner of the 3D view: the WebGL renderer, the scene and the frame loop.
 // Builds the parts top-down and hands each frame to them in order:
 //
-//   camera -> minimap -> light at the camera -> shared uniforms -> terrain, placement, WMO and doodad streaming
-//   -> model textures -> memory budget -> sky -> render -> stats
+//   camera -> minimap -> light at the camera -> shared uniforms -> terrain, placement, WMO, doodad and spawn
+//   streaming -> model textures -> memory budget -> sky -> render -> stats
 //
 // Colour: the client lights and blends in its own (gamma) colour space, and
 // lights.lit colours are meant for that, so three.js colour management is
@@ -24,6 +24,9 @@ import { TerrainStreamer } from '../streaming/terrain_streamer.js';
 import { WmoStreamer } from '../streaming/wmo_streamer.js';
 import { DoodadStreamer } from '../streaming/doodad_streamer.js';
 import { PlacementStore } from '../streaming/placement_store.js';
+import { SpawnStore } from '../streaming/spawn_store.js';
+import { SpawnStreamer } from '../streaming/spawn_streamer.js';
+import { markerProgramVariants } from '../spawns/spawn_markers.js';
 import { mdxProgramVariants } from '../mdx/mdx_material.js';
 import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
@@ -105,9 +108,12 @@ export class WorldView {
       firstDraws: this.firstDraws };
     this.doodads = new DoodadStreamer(models);
     this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
+    this.spawnStore = new SpawnStore({ loader, map });
+    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
-    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, residency: this.residency,
+    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
+      residency: this.residency,
       textures: this.modelTextures, pool: this.pool });
     this.minimap = new MinimapView(elements.minimap, settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles,
@@ -116,7 +122,8 @@ export class WorldView {
     this.applySettings();
     // Every program the view can need, used once now (see renderer/gpu_uploader.js).
     this.warmPrograms = [wmoProgramVariants(this.shared.uniforms, this.wmoLight),
-      mdxProgramVariants(this.shared.uniforms, this.wmoLight), liquidProgramVariants(this.liquidMaterials)];
+      mdxProgramVariants(this.shared.uniforms, this.wmoLight), liquidProgramVariants(this.liquidMaterials),
+      markerProgramVariants(this.shared.uniforms)];
     for (const variants of this.warmPrograms) this.uploader.warmUp(variants.group, this.camera.camera);
     this.pool.warmUp();
     new ResizeObserver(() => this.resize()).observe(this.canvas);
@@ -131,6 +138,7 @@ export class WorldView {
     this.streamer.applySettings();
     this.wmos.applySettings();
     this.doodads.applySettings();
+    this.spawns.applySettings();
     this.wmoLight.apply(this.settings);
     this.loader.resize(value('streaming.decode_workers'));
     this.stats.setVisible(value('render.stats_box') === true);
@@ -184,6 +192,10 @@ export class WorldView {
     this.placements.update();
     this.wmos.update(eye, this.camera.camera, fogFar);
     this.doodads.update(eye, fogFar);
+    this.spawnStore.request(eye, Math.max(this.settings.value('lod.marker_radius'),
+      this.settings.value('lod.model_preload_radius')));
+    this.spawnStore.update();
+    this.spawns.update(eye, fogFar);
     this.modelTextures.update(this.settings);
     this.residency.enforce();
     this.pool.flush();

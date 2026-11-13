@@ -12,7 +12,8 @@
 // approximated): outside, the sun as on the terrain (ambient + direct x N.L);
 // inside a WMO, the doodad's own colour (MODD) from a fixed interior
 // direction (interiorSunDir) plus half of it as ambient; with the work light,
-// plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0).
+// plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0); outside, rgb
+// scales the sun's light (1 for doodads, dimmer for ignored spawns: streaming/spawn_streamer.js).
 // Fog as everywhere; additive layers fade to black, so they do not glow in fog.
 
 import {
@@ -54,7 +55,7 @@ void main() {
     vec3 lit = min(color * 0.5 + color * max(dot(n, -uInteriorDirection), 0.0), vec3(1.0));
     vLight = mix(lit, vec3(1.0), uWorkLight);
   } else {
-    vLight = min(uAmbient + uDirect * max(dot(n, -uLightDirection), 0.0), vec3(1.0));
+    vLight = min(uAmbient + uDirect * max(dot(n, -uLightDirection), 0.0), vec3(1.0)) * instanceLight.rgb;
   }
 }
 `;

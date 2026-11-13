@@ -1,0 +1,140 @@
+#!/usr/bin/env python3.15
+# -*- coding: utf-8 -*-
+"""The one owner of display lookups: display id -> model and textures.
+
+    owner = LookupOwner(cache_dir)
+    owner.creature_display(display_id) -> CreatureDisplay | None
+    owner.gameobject_display(display_id) -> GameObjectDisplay | None
+
+Callers never learn where an answer comes from. Today every answer comes from
+the extractor's lookup files (cache/lookups/v<n>/, extractor/steps/lookups.py),
+because alpha_dbc lacks CreatureModelData and the files already join the
+tables with the model and texture paths. The files are read on first use and
+again whenever the cache manifest changes (a new `make extract`).
+
+Paths in the answers are relative to cache/, so the web page fetches
+/cache/<path>. Replaceable texture ids are the client's: 11, 12 and 13 the
+creature skins (CGUnit_C::InitializeTextureVariations), 1 a humanoid's baked
+texture and 6 its hair.
+"""
+
+import json
+import logging
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+MANIFEST = "manifest.json"
+STEP = "lookups"
+SKIN_SLOTS = (11, 12, 13)
+BAKED_SLOT = 1
+HAIR_SLOT = 6
+
+
+@dataclass(frozen=True)
+class CreatureDisplay:
+    display_id: int
+    model: str | None  # GLB path under cache/, None when the model is missing
+    scale: float  # CreatureDisplayInfo scale, used when the template's scale is 0
+    textures: dict[int, str] = field(default_factory=dict)  # replaceable id -> PNG under cache/
+    geosets: tuple[int, ...] | None = None  # shown geosets of a humanoid; None shows all
+    humanoid: bool = False
+
+
+@dataclass(frozen=True)
+class GameObjectDisplay:
+    display_id: int
+    model: str | None
+    wmo: bool  # the model is a WMO (ships, a moonwell), not an MDX
+
+
+@dataclass
+class _Tables:
+    stamp: str
+    creatures: dict[str, Any]
+    gameobjects: dict[str, Any]
+    models_dir: str
+    textures_dir: str
+
+
+class LookupOwner:
+    def __init__(self, cache_dir: Path) -> None:
+        self._cache_dir = cache_dir
+        self._lock = threading.Lock()
+        self._tables: _Tables | None = None
+
+    def creature_display(self, display_id: int) -> CreatureDisplay | None:
+        tables = self._current()
+        row = tables.creatures.get(str(display_id)) if tables else None
+        if tables is None or row is None:
+            return None
+        return _creature_display(display_id, row, tables)
+
+    def gameobject_display(self, display_id: int) -> GameObjectDisplay | None:
+        tables = self._current()
+        row = tables.gameobjects.get(str(display_id)) if tables else None
+        if tables is None or row is None:
+            return None
+        model = f"{tables.models_dir}/{row['model']}" if row.get("model") else None
+        wmo = str(row.get("source", "")).lower().endswith(".wmo")
+        return GameObjectDisplay(display_id=display_id, model=model, wmo=wmo)
+
+    def _current(self) -> _Tables | None:
+        """The lookup tables of the current cache, re-read when the manifest changed."""
+        manifest_path = self._cache_dir / MANIFEST
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            log.warning("cannot read %s: %s", manifest_path, error)
+            return None
+        stamp = str(manifest.get("generated_at", ""))
+        with self._lock:
+            if self._tables is None or self._tables.stamp != stamp:
+                self._tables = self._load(manifest, stamp)
+            return self._tables
+
+    def _load(self, manifest: dict[str, Any], stamp: str) -> _Tables | None:
+        step = manifest.get("steps", {}).get(STEP)
+        if not step:
+            log.warning("the cache has no %s step", STEP)
+            return None
+        directory = self._cache_dir / step["path"]
+        creatures = json.loads((directory / "creature_displays.json").read_text(encoding="utf-8"))
+        gameobjects = json.loads((directory / "gameobject_displays.json").read_text(encoding="utf-8"))
+        log.info("lookups loaded from %s", directory)
+        return _Tables(
+            stamp=stamp,
+            creatures=creatures["displays"],
+            gameobjects=gameobjects["displays"],
+            models_dir=creatures["models_dir"],
+            textures_dir=creatures["textures_dir"],
+        )
+
+
+def _creature_display(display_id: int, row: dict[str, Any], tables: _Tables) -> CreatureDisplay:
+    def texture(path: str | None) -> str | None:
+        return f"{tables.textures_dir}/{path}" if path else None
+
+    textures: dict[int, str] = {}
+    for slot, path in zip(SKIN_SLOTS, row.get("textures") or (), strict=False):
+        if (url := texture(path)) is not None:
+            textures[slot] = url
+    humanoid = row.get("humanoid")
+    geosets: tuple[int, ...] | None = None
+    if humanoid:
+        if (baked := texture(humanoid.get("baked"))) is not None:
+            textures[BAKED_SLOT] = baked
+        if (hair := texture(humanoid.get("hair_texture"))) is not None:
+            textures[HAIR_SLOT] = hair
+        geosets = tuple(humanoid.get("geosets") or ())
+    return CreatureDisplay(
+        display_id=display_id,
+        model=f"{tables.models_dir}/{row['model']}" if row.get("model") else None,
+        scale=float(row.get("scale") or 1.0),
+        textures=textures,
+        geosets=geosets,
+        humanoid=bool(humanoid),
+    )

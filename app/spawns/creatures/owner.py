@@ -1,0 +1,104 @@
+#!/usr/bin/env python3.15
+# -*- coding: utf-8 -*-
+"""The one owner of NPC spawns (alpha_world.spawns_creatures), read only.
+
+    owner = CreatureSpawns(server_pool, settings)
+    owner.in_tile(map_id, row, col) -> list[CreatureSpawn]
+
+Queried per map (the table's only index) and filtered on x/y without an
+index (decided in step 2, measured at about 24 ms per tile over the network).
+alpha-core's schema is never changed.
+
+Which creature a spawn shows: alpha-core picks one of spawn_entry1-4 and one
+of the template's display_id1-4 at random each time it spawns
+(CreatureSpawn.py, CreatureUtils.generate_creature_display_id). The editor
+picks the first non-zero of each, so the view is stable, and lists them all.
+Scale as alpha-core sets OBJECT_FIELD_SCALE_X (CreatureManager.py): the
+template's scale, or the display's when the template says 0; the 0.5.3
+client draws that scale as it is (Unit_C.cpp: GetScale()).
+"""
+
+from dataclasses import dataclass
+
+from app.database.pool import ConnectionPool
+from app.database.queries import Row, fetch_all, quote_identifier
+from app.settings.owner import SettingsOwner
+from app.spawns.tiles import tile_bounds
+
+WORLD_DATABASE_SETTING = "alpha_core.world_database"
+
+_SQL = """
+SELECT s.spawn_id, s.spawn_entry1, s.spawn_entry2, s.spawn_entry3, s.spawn_entry4,
+       s.position_x, s.position_y, s.position_z, s.orientation, s.ignored,
+       s.movement_type, s.wander_distance,
+       t.entry, t.name, t.subname, t.scale,
+       t.display_id1, t.display_id2, t.display_id3, t.display_id4
+FROM {db}.spawns_creatures AS s
+LEFT JOIN {db}.creature_template AS t ON t.entry = CASE
+    WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
+    WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2
+    WHEN s.spawn_entry3 <> 0 THEN s.spawn_entry3
+    ELSE s.spawn_entry4 END
+WHERE s.map = %s
+  AND s.position_x > %s AND s.position_x <= %s
+  AND s.position_y > %s AND s.position_y <= %s
+ORDER BY s.spawn_id
+"""
+
+
+@dataclass(frozen=True)
+class CreatureSpawn:
+    spawn_id: int
+    entries: tuple[int, ...]  # the non-zero spawn_entry1-4
+    entry: int | None  # the shown template, None when it does not exist
+    name: str
+    subname: str
+    position: tuple[float, float, float]  # world axes
+    orientation: float  # radians around z, 0 = north (+x)
+    displays: tuple[int, ...]  # the template's non-zero display_id1-4
+    display_id: int | None  # the shown display
+    template_scale: float  # 0 = use the display's scale
+    ignored: bool
+    movement_type: int
+    wander_distance: float
+
+
+class CreatureSpawns:
+    def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
+        self._pool = pool
+        self._settings = settings
+
+    def in_tile(self, map_id: int, row: int, col: int) -> list[CreatureSpawn]:
+        bounds = tile_bounds(row, col)
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        rows = fetch_all(
+            self._pool,
+            _SQL.format(db=database),
+            (map_id, bounds.x_min, bounds.x_max, bounds.y_min, bounds.y_max),
+        )
+        return [_spawn(row) for row in rows]
+
+
+def _spawn(row: Row) -> CreatureSpawn:
+    entries = _non_zero(row, "spawn_entry", 4)
+    displays = _non_zero(row, "display_id", 4) if row["entry"] is not None else ()
+    return CreatureSpawn(
+        spawn_id=int(row["spawn_id"]),
+        entries=entries,
+        entry=int(row["entry"]) if row["entry"] is not None else None,
+        name=str(row["name"] or ""),
+        subname=str(row["subname"] or ""),
+        position=(float(row["position_x"]), float(row["position_y"]), float(row["position_z"])),
+        orientation=float(row["orientation"]),
+        displays=displays,
+        display_id=displays[0] if displays else None,
+        template_scale=float(row["scale"] or 0.0),
+        ignored=bool(row["ignored"]),
+        movement_type=int(row["movement_type"]),
+        wander_distance=float(row["wander_distance"]),
+    )
+
+
+def _non_zero(row: Row, prefix: str, count: int) -> tuple[int, ...]:
+    values = (int(row[f"{prefix}{number}"] or 0) for number in range(1, count + 1))
+    return tuple(value for value in values if value != 0)

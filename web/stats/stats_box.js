@@ -56,6 +56,7 @@ export class StatsBox {
     const streaming = sources === null ? null : sources.terrain.stats();
     const wmo = sources === null ? null : sources.wmo.stats();
     const doodads = sources === null ? null : sources.doodads.stats();
+    const spawns = sources === null ? null : sources.spawns.stats();
     this.snapshot = {
       fps: (this.frames * 1000) / periodMs,
       frameMs: this.frames ? this.frameTime / this.frames : 0,
@@ -72,6 +73,7 @@ export class StatsBox {
       streaming,
       wmo,
       doodads,
+      spawns,
       released: sources === null ? 0 : sources.residency.released,
       modelTextures: sources === null ? 0 : sources.textures.count,
       budgetMb: sources === null ? 0 : sources.residency.budgetBytes / MB,
@@ -95,6 +97,7 @@ export class StatsBox {
     for (const [name, mb] of Object.entries(s.gpuByCategory)) lines.push(`  ${name.padEnd(18)}${mb.toFixed(1)} MB`);
     if (s.streaming !== null) {
       const t = s.streaming;
+      const failed = t.failed + s.wmo.failed + s.doodads.failed + s.spawns.failed + s.spawns.failedTiles;
       lines.push(
         `Load queue  fine ${t.fineQueued}+${t.fineActive} · WDL ${t.farQueued}+${t.farActive}`
           + ` · tex ${t.texturesQueued}+${t.texturesActive} · GPU ${t.attachWaiting}`,
@@ -103,8 +106,11 @@ export class StatsBox {
           + ` · building ${s.wmo.building}`,
         `Doodads     ${s.doodads.models} models · ${s.doodads.shown}/${s.doodads.instances} shown`
           + ` · queue ${s.doodads.queued}+${s.doodads.active} · building ${s.doodads.building}`,
+        `Spawns      ${s.spawns.creatures} NPC · ${s.spawns.gameobjects} GO in ${s.spawns.tiles} tiles · `
+          + `${s.spawns.models} models · ${s.spawns.shown} drawn · ${s.spawns.markers} markers`
+          + ` · queue ${s.spawns.queued}+${s.spawns.active}`,
         `Tex. pool   ${s.poolPages} pages, ${s.poolMb.toFixed(0)} MB allocated · model textures ${s.modelTextures}`,
-        `Workers     ${s.workers} (${s.workerJobs} jobs)${t.failed + s.wmo.failed + s.doodads.failed ? ` · failed ${t.failed + s.wmo.failed + s.doodads.failed}` : ''}`,
+        `Workers     ${s.workers} (${s.workerJobs} jobs)${failed ? ` · failed ${failed}` : ''}`,
       );
     }
     return lines.join('\n');

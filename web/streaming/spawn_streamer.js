@@ -1,0 +1,238 @@
+// Owner of the NPCs and game objects around the camera, from the SpawnStore.
+// Each spawn becomes an instance of a model variant in its ModelStreamer (an
+// NPC's display sets the model's textures and, for humanoids, its geosets; a
+// game object shows its model as it is), and a marker wherever no model of it
+// is drawn. Settings (all live):
+//
+//   lod.model_preload_radius     models are loaded for spawns inside it
+//   lod.model_render_radius      models are drawn inside it (never beyond the fog)
+//   lod.marker_radius            markers are drawn inside it (never beyond the fog)
+//   spawns.load_creatures        NPCs on/off;   spawns.creature_display   model | marker
+//   spawns.load_gameobjects      GOs on/off;    spawns.gameobject_display model | marker
+//   spawns.show_ignored          also show ignored spawns (content 0.5.3 does not have), dimmed
+//   spawns.ignored_brightness    how dim
+//   spawns.marker_size           marker height scale, yards
+//   streaming.concurrency_models simultaneous model fetches
+//
+// Placement, as the client: an NPC turned by its orientation around the up
+// axis and scaled by the scale the app worked out (Unit_C.cpp); a game object
+// turned by its quaternion and scaled by its size (GameObject_C.cpp:
+// UpdateMatrix). Light: the sun, as for doodads outside; the client's lighting
+// of units inside buildings is not done (a known approximation).
+// Game objects whose display is a WMO (seven displays: ships, a moonwell) and
+// displays the client data lacks are shown as markers.
+
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import { worldToThree } from '../renderer/coordinates.js';
+import { SpawnMarkers } from '../spawns/spawn_markers.js';
+import { ModelStreamer } from './model_streamer.js';
+
+const GRID_CELL = 64;            // yards, for the marker plan
+const MARKER_REPLAN_MS = 150;    // at most this often while models come and go
+const TINT = { creature: [1.0, 0.82, 0.2], gameobject: [0.3, 0.8, 1.0] };
+const UP = new Vector3(0, 1, 0);
+
+export class SpawnStreamer {
+  constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, firstDraws, spawns }) {
+    Object.assign(this, { settings, spawns });
+    this.models = new ModelStreamer({ scene, loader, settings, shared, wmoLight, memory, residency, textures,
+      firstDraws, config: {
+        name: 'spawns',
+        category: 'spawns',
+        radii: () => ({ preload: settings.value('lod.model_preload_radius'),
+          render: settings.value('lod.model_render_radius') }),
+        concurrency: () => settings.value('streaming.concurrency_models'),
+        shows: (kind) => this.showsModel(kind),
+      } });
+    this.markers = new SpawnMarkers(scene, shared.uniforms);
+    this.entries = new Map();     // 'c<id>' | 'g<id>' -> {key, type, ignored, position (three.js), instance}
+    this.grid = new Map();        // cell key -> entries in it
+    this.variants = new Map();    // variant key -> variant
+    this.seenVersion = -1;
+    this.lastMarkers = null;      // {x, y, z, fogFar, drawVersion, at}
+    this.eyeThree = new Vector3();
+    this.shownMarkers = 0;
+    this.brightness = settings.value('spawns.ignored_brightness');
+  }
+
+  applySettings() {
+    const brightness = this.settings.value('spawns.ignored_brightness');
+    if (brightness !== this.brightness) {
+      this.brightness = brightness;
+      for (const entry of this.entries.values()) {
+        if (entry.ignored && entry.instance !== null) entry.instance.light.fill(brightness, 0, 3);
+      }
+    }
+    this.models.invalidate();
+    this.lastMarkers = null;
+  }
+
+  update(eye, fogFar) {
+    if (this.spawns.version !== this.seenVersion) this.addSpawns();
+    this.models.update(eye, fogFar);
+    if (this.needsMarkers(eye, fogFar)) this.planMarkers(eye, fogFar);
+  }
+
+  // --- What is shown --------------------------------------------------------------
+
+  // Model instance kinds are '<type>' or '<type>_ignored'.
+  showsModel(kind) {
+    const type = kind.startsWith('creature') ? 'creature' : 'gameobject';
+    const mode = this.settings.value(type === 'creature' ? 'spawns.creature_display' : 'spawns.gameobject_display');
+    return mode === 'model' && this.showsType(type, kind.endsWith('_ignored'));
+  }
+
+  showsType(type, ignored) {
+    const load = this.settings.value(type === 'creature' ? 'spawns.load_creatures' : 'spawns.load_gameobjects');
+    return load === true && (!ignored || this.settings.value('spawns.show_ignored') === true);
+  }
+
+  // --- Spawns into instances ------------------------------------------------------------
+
+  addSpawns() {
+    this.seenVersion = this.spawns.version;
+    for (const [id, spawn] of this.spawns.creatures) {
+      if (!this.entries.has(`c${id}`)) this.addCreature(id, spawn);
+    }
+    for (const [id, spawn] of this.spawns.gameobjects) {
+      if (!this.entries.has(`g${id}`)) this.addGameObject(id, spawn);
+    }
+    this.lastMarkers = null;
+  }
+
+  addCreature(id, spawn) {
+    const [x, y, z] = spawn.position;
+    const position = worldToThree(x, y, z, new Vector3());
+    const display = spawn.display === null ? undefined : this.spawns.creatureDisplays.get(spawn.display);
+    let instance = null;
+    if (display !== undefined && display.model !== null) {
+      const matrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
+        new Vector3().setScalar(spawn.scale));
+      instance = this.addInstance(`c${id}`, this.creatureVariant(spawn.display, display), 'creature', spawn, matrix);
+    }
+    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance });
+  }
+
+  addGameObject(id, spawn) {
+    const [x, y, z] = spawn.position;
+    const position = worldToThree(x, y, z, new Vector3());
+    const display = spawn.display === null ? undefined : this.spawns.gameobjectDisplays.get(spawn.display);
+    let instance = null;
+    if (display !== undefined && display.model !== null && !display.wmo) {
+      // World axes to three.js axes, as positions: (x, y, z) -> (-y, z, -x); w stays.
+      const [qx, qy, qz, qw] = spawn.rotation;
+      const rotation = new Quaternion(-qy, qz, -qx, qw).normalize();
+      const matrix = new Matrix4().compose(position, rotation, new Vector3().setScalar(spawn.scale));
+      instance = this.addInstance(`g${id}`, this.modelVariant(display.model), 'gameobject', spawn, matrix);
+    }
+    this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance });
+  }
+
+  addInstance(key, variant, type, spawn, matrix) {
+    const brightness = spawn.ignored ? this.brightness : 1;
+    const light = [brightness, brightness, brightness, 0];   // outside light, dimmed for ignored spawns
+    this.models.addInstance(key, variant, spawn.ignored ? `${type}_ignored` : type, matrix, spawn.scale, light);
+    return this.models.instances.get(key);
+  }
+
+  addEntry(entry) {
+    this.entries.set(entry.key, entry);
+    const cell = cellKey(Math.floor(entry.position.x / GRID_CELL), Math.floor(entry.position.z / GRID_CELL));
+    if (!this.grid.has(cell)) this.grid.set(cell, []);
+    this.grid.get(cell).push(entry);
+  }
+
+  // An NPC display: its model with the display's textures and, for a humanoid, its geosets.
+  creatureVariant(displayId, display) {
+    const key = `c${displayId}`;
+    let variant = this.variants.get(key);
+    if (variant === undefined) {
+      const textures = {};
+      for (const [slot, path] of Object.entries(display.textures)) textures[slot] = cacheUrl(path);
+      variant = { key, url: cacheUrl(display.model), textures,
+        geosets: display.geosets === null ? null : new Set(display.geosets) };
+      this.variants.set(key, variant);
+    }
+    return variant;
+  }
+
+  // A game object's model as it is (the client fills no replaceable textures for game objects).
+  modelVariant(model) {
+    const key = `m${model}`;
+    let variant = this.variants.get(key);
+    if (variant === undefined) {
+      variant = { key, url: cacheUrl(model), textures: null, geosets: null };
+      this.variants.set(key, variant);
+    }
+    return variant;
+  }
+
+  // --- Markers -------------------------------------------------------------------
+
+  needsMarkers(eye, fogFar) {
+    const last = this.lastMarkers;
+    if (last === null || last.fogFar !== fogFar) return true;
+    if (last.drawVersion !== this.models.drawVersion && performance.now() - last.at >= MARKER_REPLAN_MS) return true;
+    return Math.hypot(eye.x - last.x, eye.y - last.y, eye.z - last.z) >= this.settings.value('streaming.requeue_distance');
+  }
+
+  // Markers for the spawns inside the marker radius that are shown but have no model drawn.
+  planMarkers(eye, fogFar) {
+    this.lastMarkers = { x: eye.x, y: eye.y, z: eye.z, fogFar, drawVersion: this.models.drawVersion,
+      at: performance.now() };
+    worldToThree(eye.x, eye.y, eye.z, this.eyeThree);
+    const reach = Math.min(this.settings.value('lod.marker_radius'), fogFar);
+    const size = this.settings.value('spawns.marker_size');
+    const dim = this.settings.value('spawns.ignored_brightness');
+    const shows = { creature: [this.showsType('creature', false), this.showsType('creature', true)],
+      gameobject: [this.showsType('gameobject', false), this.showsType('gameobject', true)] };
+    const chosen = [];
+    for (const cell of this.cellsNear(reach)) {
+      for (const entry of cell) {
+        if (!shows[entry.type][entry.ignored ? 1 : 0]) continue;
+        if (entry.instance !== null && entry.instance.drawn) continue;
+        if (entry.position.distanceTo(this.eyeThree) > reach) continue;
+        chosen.push(entry);
+      }
+    }
+    const lift = new Vector3();
+    this.markers.set(chosen.length, (index, matrix, tint) => {
+      const entry = chosen[index];
+      lift.copy(entry.position);
+      lift.y += size * 0.8;   // the diamond (1.6 tall at size 1) stands on the spawn point
+      matrix.makeScale(size, size, size).setPosition(lift);
+      const brightness = entry.ignored ? dim : 1;
+      const base = TINT[entry.type];
+      tint[0] = base[0] * brightness;
+      tint[1] = base[1] * brightness;
+      tint[2] = base[2] * brightness;
+    });
+    this.shownMarkers = chosen.length;
+  }
+
+  cellsNear(radius) {
+    const found = [];
+    const low = { x: Math.floor((this.eyeThree.x - radius) / GRID_CELL), z: Math.floor((this.eyeThree.z - radius) / GRID_CELL) };
+    const high = { x: Math.floor((this.eyeThree.x + radius) / GRID_CELL), z: Math.floor((this.eyeThree.z + radius) / GRID_CELL) };
+    for (let x = low.x; x <= high.x; x += 1) {
+      for (let z = low.z; z <= high.z; z += 1) {
+        const cell = this.grid.get(cellKey(x, z));
+        if (cell !== undefined) found.push(cell);
+      }
+    }
+    return found;
+  }
+
+  stats() {
+    return { ...this.models.stats(), markers: this.shownMarkers, creatures: this.spawns.creatures.size,
+      gameobjects: this.spawns.gameobjects.size, tiles: this.spawns.tiles.size, failedTiles: this.spawns.failed };
+  }
+}
+
+function cacheUrl(path) {
+  return new URL(`/cache/${path}`, self.location.origin).href;
+}
+
+function cellKey(x, z) {
+  return `${x},${z}`;
+}
