@@ -4,13 +4,15 @@
 // The page address can override the camera start (all optional):
 //   /#map=0&x=-9464.1&y=72.72&z=76.47&facing=0&pitch=-0.2
 
+import { readStart } from './camera/address.js';
+import { CommandBox } from './commands/command_box.js';
+import { Commands } from './commands/commands.js';
+import { registerTeleportCommands } from './commands/teleport_commands.js';
 import { EventStream } from './events/event_stream.js';
 import { WorldView } from './renderer/world_view.js';
 import { LiveSettings } from './settings/live_settings.js';
 import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
-
-const START_KEYS = ['map', 'x', 'y', 'z', 'facing', 'pitch'];
 
 function main() {
   const events = new EventStream('/api/events');
@@ -44,10 +46,13 @@ async function startWorld(settings) {
         minimap: document.querySelector('#minimap'),
       },
       settings,
-      startFromAddress(),
+      readStart(),
     );
     settings.onChange(() => view.applySettings());
     window.alphaMapsView = view;
+    const commands = new Commands();
+    registerTeleportCommands(commands, { view, settings });
+    new CommandBox(document.body, commands, settings);
   } catch (error) {
     message.textContent = `The 3D view could not start: ${error.message || error}`;
     message.hidden = false;
@@ -64,16 +69,6 @@ function settingsLoaded(settings) {
     settings.onChange(check);
     settings.reload().then(check, showError(document.querySelector('#settings-message')));
   });
-}
-
-function startFromAddress() {
-  const parameters = new URLSearchParams(window.location.hash.slice(1));
-  const start = {};
-  for (const key of START_KEYS) {
-    const text = parameters.get(key);
-    if (text !== null && text !== '' && Number.isFinite(Number(text))) start[key] = Number(text);
-  }
-  return start;
 }
 
 function wirePanel() {

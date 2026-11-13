@@ -1,0 +1,103 @@
+// The command box in the lower left corner: Enter opens it, Enter sends the
+// line to the Commands owner (and closes the box, as a game chat does), Esc
+// closes it. While open, the input has the focus, so every other key handler
+// ignores the keys (they all skip events typed into an input). Up and down
+// walk the history of sent lines. Output lines show above the box for
+// ui.command_output_seconds, open or not.
+//
+//   new CommandBox(document.body, commands, settings)
+
+const HISTORY = 100;
+
+export class CommandBox {
+  constructor(parent, commands, settings) {
+    this.commands = commands;
+    this.settings = settings;
+    this.history = [];
+    this.position = 0;   // index into history while walking it; history.length = the line being typed
+    this.output = element('div', 'command-output');
+    this.input = element('input', 'command-input');
+    this.input.type = 'text';
+    this.input.spellcheck = false;
+    this.input.autocomplete = 'off';
+    this.input.setAttribute('aria-label', 'Command (Enter sends, Esc closes)');
+    this.input.placeholder = '.help';
+    this.box = element('div', 'command-box');
+    this.box.append(this.output, this.input);
+    this.input.hidden = true;
+    parent.append(this.box);
+    window.addEventListener('keydown', (event) => this.onWindowKey(event));
+    this.input.addEventListener('keydown', (event) => this.onInputKey(event));
+    this.input.addEventListener('blur', () => this.close());
+  }
+
+  get isOpen() {
+    return !this.input.hidden;
+  }
+
+  onWindowKey(event) {
+    if (this.isOpen || event.key !== 'Enter' || event.ctrlKey || event.altKey || event.metaKey) return;
+    const tag = event.target && event.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+    event.preventDefault();
+    this.open();
+  }
+
+  onInputKey(event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const line = this.input.value;
+      this.close();
+      if (line.trim() !== '') this.send(line);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      this.close();
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      this.walk(event.key === 'ArrowUp' ? -1 : 1);
+    }
+  }
+
+  open() {
+    this.input.hidden = false;
+    this.input.value = '';
+    this.position = this.history.length;
+    this.input.focus();
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.input.hidden = true;
+    this.input.blur();
+  }
+
+  walk(step) {
+    this.position = Math.min(Math.max(this.position + step, 0), this.history.length);
+    this.input.value = this.position < this.history.length ? this.history[this.position] : '';
+    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+  }
+
+  async send(line) {
+    if (this.history[this.history.length - 1] !== line) this.history.push(line);
+    if (this.history.length > HISTORY) this.history.shift();
+    this.show([{ text: line, kind: 'echo' }]);
+    this.show(await this.commands.run(line));
+  }
+
+  show(lines) {
+    const seconds = this.settings.value('ui.command_output_seconds');
+    for (const line of lines) {
+      const row = element('div', `command-line command-${line.kind}`);
+      row.textContent = line.text;
+      this.output.append(row);
+      setTimeout(() => row.remove(), seconds * 1000);
+    }
+    while (this.output.childElementCount > 40) this.output.firstElementChild.remove();
+  }
+}
+
+function element(tag, className) {
+  const node = document.createElement(tag);
+  node.className = className;
+  return node;
+}

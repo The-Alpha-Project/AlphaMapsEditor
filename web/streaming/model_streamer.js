@@ -307,6 +307,28 @@ export class ModelStreamer {
     this.models.delete(record.key);
   }
 
+  // A map switch: every variant goes (ready ones as the Residency would release them); loads and builds
+  // still running are dropped, and their results ignored when they arrive.
+  dispose() {
+    for (const record of [...this.models.values()]) {
+      if (record.state === 'ready') {
+        this.residency.remove(record.residencyKey);
+        this.release(record);
+      } else {
+        this.removeMeshes(record);
+        if (record.model) record.model.dispose();
+      }
+      this.queue.drop(record.key);
+    }
+    this.models.clear();
+    this.instances.clear();
+    this.grid.clear();
+    this.redraw.clear();
+    this.held.clear();
+    this.building = [];
+    this.planning = null;
+  }
+
   // Whether a variant failed to load (its instances need another way to show).
   failed(variantKey) {
     const record = this.models.get(variantKey);

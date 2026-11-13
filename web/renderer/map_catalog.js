@@ -3,7 +3,8 @@
 // Everything is fetched through the loader workers.
 //
 //   catalog = await MapCatalog.load(loader)
-//   map = await catalog.map(mapId)     -> MapData, or null if the map has no terrain
+//   map = await catalog.map(mapId)     -> MapData, or null if the cache has neither terrain nor a global WMO
+//                                         for it (an instance can be only a WMO: Blackfathom, Uldaman)
 
 import { tileKey } from './coordinates.js';
 
@@ -34,7 +35,7 @@ export class MapCatalog {
 
   async map(mapId) {
     const entry = this.terrainMaps.find((candidate) => candidate.ids.includes(mapId));
-    if (entry === undefined || entry.tiles === 0) return null;
+    if (entry === undefined || (entry.tiles === 0 && !entry.global_wmo)) return null;
     const key = entry.key;
     const json = (url) => this.loader.request('json', { url });
     const optional = (url) => json(url).catch(() => null);
@@ -48,6 +49,7 @@ export class MapCatalog {
     const minimap = this.minimap.maps.find((candidate) => candidate.key === key);
     return {
       id: mapId,
+      ids: entry.ids,
       key,
       name: entry.name,
       fineTiles: new Map(terrain.tiles.map(([row, col, minZ, maxZ]) => [tileKey(row, col), { row, col, minZ, maxZ }])),

@@ -20,7 +20,7 @@ import { GpuTimer } from '../stats/gpu_timer.js';
 import { StatsBox } from '../stats/stats_box.js';
 import { LoadQueue } from '../streaming/load_queue.js';
 import { Residency } from '../streaming/residency.js';
-import { TerrainStreamer } from '../streaming/terrain_streamer.js';
+import { TerrainStreamer, createTerrainShared } from '../streaming/terrain_streamer.js';
 import { WmoStreamer } from '../streaming/wmo_streamer.js';
 import { DoodadStreamer } from '../streaming/doodad_streamer.js';
 import { PlacementStore } from '../streaming/placement_store.js';
@@ -51,7 +51,7 @@ export class WorldView {
     const catalog = await MapCatalog.load(loader);
     const mapId = start.map === undefined ? settings.value('world.start_map') : start.map;
     const map = await catalog.map(mapId);
-    if (map === null) throw new Error(`map ${mapId} has no terrain in the cache`);
+    if (map === null) throw new Error(`map ${mapId} is not in the cache`);
     const view = new WorldView(elements, settings, loader, catalog, map, start);
     await view.streamer.start();
     view.run();
@@ -96,31 +96,19 @@ export class WorldView {
     this.wmoLight = new WmoLightUniforms();
     const liquidMaterials = createLiquidMaterials(this.shared.uniforms);
     this.liquidMaterials = liquidMaterials;
-    const parts = { scene: this.scene, renderer: this.renderer, loader, catalog, map, settings, shared: this.shared, memory: this.memory,
-      residency: this.residency, liquidMaterials, pool: this.pool };
-    this.streamer = new TerrainStreamer(parts);
+    this.catalog = catalog;
+    this.elements = elements;
+    this.terrainShared = createTerrainShared({ loader, catalog, memory: this.memory, renderer: this.renderer });
     this.modelTextures = new ModelTextures({
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
       pool: this.pool,
     });
-    this.placements = new PlacementStore({ loader, catalog, map });
     this.firstDraws = new FirstDrawBudget(settings);
-    const models = { ...parts, wmoLight: this.wmoLight, textures: this.modelTextures, placements: this.placements,
-      firstDraws: this.firstDraws };
-    this.doodads = new DoodadStreamer(models);
-    this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
-    this.spawnStore = new SpawnStore({ loader, map });
-    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
     this.stats.listen(settings);
     this.stats.setCamera(this.camera);
-    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
-      residency: this.residency,
-      textures: this.modelTextures, pool: this.pool });
-    this.minimap = new MinimapView(elements.minimap, settings, loader, {
-      baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles,
-    });
+    this.buildMap(map);
     this.lastFrame = null;
     this.applySettings();
     // Every program the view can need, used once now (see renderer/gpu_uploader.js).
@@ -131,6 +119,69 @@ export class WorldView {
     this.pool.warmUp();
     new ResizeObserver(() => this.resize()).observe(this.canvas);
     this.resize();
+  }
+
+  // Everything that belongs to one map: its streamers, stores, minimap and light. The renderer, the
+  // texture pool, the loaders (and their RAM tier), the model and terrain textures and the warmed
+  // programs stay across maps, so a map visited again comes back fast.
+  buildMap(map) {
+    this.map = map;
+    this.dayLight.setMap(map.lights);
+    const loader = this.loader;
+    const catalog = this.catalog;
+    const parts = { scene: this.scene, loader, catalog, map, settings: this.settings, shared: this.shared,
+      memory: this.memory, residency: this.residency, liquidMaterials: this.liquidMaterials, pool: this.pool,
+      terrainShared: this.terrainShared };
+    this.streamer = new TerrainStreamer(parts);
+    this.placements = new PlacementStore({ loader, catalog, map });
+    const models = { ...parts, wmoLight: this.wmoLight, textures: this.modelTextures, placements: this.placements,
+      firstDraws: this.firstDraws };
+    this.doodads = new DoodadStreamer(models);
+    this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
+    this.spawnStore = new SpawnStore({ loader, map });
+    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
+    this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
+      residency: this.residency, textures: this.modelTextures, pool: this.pool });
+    const hidden = this.minimap === undefined ? false : this.minimap.userHidden;
+    this.minimap = new MinimapView(this.elements.minimap, this.settings, loader, {
+      baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles, hidden,
+    });
+  }
+
+  // Releases everything buildMap made: tiles, buildings, doodads, spawns and markers leave the scene and the GPU.
+  disposeMap() {
+    this.doodads.dispose();   // first, so the buildings do not remove their doodads one by one
+    this.wmos.dispose();
+    this.spawns.dispose();
+    this.streamer.dispose();
+    this.minimap.dispose();
+  }
+
+  // The camera to a world position, on this map or another (then the old map's data is released and the
+  // new one loaded). target: {map, x, y, z, facing}. Answers the map it ended on, or throws if the map is
+  // not in the cache.
+  async teleport({ map: mapId, x, y, z, facing }) {
+    let map = this.map;
+    if (!this.map.ids.includes(mapId)) {
+      const next = await this.catalog.map(mapId);
+      if (next === null) throw new Error(`map ${mapId} is not in the cache`);
+      this.switching = true;
+      try {
+        this.disposeMap();
+        this.buildMap(next);
+        await this.streamer.start();
+        this.applySettings();
+      } finally {
+        this.switching = false;
+      }
+      map = next;
+    }
+    Object.assign(this.camera.world, { x, y, z });
+    if (facing !== undefined) this.camera.facing = facing;
+    this.camera.pitch = 0;
+    this.camera.place();
+    this.map.id = mapId;
+    return map;
   }
 
   // Every setting is live: called with the changed keys whenever the settings change.
@@ -181,6 +232,7 @@ export class WorldView {
     const started = performance.now();
 
     this.camera.update(Math.min(interval / 1000, MAX_FRAME_SECONDS));
+    if (this.switching) return;
     const world = this.camera.world;
     this.minimap.follow(world, this.camera.facing);
     const light = this.dayLight.evaluate(world, this.settings.value('render.time_of_day'));

@@ -33,6 +33,8 @@ Läs uppifrån och ned från `main.js`. Varje ansvar har en ägare:
 | `streaming/spawn_store.js`, `streaming/spawn_streamer.js` | NPC and GO spawns per tile from the app; models (with worn items at attachment points) through a `ModelStreamer`, markers where no model is drawn. |
 | `wmo/` | WMO models (template and instances, built in slices) and their material: exterior lit by the sun, interior texture x light map, work light. |
 | `workers/ram_tier.js` | The RAM tier: decoded tiles, models and textures kept in the tab's memory (`streaming.ram_budget_mb`), least recently used out first. |
+| `commands/` | The command box (Enter, lower left), the command owner (`.help`) and `.tel` (teleport by name, search, coords, jump; across maps). |
+| `camera/address.js` | The camera position in the page address: read at start, written after a teleport. |
 | `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), GPU-tiden (`EXT_disjoint_timer_query_webgl2`) och GPU-minnesräkningen. |
 | `minimap/` | Minimappen: liten kvadrat uppe till höger som följer kameran, `m` full screen, `Esc` back, `M` hides the small one. Tiles via loader-workern. |
 

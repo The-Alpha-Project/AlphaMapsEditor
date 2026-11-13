@@ -132,3 +132,45 @@ tr.flash { animation: flash 1.5s ease-out; }
 tr.invalid input { border-color: var(--error); }
 
 @keyframes flash { from { background: var(--flash); } to { background: transparent; } }
+
+/* Command box (web/commands/command_box.js): lower left, output above the input. */
+.command-box {
+  position: fixed;
+  left: .5rem;
+  bottom: .5rem;
+  z-index: 3;
+  width: min(36rem, calc(100vw - 1rem));
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  font: 13px/1.35 ui-monospace, monospace;
+}
+.command-output {
+  display: flex;
+  flex-direction: column;
+  gap: .1rem;
+  pointer-events: none;
+}
+.command-line {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: .1rem .4rem;
+  background: rgba(0, 0, 0, .6);
+  border-radius: 3px;
+  color: #e8f0e0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.command-echo { color: var(--muted); }
+.command-error { color: #ff8a80; }
+.command-input {
+  width: 100%;
+  padding: .3rem .5rem;
+  background: rgba(0, 0, 0, .75);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.command-input:focus { border-color: #5a7fae; }

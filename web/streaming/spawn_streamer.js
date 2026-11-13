@@ -273,6 +273,14 @@ export class SpawnStreamer {
     return found;
   }
 
+  // A map switch: models and markers of this map go.
+  dispose() {
+    this.models.dispose();
+    for (const markers of [this.markers, this.faintMarkers]) markers.dispose();
+    this.entries.clear();
+    this.grid.clear();
+  }
+
   stats() {
     return { ...this.models.stats(), markers: this.shownMarkers, creatures: this.spawns.creatures.size,
       gameobjects: this.spawns.gameobjects.size, tiles: this.spawns.tiles.size, failedTiles: this.spawns.failed };

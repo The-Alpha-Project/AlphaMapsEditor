@@ -111,6 +111,16 @@ export class SpawnMarkers {
     this.capacity = capacity;
   }
 
+  dispose() {
+    if (this.mesh !== null) {
+      this.scene.remove(this.mesh);
+      this.mesh.dispose();
+      this.mesh = null;
+    }
+    this.capacity = 0;
+    this.count = 0;
+  }
+
   get bytes() {
     return this.capacity * (64 + 12);
   }

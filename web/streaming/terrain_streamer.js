@@ -16,6 +16,10 @@
 // Decoded tiles are added to the scene within streaming.attach_budget_ms per
 // frame; they upload on their first visible draw (see renderer/gpu_uploader.js
 // for why they are not pre-drawn).
+//
+// The terrain texture array and the tile layout belong to the view, not to a
+// map (createTerrainShared): a map switch builds a new streamer on the same
+// ones, and dispose() releases this map's tiles.
 
 import { BufferAttribute } from 'three';
 import { distanceToTile, tileCentre, tileKey, tilesWithin } from '../renderer/coordinates.js';
@@ -26,8 +30,18 @@ import { LoadQueue } from './load_queue.js';
 
 const TEXTURE_SIZE = 256;          // tileset textures are 256 x 256 (a few are smaller and scaled up)
 
+// What every map's streamer shares: the terrain texture array, its load queue and the tile layout.
+export function createTerrainShared({ loader, catalog, memory, renderer }) {
+  const queue = new LoadQueue('terrain textures', 1);
+  const textures = new TerrainTextures({
+    loader, queue, memory, renderer, baseUrl: catalog.base('textures'), size: TEXTURE_SIZE,
+  });
+  return { queue, textures, layout: null };
+}
+
 export class TerrainStreamer {
-  constructor({ scene, renderer, loader, catalog, map, settings, shared, memory, residency, liquidMaterials, pool }) {
+  constructor({ scene, loader, catalog, map, settings, shared, memory, residency, liquidMaterials, pool,
+    terrainShared }) {
     this.pool = pool;
     this.scene = scene;
     this.residency = residency;
@@ -38,13 +52,12 @@ export class TerrainStreamer {
     this.shared = shared;
     this.memory = memory;
     this.fineQueue = new LoadQueue('fine terrain', 1);
-    this.textureQueue = new LoadQueue('terrain textures', 1);
+    this.terrainShared = terrainShared;
+    this.textureQueue = terrainShared.queue;
     this.farQueue = new LoadQueue('far terrain', 1);
-    this.textures = new TerrainTextures({
-      loader, queue: this.textureQueue, memory, renderer, baseUrl: catalog.base('textures'), size: TEXTURE_SIZE,
-    });
+    this.textures = terrainShared.textures;
     this.liquidMaterials = liquidMaterials;
-    this.layout = null;
+    this.layout = terrainShared.layout;
     this.fine = new Map();       // tile key -> record {row, col, state, tile, data, layerOf, priority}
     this.far = new Map();        // tile key -> record {row, col, state, tile, data, priority}
     this.attachQueue = [];       // records whose data is decoded and waits for the scene
@@ -53,12 +66,36 @@ export class TerrainStreamer {
   }
 
   async start() {
+    if (this.terrainShared.layout !== null) {
+      this.layout = this.terrainShared.layout;
+      return;
+    }
     const layout = await this.loader.request('layout', { url: `${this.catalog.base('terrain')}/layout.bin` });
     this.layout = {
       textureUv: new BufferAttribute(layout.textureUv, 2),
       atlasUv: new BufferAttribute(layout.atlasUv, 2),
     };
     this.memory.add('fine terrain', layout.textureUv.byteLength + layout.atlasUv.byteLength);
+    this.terrainShared.layout = this.layout;
+  }
+
+  // A map switch: every tile of this map leaves the scene and the GPU (resident ones through their release,
+  // done by the view's residency sweep first); loads still running are ignored when they finish.
+  dispose() {
+    for (const [records, queue] of [[this.fine, this.fineQueue], [this.far, this.farQueue]]) {
+      for (const [key, record] of records) {
+        if (record.state === 'attached') {
+          this.residency.remove(record.residencyKey);
+          this.removeTile(record);
+        } else {
+          queue.drop(key);
+          if (record.data !== null) this.discardData(record);
+        }
+        record.state = 'evicted';   // a load still running sees this and discards its data
+      }
+      records.clear();
+    }
+    this.attachQueue = [];
   }
 
   applySettings() {

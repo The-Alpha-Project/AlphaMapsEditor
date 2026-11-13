@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from app.config import AppConfig
 from app.database.pool import ConnectionPool
 from app.events.hub import EventHub
+from app.locations.owner import LocationOwner
 from app.lookups.owner import LookupOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
@@ -44,6 +45,7 @@ class Services:
     status_monitor: StatusMonitor
     settings_watcher: SettingsVersionWatcher
     spawns: SpawnServices
+    locations: LocationOwner
 
 
 def bootstrap(config: AppConfig) -> Services:
@@ -66,6 +68,7 @@ def bootstrap(config: AppConfig) -> Services:
         gameobjects=GameObjectSpawns(alpha_pool, settings),
         lookups=LookupOwner(config.cache_dir),
     )
+    locations = LocationOwner(alpha_pool, settings)
 
     # Steps 2-6 once, synchronously, so the first page load already has a status.
     status_monitor.check_once()
@@ -84,4 +87,5 @@ def bootstrap(config: AppConfig) -> Services:
         status_monitor=status_monitor,
         settings_watcher=settings_watcher,
         spawns=spawns,
+        locations=locations,
     )

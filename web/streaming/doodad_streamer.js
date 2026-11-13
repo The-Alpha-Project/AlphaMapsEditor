@@ -81,6 +81,10 @@ export class DoodadStreamer {
     this.models.removeInstances(`w${wmoId}:`);
   }
 
+  dispose() {
+    this.models.dispose();
+  }
+
   stats() {
     return this.models.stats();
   }

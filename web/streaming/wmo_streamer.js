@@ -213,6 +213,24 @@ export class WmoStreamer {
     this.models.delete(record.path);
   }
 
+  // A map switch: every model of this map goes, with its instances (released as the Residency would);
+  // models still loading or building are dropped, and their results ignored when they arrive.
+  dispose() {
+    for (const record of [...this.models.values()]) {
+      if (record.state === 'ready') {
+        this.residency.remove(record.key);
+        this.release(record);
+      } else if (record.model) {
+        record.model.dispose();
+      }
+      this.modelQueue.drop(record.path);
+    }
+    this.models.clear();
+    this.instances.clear();
+    this.building = [];
+    this.placing = [];
+  }
+
   stats() {
     const count = (state) => [...this.models.values()].filter((record) => record.state === state).length;
     let shown = 0;
