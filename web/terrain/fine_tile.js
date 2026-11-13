@@ -52,6 +52,24 @@ export class FineTile {
     this.memory.add('fine terrain', this.bytes);
   }
 
+  // The terrain under a ray straight down (wmo/wmo_portals.js), as the client finds it: only the triangles
+  // of the chunk the ray starts above (each chunk's 145 vertices and its triangles are contiguous; holes
+  // are already left out). Hits as three.js Raycaster gives them, nearest first.
+  intersectDown(raycaster) {
+    if (this.chunkTable === undefined) this.chunkTable = chunkTable(this.terrain.geometry);
+    const local = this.group.worldToLocal(raycaster.ray.origin.clone());
+    const geometry = this.terrain.geometry;
+    const saved = { start: geometry.drawRange.start, count: geometry.drawRange.count };
+    const hits = [];
+    for (const chunk of this.chunkTable) {
+      if (local.x < chunk.minX || local.x > chunk.maxX || local.z < chunk.minZ || local.z > chunk.maxZ) continue;
+      geometry.setDrawRange(chunk.start, chunk.count);
+      this.terrain.raycast(raycaster, hits);
+    }
+    geometry.setDrawRange(saved.start, saved.count);
+    return hits.sort((a, b) => a.distance - b.distance);
+  }
+
   dispose() {
     // The shared layout buffers must not go with this geometry: three.js deletes
     // the GPU buffers of every attribute a disposed geometry holds.
@@ -62,6 +80,31 @@ export class FineTile {
     for (const mesh of this.liquids) mesh.geometry.dispose();
     this.memory.remove('fine terrain', this.bytes);
   }
+}
+
+const CHUNK_VERTICES = 145;
+
+// Per chunk: its run of indices and its box on the ground (tile-local three.js x, z).
+function chunkTable(geometry) {
+  const index = geometry.index.array;
+  const position = geometry.getAttribute('position');
+  const chunks = [];
+  let start = 0;
+  for (let i = 0; i <= index.length; i += 3) {
+    const chunk = i < index.length ? Math.floor(index[i] / CHUNK_VERTICES) : -1;
+    const current = start < index.length ? Math.floor(index[start] / CHUNK_VERTICES) : -1;
+    if (i < index.length && chunk === current) continue;
+    if (i > start) {
+      const box = { start, count: i - start, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      for (let v = current * CHUNK_VERTICES; v < (current + 1) * CHUNK_VERTICES; v += 1) {
+        box.minX = Math.min(box.minX, position.getX(v)); box.maxX = Math.max(box.maxX, position.getX(v));
+        box.minZ = Math.min(box.minZ, position.getZ(v)); box.maxZ = Math.max(box.maxZ, position.getZ(v));
+      }
+      chunks.push(box);
+    }
+    start = i;
+  }
+  return chunks;
 }
 
 function terrainGeometry(mesh, layout) {

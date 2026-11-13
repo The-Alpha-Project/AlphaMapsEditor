@@ -18,6 +18,7 @@ import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { createWmoMaterial } from './wmo_material.js';
+import { portalGroupsOf } from './wmo_portals.js';
 
 
 export class WmoModel {
@@ -27,6 +28,7 @@ export class WmoModel {
     this.data = data;
     const { rows, meta } = unpackModel(data);
     this.meta = meta;
+    this.portalGroups = portalGroupsOf(meta);   // group index -> {flags, portalStart, portalCount}
     this.meshesOfNode = new Map();  // node index -> mesh rows
     for (const entry of rows) {
       if (!this.meshesOfNode.has(entry.fields.node)) this.meshesOfNode.set(entry.fields.node, []);
@@ -74,6 +76,7 @@ export class WmoModel {
     if (node.rotation) group.quaternion.fromArray(node.rotation);
     if (node.scale) group.scale.fromArray(node.scale);
     const extras = node.extras || {};
+    if (extras.group !== undefined) group.userData.wmoGroup = extras.group;
     const rows = this.meshesOfNode.get(index) || [];
     if (rows.length > 0) {
       const bounds = new Box3();

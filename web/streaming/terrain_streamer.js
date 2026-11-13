@@ -21,8 +21,9 @@
 // map (createTerrainShared): a map switch builds a new streamer on the same
 // ones, and dispose() releases this map's tiles.
 
+import { TERRAIN_LAYER } from '../wmo/wmo_portals.js';
 import { BufferAttribute } from 'three';
-import { distanceToTile, tileCentre, tileKey, tilesWithin } from '../renderer/coordinates.js';
+import { distanceToTile, tileCentre, tileKey, tileOf, tilesWithin } from '../renderer/coordinates.js';
 import { FarTile } from '../terrain/far_tile.js';
 import { FineTile } from '../terrain/fine_tile.js';
 import { TerrainTextures } from '../terrain/terrain_textures.js';
@@ -269,6 +270,8 @@ export class TerrainStreamer {
         : new FarTile({ data: record.data, shared: this.shared.uniforms, memory: this.memory, pool: this.pool });
       record.object = isFine ? record.tile.group : record.tile.mesh;
       record.object.visible = false;
+      // Its own layer: inside a building it is drawn only through the portals (wmo/wmo_portals.js).
+      record.object.traverse((object) => object.layers.set(TERRAIN_LAYER));
       this.scene.add(record.object);
       record.data = null;
       this.attached(record);
@@ -282,6 +285,19 @@ export class TerrainStreamer {
     this.residency.add(record.residencyKey, {
       wanted: true, distance: 0, lastUsed: record.lastUsed, release: () => this.release(record),
     });
+  }
+
+  // The ground straight below a ray's origin (raycaster.ray pointing down): the hit in the chunk of the drawn
+  // fine tile there, else in the WDL tile there; undefined when none is drawn.
+  groundBelow(raycaster) {
+    const origin = raycaster.ray.origin;
+    const { row, col } = tileOf(-origin.z, -origin.x);   // three.js -> world x, y
+    const key = tileKey(row, col);
+    const fine = this.fine.get(key);
+    if (fine !== undefined && fine.state === 'attached' && fine.object.visible) return fine.tile.intersectDown(raycaster)[0];
+    const far = this.far.get(key);
+    if (far !== undefined && far.state === 'attached' && far.object.visible) return raycaster.intersectObject(far.object, true)[0];
+    return undefined;
   }
 
   // Fine tiles inside the view distance; WDL wherever the fine tile is not drawn.

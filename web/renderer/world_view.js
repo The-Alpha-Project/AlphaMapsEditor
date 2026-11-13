@@ -8,7 +8,7 @@
 // lights.lit colours are meant for that, so three.js colour management is
 // off and nothing is converted on output.
 
-import { ColorManagement, LinearSRGBColorSpace, Scene, WebGLRenderer } from 'three';
+import { ColorManagement, LinearSRGBColorSpace, Scene, Vector2, WebGLRenderer } from 'three';
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
 import { SkyDome } from '../lights/sky_dome.js';
@@ -29,6 +29,7 @@ import { SpawnStreamer } from '../streaming/spawn_streamer.js';
 import { markerProgramVariants } from '../spawns/spawn_markers.js';
 import { mdxProgramVariants } from '../mdx/mdx_material.js';
 import { ParticleMaterials } from '../particles/particle_material.js';
+import { PortalView, SKY_LAYER, TERRAIN_LAYER } from '../wmo/wmo_portals.js';
 import { WmoLightUniforms, wmoProgramVariants } from '../wmo/wmo_material.js';
 import { LoaderPool } from '../workers/loader_pool.js';
 import { TILE_SIZE } from './coordinates.js';
@@ -82,7 +83,11 @@ export class WorldView {
     this.dayLight.setMap(map.lights);
     this.camera = new FlyCamera(this.canvas, settings, start);
     this.sky = new SkyDome(this.shared.uniforms);
+    this.sky.mesh.layers.set(SKY_LAYER);
     this.scene.add(this.sky.mesh);
+    this.portalView = new PortalView();
+    this.renderSize = new Vector2();
+    this.insideGroup = null;   // the interior WMO group the camera is in, or null
     this.residency = new Residency(this.memory, settings);
     this.uploader = new GpuUploader(this.renderer);
     this.pool = new TexturePool(this.renderer, this.memory);
@@ -231,6 +236,42 @@ export class WorldView {
     requestAnimationFrame(loop);
   }
 
+  // As the client: outside a building one pass; inside an interior WMO group the terrain is drawn only
+  // through the portals into outdoor groups (wmo/wmo_portals.js): the sky, then the terrain cut to those
+  // rectangles, then everything else.
+  render() {
+    const camera = this.camera.camera;
+    this.renderer.info.autoReset = false;   // a frame may be several passes; the stats count them all
+    this.renderer.info.reset();
+    camera.layers.enableAll();
+    camera.updateMatrixWorld();
+    const rects = this.portalView.update(camera, this.wmos.instances.values(), this.streamer);
+    this.insideGroup = this.portalView.viewer;
+    if (rects === null) {
+      this.renderer.render(this.scene, camera);
+      return;
+    }
+    const renderer = this.renderer;
+    renderer.autoClear = false;
+    renderer.clear();
+    camera.layers.set(SKY_LAYER);
+    renderer.render(this.scene, camera);
+    camera.layers.set(TERRAIN_LAYER);
+    const size = renderer.getSize(this.renderSize);
+    renderer.setScissorTest(true);
+    for (const rect of rects) {
+      const x = Math.floor((rect.l + 1) / 2 * size.x);
+      const y = Math.floor((rect.t + 1) / 2 * size.y);
+      renderer.setScissor(x, y, Math.ceil((rect.r + 1) / 2 * size.x) - x, Math.ceil((rect.b + 1) / 2 * size.y) - y);
+      renderer.render(this.scene, camera);
+    }
+    renderer.setScissorTest(false);
+    camera.layers.set(0);
+    renderer.render(this.scene, camera);
+    camera.layers.enableAll();
+    renderer.autoClear = true;
+  }
+
   frame(now) {
     const cap = this.settings.value('render.fps_cap');
     if (this.lastFrame !== null && cap > 0 && now - this.lastFrame < 1000 / cap - 1) return;
@@ -269,7 +310,7 @@ export class WorldView {
     this.sky.follow(this.camera.camera);
     const rendering = performance.now();
     this.gpuTimer.begin();
-    this.renderer.render(this.scene, this.camera.camera);
+    this.render();
     this.gpuTimer.end();
     this.gpuTimer.poll();
 

@@ -5,7 +5,7 @@
     parse_group(data, mogp) -> WmoGroup
 
 MOGP starts with a 128-byte header: name and description offsets (MOGN),
-flags, bounding box, portal start and count, four fog ids, liquid type,
+flags, bounding box, a padding u32, portal start and count (u16 each), four fog ids, liquid type,
 two tables of four batch ranges (interior, exterior; kept raw), group id
 and 8 bytes padding. Sub-chunks follow. Verified on all 0.5.3 WMOs:
 
@@ -38,7 +38,7 @@ from libs.wdt.chunks import Chunk, walk_chunks
 from libs.wmo.root import WmoError
 
 HEADER_SIZE = 128
-_HEADER = struct.Struct("<III6fII4Bi16H16HI8x")
+_HEADER = struct.Struct("<III6fIHH4Bi16H16HI8x")  # ..., box, pad, portal start, count (u16), ...
 _BATCH = struct.Struct("<BB6hHHHHBB")
 COLLISION_ONLY = 0xFF
 REQUIRED = ("MOPY", "MOVT", "MONR", "MOTV", "MOCV", "MOIN", "MOBA")
@@ -100,12 +100,12 @@ def parse_group(data: bytes, mogp: Chunk) -> WmoGroup:
         description_offset=header[1],
         flags=header[2],
         bounds=(header[3], header[4], header[5], header[6], header[7], header[8]),
-        portal_start=header[9],
-        portal_count=header[10],
-        fog_ids=(header[11], header[12], header[13], header[14]),
-        liquid_type=header[15],
-        batch_tables=tuple(header[16:48]),
-        group_id=header[48],
+        portal_start=header[10],
+        portal_count=header[11],
+        fog_ids=(header[12], header[13], header[14], header[15]),
+        liquid_type=header[16],
+        batch_tables=tuple(header[17:49]),
+        group_id=header[49],
         triangle_flags=mopy[:, 0].copy(),
         triangle_materials=mopy[:, 2].copy(),
         positions=positions,
@@ -113,7 +113,7 @@ def parse_group(data: bytes, mogp: Chunk) -> WmoGroup:
         uv=_per_vertex(data, chunks["MOTV"], "<f4", 2, vertex_count),
         colors=_per_vertex(data, chunks["MOCV"], np.uint8, 4, vertex_count),
         indices=_array(data, chunks["MOIN"], "<u2", 1).ravel(),
-        batches=_with_vertex_bases(_batches(data, chunks["MOBA"]), header[16:48], mogp),
+        batches=_with_vertex_bases(_batches(data, chunks["MOBA"]), header[17:49], mogp),
         raw={
             tag: data[chunk.data_offset : chunk.end] for tag, chunk in chunks.items() if tag not in REQUIRED
         },

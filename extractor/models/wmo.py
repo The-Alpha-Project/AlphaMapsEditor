@@ -7,7 +7,8 @@
 Layout of the GLB:
 
     scene root "wmo"
-      one node per group (name from MOGN; extras: flags, exterior/interior)
+      one node per group (name from MOGN; extras: group index, flags, exterior/interior,
+      portal_start and portal_count into the scene's portal references)
         one primitive per batch (MOBA): its material, its vertex range only,
         extras.light "interior" or "exterior" (below)
     scene extras:
@@ -17,6 +18,11 @@ Layout of the GLB:
                     transform in glTF axes, relative to the WMO;
                     lit: "interior" when an interior group references it (MODR),
                     "exterior" when only exterior groups do, null when none does.
+      portals       {vertices: [x, y, z, ...], portals: [[first vertex, count, nx, ny, nz, d]],
+                    references: [[portal, group, side]]}             MOPV, MOPT, MOPR (libs/wmo/portals.py)
+                    in glTF axes, WMO-local; a plane keeps its d (the axes only rotate).
+                    The view walks them as the client does to find what the camera sees
+                    from inside a group (web/wmo/wmo_portals.js)
                     As the client (MapLoad.cpp: CreateMapObjDefGroupDoodads): a
                     doodad exists only through a group's MODR, interior-lit if
                     any referencing group is interior, sun-lit otherwise
@@ -72,7 +78,8 @@ from libs.gltf.builder import (
 from libs.wmo.group import WmoGroup
 from libs.wmo.lightmaps import GroupLightmaps, read_lightmaps
 from libs.wmo.liquid import MAGMA, SLIME, WmoLiquid, parse_liquid
-from libs.wmo.root import WmoMaterial
+from libs.wmo.portals import Portals, read_portals
+from libs.wmo.root import WmoError, WmoMaterial
 from libs.wmo.wmo import Wmo
 
 ALPHA_CUTOFF = 0.5
@@ -112,7 +119,10 @@ def build_wmo_glb(
             for light_map in sorted(used):
                 files[f"{lightmap_dir}/{index}_{light_map}.png"] = lightmaps.images[light_map]
         extras: dict[str, object] = {
+            "group": index,
             "flags": group.flags,
+            "portal_start": group.portal_start,
+            "portal_count": group.portal_count,
             "exterior": not interior,
             "interior": interior,  # 0.5.3 does not use the 0x2000 flag
             "baked_light": bool(group.colors.any()),
@@ -121,7 +131,26 @@ def build_wmo_glb(
         children = _liquid_nodes(builder, group, liquid_materials, wmo.root.materials)
         nodes.append(builder.add_node(name, mesh=mesh, children=children, extras=extras))
     root = builder.add_node("wmo", children=tuple(nodes))
-    return builder.build([root], extras=_doodad_extras(wmo, links, warnings)), warnings, files
+    scene_extras = _doodad_extras(wmo, links, warnings)
+    try:
+        scene_extras["portals"] = _portal_extras(read_portals(wmo.root))
+    except WmoError as error:
+        warnings.append(f"portals: {error}")
+    return builder.build([root], extras=scene_extras), warnings, files
+
+
+def _portal_extras(portals: Portals) -> dict[str, object]:
+    vertices = to_gltf(portals.vertices.astype(np.float64)) if len(portals.vertices) else np.zeros((0, 3))
+    normals = np.array([portal[2] for portal in portals.portals], dtype=np.float64).reshape(-1, 3)
+    turned = to_gltf(normals) if len(normals) else normals
+    return {
+        "vertices": [round(float(value), 4) for value in vertices.ravel()],
+        "portals": [
+            [start, count, *(round(float(value), 6) for value in turned[index]), round(float(d), 4)]
+            for index, (start, count, _normal, d) in enumerate(portals.portals)
+        ],
+        "references": [list(reference) for reference in portals.references],
+    }
 
 
 LIQUID_COLORS = {
