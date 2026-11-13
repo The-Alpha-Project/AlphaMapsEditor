@@ -371,12 +371,15 @@ Varje delsteg ska ge något som går att köra och se.
       - The slow frame at about 100 yards (done): not garbage collection. A Chrome trace of the flight shows 3 major GCs on the main thread in the whole flight (7 ms at most) and minor ones of about 3 ms; the workers' GCs (up to 26 ms) do not block frames. The frame was texture writes: worker results arriving together (about 14 MB within a few milliseconds) were written into the texture pool straight from the message handlers, outside `frame()`, and past Chrome's command-buffer transfer memory one `texSubImage3D` waited for the GPU process (`WaitForToken`) for 10-47 ms. Model textures are now queued and written inside the frame within `streaming.texture_upload_mb` (4) per frame. Chromium, 3 flights: worst 27-34 ms, nothing at 100 yards (before: 36-94 ms there). A few single writes still wait 9-30 ms when a burst arrives; DXT textures (a quarter of the bytes) are the next step against that.
       - Dense Stormwind views during the flight (about 25 ms): split CPU from GPU and propose fixes (merging per material, portal culling).
 
-   7. Visual fidelity (after 3.6), in this order; for each part the report says what the client does, what we do, with screenshots:
-      1. Animated liquid textures (water, ocean, Ironforge's lava, slime) from the client's texture sequences and scrolling, replacing the flat colours.
-      2. MDX texture animations (`TXAN`, UV scrolling), e.g. some fires and waterfalls.
-      3. Particle emitters and ribbons (fire, chimney smoke, braziers), with a setting `render.particles`; its default is decided after seeing it.
-      4. Bugs found with camera lines from testing:
+   7. Visual fidelity (after 3.6), in this order (the largest visible errors first); for each part the report says what the client does, what we do, with screenshots in both browsers:
+      1. Real liquid textures (water, ocean, Ironforge's lava, slime): the client's textures, replacing the flat colours, shown as a still frame by default.
+      2. Particles: fire in fireplaces and braziers, chimney smoke (MDX emitters `PRE2`, ribbons `RIBB`), pre-simulated for a few seconds and then frozen by default, so they look like a still from the game.
+      3. Texture animations (`TXAN`, UV scrolling), still by default.
+      4. The play key: `render.play_key` (P) starts all motion; `render.play_mode` loop (until P again) or timed (`render.play_seconds`, then everything freezes again).
+      - Bugs found with camera lines from testing:
          - Duskwood spider web, `#x=-10275.6&y=519.3&z=42.5&facing=4.46&pitch=0.06`: fixed before 3.6. The web (geoset 2 of `duskwoodtreecanopy02`, alpha blend, double-sided) drew as a solid sheet in Firefox-based browsers because the worker's decode lost the texture's alpha there (see Supported browsers); the lantern-glow rectangles had the same cause. Lock-axis billboards were not involved.
+
+   **Defaults for look and motion (decided after 3.5).** The look is always as in the game by default: the client's real liquid textures, fire and smoke as particles, everything drawn. Motion is off by default: "animation" means all motion (NPC and GO animations, NPC movement, liquid texture animation and scrolling, texture animations, particle motion), and a still frame is shown until the play key starts it. Playing a single object comes with the selection and editing step.
    Uppgifter när steg 3 är klart:
    - The stats box (`render.stats_box`) defaults to off (done early, after 3.5, migration 011); `render.stats_toggle_key` (I) shows and hides it on the page, and it shows the camera position as a link fragment (`#x=...&pitch=...`).
 
@@ -476,8 +479,8 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 - **Ljus under vattenytan:** vattenvarianterna i `lights.lit` och klientens mörkning efter djup när kameran är under ytan.
 - **Vattnets djupfärg:** färgen från nära till djup (banden 14–17) efter vattendjupet, som klientens vattentextur.
 
-- **Animationer** för MDX-modeller. `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
-- **Particle effects:** fire, sparks and smoke from the MDX emitters (`PRE2`) and ribbons (`RIBB`), off by default when built. Until then the game objects that are only effects draw nothing, and their markers show only with `render.show_effect_markers`.
+- **Animationer** för MDX-modeller (motion is off by default and starts with the play key, see 3.7). `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
+- **Playing a single object** (its animation, particles or movement) with the selection and editing step; until then the play key (3.7) starts all motion at once.
 - **NPC-rörelse** längs waypoints (`creature_movement`).
 - **Waypoint-rutter** visade som linjer i 3D-vyn och på kartan.
 - **Egenrenderade minimaps för instanser utan minimap i klienten.** Tio av elva instans-WMO (bland annat Blackfathom, Gnomeregan, Scarlet Monastery, Uldaman, Wailing Caverns och Sunken Temple) saknar minimap-tiles. De kan renderas ovanifrån från WMO-geometrin och texturerna, per grupp, i samma format som klientens WMO-minimaps (128 yards per 256 px).
