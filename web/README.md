@@ -24,10 +24,13 @@ Läs uppifrån och ned från `main.js`. Varje ansvar har en ägare:
 | `workers/` | Web Workers som hämtar och avkodar; huvudtråden laddar bara upp till GPU:n. Model GLBs are merged per material in the worker and sent as one buffer; texture mip chains are made there too. |
 | `renderer/gpu_uploader.js` | Draws every shader program variant once at start-up (new meshes are not pre-drawn: that stalled, see the file). |
 | `models/` | Model textures shared by all models (`model_textures.js`, layers of the texture pool), the merged-mesh table layout and packed geometry (`mesh_table.js`, `packed_geometry.js`), the texture size classes (`texture_sizes.js`). |
-| `mdx/` | MDX models (doodads) and their instanced material. |
+| `mdx/` | MDX models (doodads, NPCs, GOs, worn items) and their instanced material; a model variant carries a display's replaceable textures and geosets. |
+| `spawns/spawn_markers.js` | Markers for spawns drawn without a model. |
 | `renderer/texture_pool.js` | Textures as layers of texture-array pages (creating a texture costs 3-60 ms under ANGLE/Vulkan). |
 | `renderer/first_draw_budget.js` | How much new geometry may reach the GPU per frame. |
-| `streaming/placement_store.js`, `streaming/doodad_streamer.js` | Tile placements (WMOs and doodads, once by `unique_id`); doodads instanced per model, planned on a grid a slice per frame. |
+| `streaming/placement_store.js`, `streaming/doodad_streamer.js` | Tile placements (WMOs and doodads, once by `unique_id`); the doodads fed to a `ModelStreamer`. |
+| `streaming/model_streamer.js` | Instanced model variants for doodads and spawns: one InstancedMesh per part, planned on a grid a slice per frame, released by the Residency. |
+| `streaming/spawn_store.js`, `streaming/spawn_streamer.js` | NPC and GO spawns per tile from the app; models (with worn items at attachment points) through a `ModelStreamer`, markers where no model is drawn. |
 | `wmo/` | WMO models (template and instances, built in slices) and their material: exterior lit by the sun, interior texture x light map, work light. |
 | `stats/` | Statistikrutan, GPU-tiden (`EXT_disjoint_timer_query_webgl2`) och GPU-minnesräkningen. |
 | `minimap/` | Minimappen: liten kvadrat uppe till höger som följer kameran, `M` fullbild, `Esc` tillbaka. Tiles via loader-workern. |

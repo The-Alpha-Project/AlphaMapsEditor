@@ -5,6 +5,7 @@
     owner = LookupOwner(cache_dir)
     owner.creature_display(display_id) -> CreatureDisplay | None
     owner.gameobject_display(display_id) -> GameObjectDisplay | None
+    owner.item_model(display_id) -> ItemModel | None      (a weapon or shield, the first model)
 
 Callers never learn where an answer comes from. Today every answer comes from
 the extractor's lookup files (cache/lookups/v<n>/, extractor/steps/lookups.py),
@@ -15,7 +16,12 @@ again whenever the cache manifest changes (a new `make extract`).
 Paths in the answers are relative to cache/, so the web page fetches
 /cache/<path>. Replaceable texture ids are the client's: 11, 12 and 13 the
 creature skins (CGUnit_C::InitializeTextureVariations), 1 a humanoid's baked
-texture and 6 its hair.
+texture and 6 its hair; an item model's texture goes on slot 2.
+
+A humanoid display also says which helmet and shoulder models it wears, at
+which attachment points; every creature display carries its model's
+attachment points (bind pose, glTF axes, yards before scaling), so the page
+can place those and the weapons the server gives (extractor/items.py).
 """
 
 import json
@@ -35,6 +41,19 @@ HAIR_SLOT = 6
 
 
 @dataclass(frozen=True)
+class WornModel:
+    attachment: int  # the host model's attachment id
+    model: str  # GLB path under cache/
+    texture: str | None  # PNG path under cache/, for replaceable slot 2
+
+
+@dataclass(frozen=True)
+class ItemModel:
+    model: str
+    texture: str | None
+
+
+@dataclass(frozen=True)
 class CreatureDisplay:
     display_id: int
     model: str | None  # GLB path under cache/, None when the model is missing
@@ -42,6 +61,8 @@ class CreatureDisplay:
     textures: dict[int, str] = field(default_factory=dict)  # replaceable id -> PNG under cache/
     geosets: tuple[int, ...] | None = None  # shown geosets of a humanoid; None shows all
     humanoid: bool = False
+    equipment: tuple[WornModel, ...] = ()  # helmet and shoulders of a humanoid
+    attachments: dict[int, tuple[float, float, float]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -56,6 +77,8 @@ class _Tables:
     stamp: str
     creatures: dict[str, Any]
     gameobjects: dict[str, Any]
+    items: dict[str, Any]
+    attachments: dict[str, Any]
     models_dir: str
     textures_dir: str
 
@@ -82,6 +105,17 @@ class LookupOwner:
         wmo = str(row.get("source", "")).lower().endswith(".wmo")
         return GameObjectDisplay(display_id=display_id, model=model, wmo=wmo)
 
+    def item_model(self, display_id: int) -> ItemModel | None:
+        tables = self._current()
+        row = tables.items.get(str(display_id)) if tables else None
+        if tables is None or row is None or not row["models"][0]:
+            return None
+        texture = row["textures"][0]
+        return ItemModel(
+            model=f"{tables.models_dir}/{row['models'][0]}",
+            texture=f"{tables.textures_dir}/{texture}" if texture else None,
+        )
+
     def _current(self) -> _Tables | None:
         """The lookup tables of the current cache, re-read when the manifest changed."""
         manifest_path = self._cache_dir / MANIFEST
@@ -104,11 +138,14 @@ class LookupOwner:
         directory = self._cache_dir / step["path"]
         creatures = json.loads((directory / "creature_displays.json").read_text(encoding="utf-8"))
         gameobjects = json.loads((directory / "gameobject_displays.json").read_text(encoding="utf-8"))
+        items = json.loads((directory / "item_displays.json").read_text(encoding="utf-8"))
         log.info("lookups loaded from %s", directory)
         return _Tables(
             stamp=stamp,
             creatures=creatures["displays"],
             gameobjects=gameobjects["displays"],
+            items=items["displays"],
+            attachments=creatures.get("attachments", {}),
             models_dir=creatures["models_dir"],
             textures_dir=creatures["textures_dir"],
         )
@@ -124,7 +161,16 @@ def _creature_display(display_id: int, row: dict[str, Any], tables: _Tables) -> 
             textures[slot] = url
     humanoid = row.get("humanoid")
     geosets: tuple[int, ...] | None = None
+    equipment: list[WornModel] = []
     if humanoid:
+        for worn in humanoid.get("equipment") or ():
+            equipment.append(
+                WornModel(
+                    attachment=int(worn["attachment"]),
+                    model=f"{tables.models_dir}/{worn['model']}",
+                    texture=texture(worn.get("texture")),
+                )
+            )
         if (baked := texture(humanoid.get("baked"))) is not None:
             textures[BAKED_SLOT] = baked
         if (hair := texture(humanoid.get("hair_texture"))) is not None:
@@ -137,4 +183,9 @@ def _creature_display(display_id: int, row: dict[str, Any], tables: _Tables) -> 
         textures=textures,
         geosets=geosets,
         humanoid=bool(humanoid),
+        equipment=tuple(equipment),
+        attachments={
+            int(key): (float(x), float(y), float(z))
+            for key, (x, y, z) in (tables.attachments.get(row.get("model") or "", {})).items()
+        },
     )

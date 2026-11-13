@@ -187,6 +187,8 @@ Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar fi
 
 **Doodads (step 3.4).** Terrain doodads (MDDF, from the tile placements, kept once by `unique_id`) and the doodads of placed WMOs (doodad set 0 and the placement's set, transformed by the WMO) are drawn as one `InstancedMesh` per model part. Light, as the client's static entities (`MapDoodadDef.cpp`, approximated): outside, the sun as on the terrain; inside a WMO, the doodad's MODD colour from the client's fixed interior direction plus half of it as ambient; the work light shows plain texture. All MDX blend modes (alpha test at 0.75, blend, add, add alpha, modulate, modulate 2x). The six materials with a replaceable texture (set per display) are drawn untextured until displays come in 3.5. Distances: `lod.doodad_render_radius` (500) and `lod.doodad_preload_radius` (800).
 
+**NPCs and GOs (step 3.5).** The app reads `spawns_creatures` and `spawns_gameobjects` per map tile (`GET /api/spawns/<map>/<row>_<col>`: by map, x/y filtered without an index, about 25 ms per tile over the network) and resolves each display through one lookup owner (`app/lookups/owner.py`, which reads the extractor's lookup files). As alpha-core: a spawn shows its first non-zero `spawn_entry` and the template's first non-zero display (alpha-core picks at random; the editor stays stable and lists them all), `creature_addon` (guid = spawn_id) may override the display and sets the weapon mode, the scale is the template's or the display's when that is 0, and a game object turns by its quaternion (from the orientation when `spawn_rotation2` and `3` are 0) and scales by its template size. The page draws each NPC display as an instanced model variant (its skins on replaceable slots 11-13; a humanoid's baked texture on 1, hair on 6, and only its geosets), game objects as their model, and a marker (a small diamond, yellow for NPCs and blue for GOs) wherever no model is drawn: marker mode, beyond `lod.model_render_radius`, a display without a model, or while the model loads. Helmets and shoulder pads (the display's NPC items) and the server's weapons (`creature_equip_template` via the template's and the addon's `equipment_id`) are item models at the base model's attachment points (`ATCH`/`PIVT`, read in the lookups step), placed in the bind pose as the client's link table and sheath rules say (`app/spawns/creatures/equipment.py`). Approximations: no animations (weapons point the way the bind pose holds them), units are lit by the sun indoors too, mounts and display alpha are not drawn, and the seven game object displays that are WMOs (ships, a moonwell) show as markers. The client fills replaceable textures only on units, so game objects and doodads with an empty replaceable slot stay untextured, as in the client. Ignored spawns are hidden; `spawns.show_ignored` shows them dimmed (`spawns.ignored_brightness`).
+
 **WMO light (decided in step 3.3, replacing the 2.6e decision).** As the 0.5.3 client (`WorldClient/MapObjRender.cpp`):
 
 - **Interior or exterior** is decided by `flags & 0x48`: a group with 0x08 or 0x40 is exterior, any other group is interior. *The 2.6e rule (interior = no 0x08) was wrong:* it made 197 exterior groups interior, among them 93 of Stormwind's 313. Fixed in models v4.
@@ -350,7 +352,14 @@ Varje delsteg ska ge något som går att köra och se.
    2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka (klart).
    3. WMO buildings with liquid, light maps for interiors (as the client) and the work light (done).
    4. MDX doodads (trees, fences, rocks, WMO furniture), instanced per model, duplicates removed via `unique_id` (done).
-   5. NPC och GO från databasen som markör eller modell. Humanoida NPC (med `ExtendedDisplayInfoID`) ritas som basmodellen för ras och kön med sin bakade textur (`CreatureDisplayInfoExtra.BakeName`). De fyra trasiga displayerna 1644, 1759, 1760 och 2962 visas som varning. Hjälmar, axelskydd och vapen är egna föremålsmodeller (`ItemDisplayInfo`) som fästs vid modellens fästpunkter. Animationer kommer senare.
+   5. NPCs and GOs from the database as a model or a marker (done). Humanoid NPCs are drawn as their race and sex base model with their baked texture, hair and geosets; helmets, shoulder pads and the weapons the server gives them are item models at the model's attachment points, in the bind pose. Animations come later.
+   6. Performance pass (after 3.5). Goal: flight p99 under 16.6 ms and worst frame under 33 ms.
+      - A RAM tier between the GPU and the network: evicted data stays decoded in RAM (setting `streaming.ram_budget_mb`; measure the practical per-tab limit first; the host has 128 GB).
+      - GPU-ready DXT textures: keep the BLP's own DXT blocks and mip levels (e.g. KTX2) and upload them with `WEBGL_compressed_texture_s3tc` into the texture pool, skipping PNG decoding and worker mip generation. PNG stays for the minimap and debugging.
+      - Preloading the work area at start-up (a radius setting) behind a progress bar.
+      - Optional OS page-cache warming of `cache/` at container start (setting, off by default).
+      - The slow frame at about 100 yards: confirm or rule out garbage collection with a Chrome performance trace, and cut per-frame allocations if it is.
+      - Dense Stormwind views during the flight (about 25 ms): split CPU from GPU and propose fixes (merging per material, portal culling).
 
    Uppgifter när steg 3 är klart:
    - Statistikrutan (`render.stats_box`) är på under steg 3 och får standardvärdet av när steget är klart (en ny migrering ändrar `default_value`, och `value` om ingen ändrat den).
@@ -389,6 +398,12 @@ Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och 
 | 3.4 | ground, work mode | 1.44 ms (695 fps) | 1.36 ms | 1.26 ms | 440 | 672 999 | 711 MB |
 | 3.4 | Stormwind gate, fog | 3.34 ms | 3.24 ms | 1.16 ms | 1 681 | 677 451 | 696 MB |
 | 3.4 | Stormwind trade district, fog | 3.82 ms | 3.73 ms | 1.07 ms | 1 805 | 914 161 | 682 MB |
+| 3.5 | start, fog | 1.08 ms (930 fps) | 0.99 ms | 0.91 ms | 337 | 499 471 | 728 MB |
+| 3.5 | start, work mode | 1.36 ms (732 fps) | 1.29 ms | 1.22 ms | 699 | 588 190 | 728 MB |
+| 3.5 | ground, fog | 1.32 ms (759 fps) | 1.24 ms | 1.17 ms | 483 | 651 639 | 735 MB |
+| 3.5 | ground, work mode | 1.45 ms (690 fps) | 1.36 ms | 1.30 ms | 550 | 694 880 | 735 MB |
+| 3.5 | Stormwind gate, fog | 3.34 ms | 3.24 ms | 1.18 ms | 1 700 | 685 035 | 706 MB |
+| 3.5 | Stormwind trade district, fog | 4.35 ms | 4.25 ms | 1.14 ms | 1 952 | 945 389 | 728 MB |
 
 From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a straight line at 150 yards/s, 160 yards up, from Duskwood's edge over Goldshire into Stormwind, starting outside Stormwind's preload radius, so the city loads during the flight. Reported: median, 99th percentile and worst frame.
 
@@ -398,6 +413,7 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | 3.3, done | 2.1 km, fog | 0.6 ms | 6.3-7.3 ms | 17-71 ms | 0-1 (one first-draw stall in about half of the runs) |
 | before 3.4, stall fixed | 2.1 km, fog | 0.6-0.7 ms | 5.6-6.3 ms | 12-18 ms | 0 (in 4 of 4 runs) |
 | 3.4, with doodads | 2.1 km, fog | 0.3-0.4 ms | 6.4-6.7 ms | 36-42 ms | 1 (one frame at about 100 yards, outside the frame's own work; see below) |
+| 3.5, with NPCs and GOs | 2.1 km, fog | 0.4 ms | 6.7 ms | 32.3 ms | 0 (the slowest frames are deep in Stormwind, at 2 060-2 120 yards) |
 
 **Step 3.4 (doodads), what was found on the way.**
 

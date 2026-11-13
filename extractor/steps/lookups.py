@@ -10,7 +10,13 @@ Output under cache/lookups/v<VERSION>/:
                                skin textures (replaceable 11, 12, 13) and, for humanoids,
                                CreatureDisplayInfoExtra with the baked texture, the hair
                                texture (replaceable 6) and which geosets to show
+                               plus "attachments": model GLB -> {attachment id: [x, y, z]},
+                               the bind-pose attachment points (glTF axes) of every
+                               creature model, and per humanoid the helmet and shoulder
+                               models it wears ("equipment", extractor/items.py)
     gameobject_displays.json   GameObjectDisplayInfo id -> model GLB
+    item_displays.json         ItemDisplayInfo id -> weapon or shield models and textures,
+                               for the weapons the server gives NPCs
     creature_model_data.json   CreatureModelData, the one table alpha_dbc lacks
     warnings.json              what was missing, so unchanged runs report it too
 
@@ -32,9 +38,13 @@ Displays whose model, texture or Extra row is missing are warnings.
 
 import json
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
+import numpy as np
+
 from extractor.humanoid import HumanoidTables
+from extractor.items import ItemComponents
 from extractor.models.paths import mdx_name, model_relative
 from extractor.options import ExtractOptions
 from extractor.output import remove_old_versions, write_served
@@ -52,14 +62,30 @@ from libs.dbc.tables import (
     read_creature_model_data,
     read_gameobject_display_info,
 )
+from libs.gltf.axes import to_gltf
+from libs.mdx.attachments import read_attachments
+from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 
 STEP = "lookups"
-VERSION = 2  # 2: humanoid geosets and hair texture
+VERSION = 3  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays
 DBC = "DBFilesClient\\{}.dbc"
 BAKED_DIR = "textures\\BakedNpcTextures\\"
-OUTPUTS = ("creature_displays.json", "gameobject_displays.json", "creature_model_data.json", "warnings.json")
-SOURCES = ("CreatureDisplayInfo", "CreatureDisplayInfoExtra", "CreatureModelData", "GameObjectDisplayInfo")
+OUTPUTS = (
+    "creature_displays.json",
+    "gameobject_displays.json",
+    "creature_model_data.json",
+    "item_displays.json",
+    "warnings.json",
+)
+SOURCES = (
+    "CreatureDisplayInfo",
+    "CreatureDisplayInfoExtra",
+    "CreatureModelData",
+    "GameObjectDisplayInfo",
+    "ItemDisplayInfo",
+    "ChrRaces",
+)
 
 
 def run(game: GameData, cache_dir: Path, options: ExtractOptions) -> StepResult:
@@ -92,6 +118,7 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
         return DbcFile.parse(game.read(DBC.format(name)))
 
     humanoids = HumanoidTables.load(game)
+    items = ItemComponents.load(game)
     model_data = {row.id: row for row in read_creature_model_data(table("CreatureModelData"))}
     extras = {row.id: row for row in read_creature_display_info_extra(table("CreatureDisplayInfoExtra"))}
     dirs = {
@@ -102,8 +129,9 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
     creatures = {}
     for row in read_creature_display_info(table("CreatureDisplayInfo")):
         creatures[str(row.id)] = creature_display(
-            game, row, model_data.get(row.model_id), extras, humanoids, warnings
+            game, row, model_data.get(row.model_id), extras, humanoids, items, warnings
         )
+    attachments = model_attachments(game, model_data.values(), warnings)
     gameobjects = {}
     for go in read_gameobject_display_info(table("GameObjectDisplayInfo")):
         source = mdx_name(go.model_path)
@@ -116,9 +144,10 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
         }
     model_rows = {str(row.id): _model_data(row) for row in model_data.values()}
     documents: dict[str, object] = {
-        "creature_displays.json": {**dirs, "displays": creatures},
+        "creature_displays.json": {**dirs, "displays": creatures, "attachments": attachments},
         "gameobject_displays.json": {**dirs, "displays": gameobjects},
         "creature_model_data.json": {"rows": model_rows},
+        "item_displays.json": {**dirs, "displays": item_displays(items)},
     }
     return documents, _summarise(warnings)
 
@@ -129,6 +158,7 @@ def creature_display(
     model: CreatureModelDataRow | None,
     extras: dict[int, CreatureDisplayInfoExtraRow],
     humanoids: HumanoidTables,
+    items: ItemComponents,
     warnings: list[str],
 ) -> dict[str, object]:
     entry: dict[str, object] = {"model_id": row.model_id, "scale": row.scale, "alpha": row.alpha}
@@ -147,7 +177,7 @@ def creature_display(
     entry.update(
         {"model": model_relative(model.model_path), "model_scale": model.model_scale, "textures": skins}
     )
-    entry["humanoid"] = _humanoid(game, row, extras, humanoids, warnings) if row.extra_id else None
+    entry["humanoid"] = _humanoid(game, row, extras, humanoids, items, warnings) if row.extra_id else None
     return entry
 
 
@@ -156,6 +186,7 @@ def _humanoid(
     row: CreatureDisplayInfoRow,
     extras: dict[int, CreatureDisplayInfoExtraRow],
     humanoids: HumanoidTables,
+    items: ItemComponents,
     warnings: list[str],
 ) -> dict[str, object] | None:
     extra = extras.get(row.extra_id)
@@ -174,6 +205,8 @@ def _humanoid(
         extra.race, extra.gender, extra.hair_style, extra.facial_hair, extra.items
     )
     warnings.extend(f"humanoid display {row.id}: {warning}" for warning in item_warnings)
+    worn, worn_warnings = items.npc_equipment(extra.race, extra.gender, tuple(extra.items))
+    warnings.extend(f"humanoid display {row.id}: {warning}" for warning in worn_warnings)
     return {
         "race": extra.race,
         "gender": extra.gender,
@@ -186,7 +219,42 @@ def _humanoid(
         "baked": texture_relative(baked) if baked else None,
         "hair_texture": texture_relative(hair) if hair else None,
         "geosets": geosets,
+        "equipment": [model.to_json() for model in worn],
     }
+
+
+def model_attachments(
+    game: GameData, rows: Iterable[CreatureModelDataRow], warnings: list[str]
+) -> dict[str, dict[str, list[float]]]:
+    """Model GLB -> {attachment id: bind-pose position in glTF axes} for every creature model."""
+    found: dict[str, dict[str, list[float]]] = {}
+    for row in rows:
+        source = mdx_name(row.model_path)
+        if not _is_model(source) or not game.exists(source) or model_relative(source) in found:
+            continue
+        try:
+            points = read_attachments(read_mdx(game.read(source)))
+        except MdxError as error:
+            warnings.append(f"attachments of {row.model_path!r}: {error}")
+            continue
+        if not points:
+            continue
+        positions = to_gltf(np.array([point.position for point in points], dtype=np.float64))
+        found[model_relative(source)] = {
+            str(point.id): [round(float(v), 4) for v in position]
+            for point, position in zip(points, positions, strict=True)
+        }
+    return found
+
+
+def item_displays(items: ItemComponents) -> dict[str, object]:
+    """ItemDisplayInfo id -> weapon or shield models and textures, for the displays that have one."""
+    found: dict[str, object] = {}
+    for display_id in sorted(items.displays):
+        entry = items.item_display(display_id)
+        if entry is not None and any(entry["models"]):
+            found[str(display_id)] = entry
+    return found
 
 
 def _model_data(row: CreatureModelDataRow) -> dict[str, object]:
@@ -219,6 +287,7 @@ def _fingerprint(game: GameData) -> str:
         *(DBC.format(source) for source in SOURCES),
         "Creature\\Kobold\\Kobold.mdx",
         "Creature\\Kobold\\KoboldSkinNormal.blp",
+        "Item\\ObjectComponents\\Head\\Helm_Blindfold_A_01_DwM.mdx",
     ):
         location = game.locate(name)
         assert location is not None, name

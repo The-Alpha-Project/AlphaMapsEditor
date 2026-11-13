@@ -19,6 +19,10 @@
 // turned by its quaternion and scaled by its size (GameObject_C.cpp:
 // UpdateMatrix). Light: the sun, as for doodads outside; the client's lighting
 // of units inside buildings is not done (a known approximation).
+// Worn models (a humanoid display's helmet and shoulder pads, and the weapons
+// the server gives the NPC) are instances of their own item variants, placed at
+// the host model's attachment points in its bind pose: they sit where the
+// client puts them before any animation turns the bones (no animations yet).
 // Game objects whose display is a WMO (seven displays: ships, a moonwell) and
 // displays the client data lacks are shown as markers.
 
@@ -59,8 +63,8 @@ export class SpawnStreamer {
     const brightness = this.settings.value('spawns.ignored_brightness');
     if (brightness !== this.brightness) {
       this.brightness = brightness;
-      for (const entry of this.entries.values()) {
-        if (entry.ignored && entry.instance !== null) entry.instance.light.fill(brightness, 0, 3);
+      for (const instance of this.models.instances.values()) {
+        if (instance.kind.endsWith('_ignored')) instance.light.fill(brightness, 0, 3);
       }
     }
     this.models.invalidate();
@@ -109,6 +113,7 @@ export class SpawnStreamer {
       const matrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
         new Vector3().setScalar(spawn.scale));
       instance = this.addInstance(`c${id}`, this.creatureVariant(spawn.display, display), 'creature', spawn, matrix);
+      this.addWorn(id, spawn, display, matrix);
     }
     this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance });
   }
@@ -126,6 +131,29 @@ export class SpawnStreamer {
       instance = this.addInstance(`g${id}`, this.modelVariant(display.model), 'gameobject', spawn, matrix);
     }
     this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance });
+  }
+
+  // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling).
+  addWorn(id, spawn, display, hostMatrix) {
+    const worn = [...(display.equipment || []), ...(spawn.weapons || [])];
+    worn.forEach((item, index) => {
+      const point = display.attachments && display.attachments[item.attachment];
+      if (point === undefined) return;
+      const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
+      this.addInstance(`c${id}:${index}`, this.itemVariant(item), 'creature', spawn, matrix);
+    });
+  }
+
+  // An item model with its texture on replaceable slot 2.
+  itemVariant(item) {
+    const key = `i${item.model}|${item.texture}`;
+    let variant = this.variants.get(key);
+    if (variant === undefined) {
+      variant = { key, url: cacheUrl(item.model), textures: item.texture ? { 2: cacheUrl(item.texture) } : {},
+        geosets: null };
+      this.variants.set(key, variant);
+    }
+    return variant;
   }
 
   addInstance(key, variant, type, spawn, matrix) {

@@ -6,10 +6,13 @@ owner says what each display looks like.
 GET /api/spawns/<map>/<row>_<col>
     {"map", "row", "col",
      "creatures":   [{id, entry, entries, name, subname, position, orientation,
-                      display, displays, scale, ignored, movement_type, wander_distance}],
+                      display, displays, scale, ignored, movement_type, wander_distance,
+                      weapons: [{attachment, model, texture}]}],
      "gameobjects": [{id, entry, exists, name, type, position, rotation, display, scale,
                       state, ignored}],
-     "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid}},
+     "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
+                                  equipment: [{attachment, model, texture}],
+                                  attachments: {id: [x, y, z]}}},
      "gameobject_displays": {id: {model, wmo}}}
 
 Positions and rotations are in world axes (x north, y west, z up); paths are
@@ -22,7 +25,8 @@ from typing import Any
 
 from flask import Blueprint, Response, jsonify
 
-from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner
+from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
+from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.gameobjects.owner import GameObjectSpawn
 from app.spawns.services import SpawnServices
@@ -37,7 +41,9 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
             gameobjects = services.gameobjects.in_tile(map_id, row, col)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
-        return jsonify(tile_document(map_id, row, col, creatures, gameobjects, services.lookups)), 200
+        slots = services.equipment.slots([spawn.equipment for spawn in creatures])
+        document = tile_document(map_id, row, col, creatures, gameobjects, services.lookups, slots)
+        return jsonify(document), 200
 
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
     return blueprint
@@ -50,6 +56,7 @@ def tile_document(
     creatures: list[CreatureSpawn],
     gameobjects: list[GameObjectSpawn],
     lookups: LookupOwner,
+    slots: dict[tuple[int, int], tuple[Item | None, Item | None, Item | None]] | None = None,
 ) -> dict[str, Any]:
     creature_displays: dict[int, CreatureDisplay | None] = {}
     for spawn in creatures:
@@ -63,13 +70,36 @@ def tile_document(
         "map": map_id,
         "row": row,
         "col": col,
-        "creatures": [_creature(spawn, creature_displays.get(spawn.display_id or -1)) for spawn in creatures],
+        "creatures": [
+            _creature(
+                spawn, creature_displays.get(spawn.display_id or -1), weapons(spawn, slots or {}, lookups)
+            )
+            for spawn in creatures
+        ],
         "gameobjects": [_gameobject(go) for go in gameobjects],
         "creature_displays": {str(key): _creature_display(value) for key, value in creature_displays.items()},
         "gameobject_displays": {
             str(key): _gameobject_display(value) for key, value in gameobject_displays.items()
         },
     }
+
+
+def weapons(
+    spawn: CreatureSpawn,
+    slots: dict[tuple[int, int], tuple[Item | None, Item | None, Item | None]],
+    lookups: LookupOwner,
+) -> list[WornModel]:
+    """The weapon models the client shows on this NPC, at their attachment points."""
+    items = slots.get(spawn.equipment)
+    if items is None:
+        return []
+    shown = []
+    for slot, attachment in place_weapons(items, weapon_mode(spawn.sheath_state)):
+        item = items[slot]
+        model = lookups.item_model(item.display_id) if item is not None else None
+        if model is not None:
+            shown.append(WornModel(attachment=attachment, model=model.model, texture=model.texture))
+    return shown
 
 
 def effective_scale(spawn: CreatureSpawn, display: CreatureDisplay | None) -> float:
@@ -79,7 +109,11 @@ def effective_scale(spawn: CreatureSpawn, display: CreatureDisplay | None) -> fl
     return display.scale if display is not None else 1.0
 
 
-def _creature(spawn: CreatureSpawn, display: CreatureDisplay | None) -> dict[str, Any]:
+def _worn(models: list[WornModel] | tuple[WornModel, ...]) -> list[dict[str, Any]]:
+    return [{"attachment": m.attachment, "model": m.model, "texture": m.texture} for m in models]
+
+
+def _creature(spawn: CreatureSpawn, display: CreatureDisplay | None, worn: list[WornModel]) -> dict[str, Any]:
     return {
         "id": spawn.spawn_id,
         "entry": spawn.entry,
@@ -94,6 +128,7 @@ def _creature(spawn: CreatureSpawn, display: CreatureDisplay | None) -> dict[str
         "ignored": spawn.ignored,
         "movement_type": spawn.movement_type,
         "wander_distance": spawn.wander_distance,
+        "weapons": _worn(worn),
     }
 
 
@@ -115,12 +150,21 @@ def _gameobject(spawn: GameObjectSpawn) -> dict[str, Any]:
 
 def _creature_display(display: CreatureDisplay | None) -> dict[str, Any]:
     if display is None:
-        return {"model": None, "textures": {}, "geosets": None, "humanoid": False}
+        return {
+            "model": None,
+            "textures": {},
+            "geosets": None,
+            "humanoid": False,
+            "equipment": [],
+            "attachments": {},
+        }
     return {
         "model": display.model,
         "textures": {str(slot): path for slot, path in display.textures.items()},
         "geosets": list(display.geosets) if display.geosets is not None else None,
         "humanoid": display.humanoid,
+        "equipment": _worn(display.equipment),
+        "attachments": {str(key): list(value) for key, value in display.attachments.items()},
     }
 
 

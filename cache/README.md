@@ -31,7 +31,8 @@ cache/
 ├── wmo_minimaps/v1/             index.json och <wmo-sökväg>/<grupp>.png, en bild per WMO-grupp
 ├── lights/v1/                   <karta>.json: ljus och dimma över dygnet, och maps.json
 ├── wdl/v1/                      <karta>/<rad>_<kol>.glb (terräng på långt håll) och tiles.json
-├── lookups/v2/                  creature_displays.json, gameobject_displays.json,
+├── lookups/v3/                  creature_displays.json (with attachment points and worn items),
+│                                gameobject_displays.json, item_displays.json,
 │                                creature_model_data.json, warnings.json
 └── liquid/v1/
     ├── maps.json                kartor med vätska och vätsketyperna

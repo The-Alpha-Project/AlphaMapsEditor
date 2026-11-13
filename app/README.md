@@ -14,7 +14,8 @@ Läs `main.py` uppifrån och ned: `create_app()` → `load_config()` → `bootst
 | `events/` | SSE: händelsenavet och `/api/events`. |
 | `settings/` | `SettingsOwner` – enda ägaren av inställningstabellerna – och `/api/settings`. |
 | `world/` | Tile-manifest och höjdfrågor (steg 3). |
-| `spawns/creatures/`, `spawns/gameobjects/` | Ägare av creature- respektive GO-spawns (steg 3). |
+| `spawns/` | Spawns per map tile, `GET /api/spawns/<map>/<row>_<col>` (`routes.py`). `creatures/owner.py` owns NPC spawns (with `creature_addon`), `creatures/equipment.py` their weapons and where they hang, `gameobjects/owner.py` GO spawns. All read only. |
+| `lookups/` | `LookupOwner`, the one owner of display lookups: display id → model, textures, geosets, worn items and attachment points (from the extractor's lookup files). |
 
 Regel: varje tabell har exakt en ägarklass. Allt annat går via ägaren.
 

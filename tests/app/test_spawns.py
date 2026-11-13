@@ -9,6 +9,14 @@ from pathlib import Path
 import pytest
 
 from app.lookups.owner import LookupOwner
+from app.spawns.creatures.equipment import (
+    NORMAL_MODE,
+    RANGED_MODE,
+    SHEATHED_MODE,
+    Item,
+    place_weapons,
+    weapon_mode,
+)
 from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.creatures.owner import _spawn as creature_from_row
 from app.spawns.gameobjects.owner import _spawn as gameobject_from_row
@@ -59,6 +67,11 @@ def _creature_row(**overrides: object) -> dict[str, object]:
         "display_id2": 3258,
         "display_id3": 3259,
         "display_id4": 0,
+        "equipment_id": 0,
+        "addon": None,
+        "addon_display": None,
+        "addon_equipment": None,
+        "sheath_state": None,
     }
     row.update(overrides)
     return row
@@ -79,6 +92,17 @@ def test_creature_without_template_has_no_display() -> None:
     assert spawn.display_id is None
 
 
+def test_creature_addon_overrides_the_display_and_adds_equipment() -> None:
+    spawn = creature_from_row(
+        _creature_row(equipment_id=5, addon=7, addon_display=1985, addon_equipment=-1, sheath_state=0)
+    )
+    assert spawn.display_id == 1985
+    assert spawn.equipment == (5, 0)  # -1 in creature_addon means none
+    assert spawn.sheath_state == 0
+    plain = creature_from_row(_creature_row(equipment_id=5))
+    assert plain.display_id == 3258 and plain.sheath_state is None
+
+
 def _write_lookups(cache: Path) -> None:
     lookups = cache / "lookups" / "v2"
     lookups.mkdir(parents=True)
@@ -92,6 +116,7 @@ def _write_lookups(cache: Path) -> None:
                 "baked": "textures/bakednpctextures/guard.png",
                 "hair_texture": "hair.png",
                 "geosets": [0, 1, 101],
+                "equipment": [{"attachment": 11, "model": "item/helm_hum.glb", "texture": "item/helm.png"}],
             },
         },
         "1060": {
@@ -106,7 +131,12 @@ def _write_lookups(cache: Path) -> None:
         "199": {"model": "world/firewood.glb", "source": "World\\Firewood.mdx"},
         "5": {"model": "world/wmo/ship.glb", "source": "World\\wmo\\Ship.wmo"},
     }
-    (lookups / "creature_displays.json").write_text(json.dumps({**dirs, "displays": creatures}))
+    attachments = {"character/human/male/humanmale.glb": {"11": [0.0, 2.0, -0.05]}}
+    items = {"20": {"models": ["item/sword.glb", None], "textures": ["item/sword.png", None]}}
+    (lookups / "creature_displays.json").write_text(
+        json.dumps({**dirs, "displays": creatures, "attachments": attachments})
+    )
+    (lookups / "item_displays.json").write_text(json.dumps({**dirs, "displays": items}))
     (lookups / "gameobject_displays.json").write_text(json.dumps({**dirs, "displays": gameobjects}))
     manifest = {"complete": True, "generated_at": "t1", "steps": {"lookups": {"path": "lookups/v2"}}}
     (cache / "manifest.json").write_text(json.dumps(manifest))
@@ -120,6 +150,12 @@ def test_lookup_owner_resolves_paths_and_slots(tmp_path: Path) -> None:
     assert guard.model == "models/v5/character/human/male/humanmale.glb"
     assert guard.textures == {1: "textures/v1/textures/bakednpctextures/guard.png", 6: "textures/v1/hair.png"}
     assert guard.geosets == (0, 1, 101)
+    assert guard.equipment[0].attachment == 11
+    assert guard.equipment[0].model == "models/v5/item/helm_hum.glb"
+    assert guard.attachments == {11: (0.0, 2.0, -0.05)}
+    sword = owner.item_model(20)
+    assert sword is not None and sword.texture == "textures/v1/item/sword.png"
+    assert owner.item_model(21) is None
     cow = owner.creature_display(1060)
     assert (
         cow is not None and cow.textures == {11: "textures/v1/creature/cow/cow.png"} and cow.geosets is None
@@ -184,3 +220,19 @@ def test_tile_document_lists_each_display_once(tmp_path: Path) -> None:
     assert document["gameobjects"][0]["scale"] == 1.24
     assert document["gameobject_displays"]["199"] == {"model": "models/v5/world/firewood.glb", "wmo": False}
     json.dumps(document)  # plain JSON
+
+
+def test_weapons_in_hand_sheathed_and_ranged() -> None:
+    sword = Item(entry=1, display_id=10, inventory_type=13, sheath=3)  # one-hand, hip
+    shield = Item(entry=2, display_id=11, inventory_type=14, sheath=4)
+    bow = Item(entry=3, display_id=12, inventory_type=15, sheath=0)
+    slots = (sword, shield, bow)
+    assert weapon_mode(None) == NORMAL_MODE
+    assert weapon_mode(1) == NORMAL_MODE  # creature_addon's default
+    assert weapon_mode(0) == SHEATHED_MODE
+    assert weapon_mode(2) == RANGED_MODE
+    assert place_weapons(slots, NORMAL_MODE) == [(0, 1), (1, 0)]  # sword in the right hand, shield on the arm
+    assert place_weapons(slots, SHEATHED_MODE) == [(0, 32), (1, 28)]  # left hip, shield on the back
+    assert place_weapons(slots, RANGED_MODE) == [(0, 32), (1, 28), (2, 2)]
+    off_hand_sword = (None, sword, None)
+    assert place_weapons(off_hand_sword, NORMAL_MODE) == [(1, 2)]  # the alternate link: left hand

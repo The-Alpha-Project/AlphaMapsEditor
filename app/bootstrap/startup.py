@@ -23,6 +23,7 @@ from app.events.hub import EventHub
 from app.lookups.owner import LookupOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
+from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.owner import CreatureSpawns
 from app.spawns.gameobjects.owner import GameObjectSpawns
 from app.spawns.services import SpawnServices
@@ -61,6 +62,7 @@ def bootstrap(config: AppConfig) -> Services:
     alpha_pool = ConnectionPool(config.database, database=None, max_size=8)
     spawns = SpawnServices(
         creatures=CreatureSpawns(alpha_pool, settings),
+        equipment=CreatureEquipment(alpha_pool, settings),
         gameobjects=GameObjectSpawns(alpha_pool, settings),
         lookups=LookupOwner(config.cache_dir),
     )

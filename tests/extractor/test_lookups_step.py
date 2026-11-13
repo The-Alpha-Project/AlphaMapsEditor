@@ -33,7 +33,7 @@ def test_displays_and_rerun(game_data: GameData, tmp_path: Path) -> None:
     assert gameobjects["23"]["model"] is None and gameobjects["1"]["model"].endswith("chest02.glb")
 
     second = lookups.run(game_data, tmp_path, options)
-    assert (second.written, second.unchanged, second.warnings) == (0, 4, first.warnings)
+    assert (second.written, second.unchanged, second.warnings) == (0, 5, first.warnings)
 
 
 def test_humanoid_geosets_follow_the_client(game_data: GameData) -> None:
@@ -49,3 +49,21 @@ def test_humanoid_geosets_follow_the_client(game_data: GameData) -> None:
     assert 1302 in josetta["geosets"] and 1301 not in josetta["geosets"]
     argus = displays["1288"]["humanoid"]  # Smith Argus: beard and moustache
     assert {102, 302} <= set(argus["geosets"])
+
+
+def test_worn_items_and_attachment_points(game_data: GameData) -> None:
+    """The Stormwind Guard's helmet and shoulders, and where HumanMale holds them (extractor/items.py)."""
+    documents, _warnings = lookups.build_lookups(game_data)
+    creatures = documents["creature_displays.json"]
+    guard = creatures["displays"]["3258"]["humanoid"]  # type: ignore[index]
+    assert [(worn["attachment"], worn["model"]) for worn in guard["equipment"]] == [
+        (11, "item/objectcomponents/head/helm_plate_b_01stormwind_hum.glb"),  # named for human male
+        (6, "item/objectcomponents/shoulder/lshoulder_plate_b_01.glb"),
+        (5, "item/objectcomponents/shoulder/rshoulder_plate_b_01.glb"),
+    ]
+    points = creatures["attachments"]["character/human/male/humanmale.glb"]  # type: ignore[index]
+    assert points["11"] == [-0.0, 2.0272, -0.052]  # _Helm, glTF axes: 2 yards up, a little forward
+    assert points["1"][0] > 0 > points["2"][0]  # right hand on +x (east when facing north), left on -x
+    assert {"0", "1", "2", "5", "6", "11", "26", "27", "28", "30", "31", "32", "33"} <= set(points)
+    weapons = documents["item_displays.json"]["displays"]  # type: ignore[index]
+    assert weapons["453"]["models"][0] == "item/objectcomponents/weapon/axe_1h_flint_a_01.glb"

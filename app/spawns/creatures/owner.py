@@ -13,6 +13,9 @@ Which creature a spawn shows: alpha-core picks one of spawn_entry1-4 and one
 of the template's display_id1-4 at random each time it spawns
 (CreatureSpawn.py, CreatureUtils.generate_creature_display_id). The editor
 picks the first non-zero of each, so the view is stable, and lists them all.
+A creature_addon row for the spawn (guid = spawn_id) overrides the display
+when it sets one, and adds equipment and the sheath state
+(app/spawns/creatures/equipment.py).
 Scale as alpha-core sets OBJECT_FIELD_SCALE_X (CreatureManager.py): the
 template's scale, or the display's when the template says 0; the 0.5.3
 client draws that scale as it is (Unit_C.cpp: GetScale()).
@@ -32,13 +35,15 @@ SELECT s.spawn_id, s.spawn_entry1, s.spawn_entry2, s.spawn_entry3, s.spawn_entry
        s.position_x, s.position_y, s.position_z, s.orientation, s.ignored,
        s.movement_type, s.wander_distance,
        t.entry, t.name, t.subname, t.scale,
-       t.display_id1, t.display_id2, t.display_id3, t.display_id4
+       t.display_id1, t.display_id2, t.display_id3, t.display_id4, t.equipment_id,
+       a.guid AS addon, a.display_id AS addon_display, a.equipment_id AS addon_equipment, a.sheath_state
 FROM {db}.spawns_creatures AS s
 LEFT JOIN {db}.creature_template AS t ON t.entry = CASE
     WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
     WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2
     WHEN s.spawn_entry3 <> 0 THEN s.spawn_entry3
     ELSE s.spawn_entry4 END
+LEFT JOIN {db}.creature_addon AS a ON a.guid = s.spawn_id
 WHERE s.map = %s
   AND s.position_x > %s AND s.position_x <= %s
   AND s.position_y > %s AND s.position_y <= %s
@@ -56,11 +61,13 @@ class CreatureSpawn:
     position: tuple[float, float, float]  # world axes
     orientation: float  # radians around z, 0 = north (+x)
     displays: tuple[int, ...]  # the template's non-zero display_id1-4
-    display_id: int | None  # the shown display
+    display_id: int | None  # the shown display (creature_addon's, else the template's first)
     template_scale: float  # 0 = use the display's scale
     ignored: bool
     movement_type: int
     wander_distance: float
+    equipment: tuple[int, int]  # the template's and the addon's equipment_id (0 = none)
+    sheath_state: int | None  # creature_addon's, None without an addon row
 
 
 class CreatureSpawns:
@@ -82,6 +89,8 @@ class CreatureSpawns:
 def _spawn(row: Row) -> CreatureSpawn:
     entries = _non_zero(row, "spawn_entry", 4)
     displays = _non_zero(row, "display_id", 4) if row["entry"] is not None else ()
+    has_addon = row["addon"] is not None
+    addon_display = int(row["addon_display"] or 0) if has_addon else 0
     return CreatureSpawn(
         spawn_id=int(row["spawn_id"]),
         entries=entries,
@@ -91,11 +100,16 @@ def _spawn(row: Row) -> CreatureSpawn:
         position=(float(row["position_x"]), float(row["position_y"]), float(row["position_z"])),
         orientation=float(row["orientation"]),
         displays=displays,
-        display_id=displays[0] if displays else None,
+        display_id=addon_display or (displays[0] if displays else None),
         template_scale=float(row["scale"] or 0.0),
         ignored=bool(row["ignored"]),
         movement_type=int(row["movement_type"]),
         wander_distance=float(row["wander_distance"]),
+        equipment=(
+            int(row["equipment_id"] or 0),
+            max(int(row["addon_equipment"] or 0), 0) if has_addon else 0,
+        ),
+        sheath_state=int(row["sheath_state"]) if has_addon else None,
     )
 
 
