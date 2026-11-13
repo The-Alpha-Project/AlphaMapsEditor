@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 
 from extractor.models.paths import model_relative, texture_uri
+from extractor.models.wmo import _doodad_lighting
 from extractor.options import ExtractOptions
 from extractor.steps import models, textures
 from libs.gltf.glb import decode_glb
@@ -132,3 +133,14 @@ def test_stormwind_groups_are_exterior(game_data: GameData) -> None:
     with_0x08 = sum(1 for value in flags if value & 0x08)
     interior = sum(1 for value in flags if not value & 0x48)
     assert (len(flags), only_0x40, with_0x08, interior) == (313, 93, 4, 216)
+
+
+def test_wmo_doodads_lit_by_their_groups(game_data: GameData) -> None:
+    """The gate statues hang on exterior groups (sun-lit); most of Stormwind's doodads are inside."""
+    wmo = read_wmo(game_data.read(STORMWIND))
+    lit = _doodad_lighting(wmo)
+    assert len(lit) == len(wmo.root.doodads) == 5394  # every doodad is referenced by a group (MODR)
+    assert sum(1 for value in lit.values() if value == "interior") == 3970
+    names = [doodad.model.lower() for doodad in wmo.root.doodads]
+    khadgar = [lit[index] for index, name in enumerate(names) if "statuekhadgar" in name]
+    assert sorted(khadgar) == ["exterior", "interior"]  # one at the gate, one inside

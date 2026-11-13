@@ -12,9 +12,14 @@ Layout of the GLB:
         extras.light "interior" or "exterior" (below)
     scene extras:
       doodad_sets   [{name, start, count}]                    MODS
-      doodads       [{model, exists, translation, rotation, scale, color}]   MODD
+      doodads       [{model, exists, translation, rotation, scale, color, lit}]   MODD
                     model: the doodad's GLB path under the models directory;
-                    transform in glTF axes, relative to the WMO
+                    transform in glTF axes, relative to the WMO;
+                    lit: "interior" when an interior group references it (MODR),
+                    "exterior" when only exterior groups do, null when none does.
+                    As the client (MapLoad.cpp: CreateMapObjDefGroupDoodads): a
+                    doodad exists only through a group's MODR, interior-lit if
+                    any referencing group is interior, sun-lit otherwise
 
       a child node "liquid" for a group with MLIQ (libs/wmo/liquid.py): plain
       flat cells, one material per kind (water, magma, slime), extras.liquid
@@ -254,9 +259,21 @@ def _vertex_attribute(builder: GltfBuilder, values: np.ndarray, component: Compo
     )
 
 
+def _doodad_lighting(wmo: Wmo) -> dict[int, str]:
+    """Doodad index -> "interior" or "exterior", from the groups' MODR references."""
+    lit: dict[int, str] = {}
+    for group in wmo.groups:
+        interior = not (group.flags & GROUP_EXTERIOR)
+        for index in np.frombuffer(group.raw.get("MODR", b""), dtype="<u2"):
+            if interior or int(index) not in lit:
+                lit[int(index)] = "interior" if interior else "exterior"
+    return lit
+
+
 def _doodad_extras(wmo: Wmo, links: Links, warnings: list[str]) -> dict[str, object]:
     doodads = []
-    for doodad in wmo.root.doodads:
+    lighting = _doodad_lighting(wmo)
+    for index, doodad in enumerate(wmo.root.doodads):
         source = mdx_name(doodad.model)
         exists = links.model_exists(source)
         if not exists:
@@ -271,6 +288,7 @@ def _doodad_extras(wmo: Wmo, links: Links, warnings: list[str]) -> dict[str, obj
                 "rotation": [round(value, 6) for value in quaternion_to_gltf(doodad.rotation)],
                 "scale": round(doodad.scale, 4),
                 "color": [red, green, blue, alpha],
+                "lit": lighting.get(index),
             }
         )
     sets = [{"name": item.name, "start": item.start, "count": item.count} for item in wmo.root.doodad_sets]

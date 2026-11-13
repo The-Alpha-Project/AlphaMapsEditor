@@ -22,7 +22,7 @@ cache/
 ├── minimap/v1/
 │   ├── maps.json                koordinatöversättning och varje kartas tiles
 │   └── <karta>/<z>/<x>_<y>.png  Leaflet-pyramid: zoom 6 = en tile per ADT-tile, zoom 0 = hela kartan
-├── models/v5/
+├── models/v6/
 │   ├── index.json               alla modeller: sökväg → typ, källnamn och varningar
 │   ├── <sökväg i gemener>.glb   en GLB per modell; texturer via relativ URI till textures/v1/
 │   └── <sökväg>.lightmaps/      a WMO's light maps, <group>_<n>.png, next to its GLB

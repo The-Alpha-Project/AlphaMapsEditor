@@ -14,6 +14,7 @@
 
 import { Box3, Group, Matrix4, Mesh, Quaternion, Sphere, Vector3 } from 'three';
 import { LIQUID_KINDS } from '../liquid/liquid_material.js';
+import { DOODAD_FLOATS } from '../models/mesh_table.js';
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { CLAMP } from '../renderer/texture_pool.js';
@@ -102,7 +103,8 @@ export class WmoModel {
   }
 
   // The doodads the client shows for a placement: set 0 (the global set) and the placement's set.
-  // Each: {model (GLB path), matrix (WMO-local, three.js axes), color [r, g, b, a] 0..255}.
+  // Each: {model (GLB path), matrix (WMO-local, three.js axes), color [r, g, b, a] 0..255,
+  // interior: lit as inside (referenced by an interior group) or by the sun}.
   doodads(doodadSet) {
     const sets = this.meta.doodadSets;
     const chosen = [sets[0], doodadSet > 0 ? sets[doodadSet] : undefined].filter((set) => set !== undefined);
@@ -112,10 +114,11 @@ export class WmoModel {
       for (let index = set.start; index < set.start + set.count && index < this.data.doodadModel.length; index += 1) {
         const model = this.data.doodadModel[index];
         if (model < 0) continue;
-        const v = values.subarray(index * 12, index * 12 + 12);
+        const v = values.subarray(index * DOODAD_FLOATS, (index + 1) * DOODAD_FLOATS);
         const matrix = new Matrix4().compose(new Vector3(v[0], v[1], v[2]), new Quaternion(v[3], v[4], v[5], v[6]),
           new Vector3(v[7], v[7], v[7]));
-        result.push({ model: this.meta.doodadModels[model], matrix, color: [v[8], v[9], v[10], v[11]], index });
+        result.push({ model: this.meta.doodadModels[model], matrix, color: [v[8], v[9], v[10], v[11]],
+          interior: v[12] > 0.5, index });
       }
     }
     return result;

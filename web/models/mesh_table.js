@@ -14,3 +14,7 @@ export function meshRow(table, row) {
 export function meshCount(table) {
   return table.length / MESH_FIELDS.length;
 }
+
+// A WMO doodad packed by the worker: translation (3), rotation (4), scale, colour RGBA 0..255 (4),
+// interior (1 or 0), WMO-local and in glTF axes.
+export const DOODAD_FLOATS = 13;

@@ -11,7 +11,9 @@ MCLY and MCRF carry a tag; the rest are raw.
     heights   offset 0      145 float32, absolute, outer 9 x 9 then inner 8 x 8
     normals   offset 580    145 x 3 int8 + 13 bytes padding
     MCLY      tagged        16 bytes per layer: texture, flags, alpha offset, effect
-    MCRF      tagged        doodad and WMO references (parsed in step 2.6)
+    MCRF      tagged        the chunk's doodads then WMOs, as u32 indices into the tile's MDDF / MODF
+                            (counts in the header: fields 5 and 15). The client creates a tile's
+                            placements only through these (MapChunk.cpp: CreateRefs)
     shadow    raw           64 x 64 bits, least significant bit first; absent if size 0
     alpha     raw           64 x 64 x 4 bits per layer after the first, low nibble first
     liquid    raw           MCLQ without tag, 804 bytes per liquid flag set, in flag order
@@ -92,6 +94,8 @@ class TerrainChunk:
     alpha: np.ndarray  # (layers - 1, 64, 64) uint8, 0..255; layer 0 has none (some chunks have no layers)
     shadow: np.ndarray  # (64, 64) bool, True where shadowed
     liquids: tuple[Liquid, ...]  # one per liquid flag set, in LIQUID_KINDS order
+    doodad_refs: tuple[int, ...] = ()  # MCRF: indices into the tile's MDDF
+    wmo_refs: tuple[int, ...] = ()  # MCRF: indices into the tile's MODF
 
     @property
     def liquid_flags(self) -> int:
@@ -112,6 +116,9 @@ class _Header:
     area: int
     holes: int
     liquid_offset: int
+    refs_offset: int = 0
+    doodad_ref_count: int = 0
+    wmo_ref_count: int = 0
 
 
 def parse_chunk(data: bytes, index_x: int, index_y: int) -> TerrainChunk:
@@ -137,13 +144,15 @@ def parse_chunk(data: bytes, index_x: int, index_y: int) -> TerrainChunk:
         alpha=_alpha_maps(body, header, layers),
         shadow=_shadow_map(body, header),
         liquids=_liquids(body, header),
+        **_refs(body, header),
     )
 
 
 def _parse_header(raw: bytes) -> _Header:
     fields = _HEADER.unpack(raw)
     flags, index_x, index_y, _radius, layer_count = fields[0:5]
-    layer_offset, _refs_offset, alpha_offset, alpha_size, shadow_offset, shadow_size = fields[8:14]
+    doodad_ref_count, wmo_ref_count = fields[5], fields[15]
+    layer_offset, refs_offset, alpha_offset, alpha_size, shadow_offset, shadow_size = fields[8:14]
     area, holes, liquid_offset = fields[14], fields[16], fields[22]
     if not 0 <= layer_count <= MAX_LAYERS:
         raise WdtError(f"MCNK ({index_x}, {index_y}) has {layer_count} layers")
@@ -162,7 +171,19 @@ def _parse_header(raw: bytes) -> _Header:
         area,
         holes,
         liquid_offset,
+        refs_offset,
+        doodad_ref_count,
+        wmo_ref_count,
     )
+
+
+def _refs(body: bytes, header: _Header) -> dict[str, tuple[int, ...]]:
+    mcrf = chunk_in(body, header.refs_offset, "MCRF")
+    count = header.doodad_ref_count + header.wmo_ref_count
+    if mcrf.size < 4 * count:
+        raise WdtError(f"MCRF is {mcrf.size} bytes for {count} references")
+    refs = struct.unpack_from(f"<{count}I", body, mcrf.data_offset)
+    return {"doodad_refs": refs[: header.doodad_ref_count], "wmo_refs": refs[header.doodad_ref_count :]}
 
 
 def _parse_layers(body: bytes, header: _Header) -> tuple[Layer, ...]:

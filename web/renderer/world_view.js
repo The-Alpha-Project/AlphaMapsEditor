@@ -112,6 +112,8 @@ export class WorldView {
     this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
     this.gpuTimer = new GpuTimer(this.renderer.getContext());
     this.stats = new StatsBox(elements.stats, this.renderer, this.memory, loader, this.gpuTimer);
+    this.stats.listen(settings);
+    this.stats.setCamera(this.camera);
     this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
       residency: this.residency,
       textures: this.modelTextures, pool: this.pool });
@@ -141,7 +143,7 @@ export class WorldView {
     this.spawns.applySettings();
     this.wmoLight.apply(this.settings);
     this.loader.resize(value('streaming.decode_workers'));
-    this.stats.setVisible(value('render.stats_box') === true);
+    this.stats.applySetting(value('render.stats_box') === true);
   }
 
   // As the client: with fog nothing is drawn beyond the fog's end (its far clip is never

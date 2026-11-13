@@ -32,7 +32,7 @@ Läs uppifrån och ned från `main.js`. Varje ansvar har en ägare:
 | `streaming/model_streamer.js` | Instanced model variants for doodads and spawns: one InstancedMesh per part, planned on a grid a slice per frame, released by the Residency. |
 | `streaming/spawn_store.js`, `streaming/spawn_streamer.js` | NPC and GO spawns per tile from the app; models (with worn items at attachment points) through a `ModelStreamer`, markers where no model is drawn. |
 | `wmo/` | WMO models (template and instances, built in slices) and their material: exterior lit by the sun, interior texture x light map, work light. |
-| `stats/` | Statistikrutan, GPU-tiden (`EXT_disjoint_timer_query_webgl2`) och GPU-minnesräkningen. |
+| `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), GPU-tiden (`EXT_disjoint_timer_query_webgl2`) och GPU-minnesräkningen. |
 | `minimap/` | Minimappen: liten kvadrat uppe till höger som följer kameran, `M` fullbild, `Esc` tillbaka. Tiles via loader-workern. |
 
 Färg: klienten ljussätter och blandar i sitt eget (gamma-)färgrum och

@@ -47,8 +47,9 @@ from libs.wdt.chunks import WdtError
 from libs.wmo.wmo import read_wmo
 
 STEP = "models"
-VERSION = 5  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
-# 5: WMO batch indices from their range's vertex start
+VERSION = 6  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
+# 5: WMO batch indices from their range's vertex start; 6: WMO doodads say how they are lit (MODR),
+# MDX geosets on billboarded bones say so
 BATCH = 4
 INDEX = "index.json"
 

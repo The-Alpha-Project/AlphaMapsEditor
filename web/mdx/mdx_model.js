@@ -46,7 +46,8 @@ export class MdxModel {
       // A geoset's later layers draw over its earlier ones (the material's extras.layer).
       const gltf = this.meta.materials[fields.material];
       const layer = (gltf.extras && gltf.extras.layer) || 0;
-      this.parts.push({ geometry, material: this.material(fields.material), renderOrder: layer });
+      const billboard = (this.meta.nodes[fields.node].extras || {}).billboard || null;
+      this.parts.push({ geometry, material: this.material(fields.material, billboard), renderOrder: layer });
       if (performance.now() >= deadline) break;
     }
     if (this.pending.length > 0) return false;
@@ -64,8 +65,10 @@ export class MdxModel {
     return this.geosets.has(extras.selection_group || 0);
   }
 
-  material(index) {
-    let material = this.materials.get(index);
+  // billboard: the part's pivot (GLB node extras), or null; a billboarded part gets its own material.
+  material(index, billboard = null) {
+    const key = billboard === null ? `${index}` : `${index}|${billboard.join(',')}`;
+    let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[index];
     const textureInfo = gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorTexture;
@@ -79,8 +82,8 @@ export class MdxModel {
       map = this.textures.acquire(this.replaceable[replaceable], CLAMP, CLAMP);
     }
     if (map !== null) this.acquired.push(map);
-    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map);
-    this.materials.set(index, material);
+    material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard);
+    this.materials.set(key, material);
     return material;
   }
 

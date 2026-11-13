@@ -1,5 +1,7 @@
-// The stats box (setting render.stats_box): FPS, frame time, GPU time,
-// draw calls, triangles, GPU memory and the load queues. Owns its element; reads the
+// The stats box: FPS, frame time, GPU time, draw calls, triangles, GPU
+// memory, the load queues and the camera position. render.stats_box says
+// whether it shows at page load and whenever that setting changes;
+// render.stats_toggle_key (I) shows and hides it on this page only. Owns its element; reads the
 // numbers from the renderer, GpuMemory and the streamer. The text refreshes
 // twice a second; the latest numbers are also kept in `snapshot` (and on
 // window.alphaMapsStats) for the headless screenshots.
@@ -22,14 +24,35 @@ export class StatsBox {
     this.worstFrame = 0;        // longest interval in the period
     this.periodStart = performance.now();
     this.snapshot = {};
+    this.settingVisible = undefined;
+    this.camera = null;
   }
 
   setSources(sources) {
     this.sources = sources;
   }
 
-  setVisible(visible) {
+  // The setting's value: applied when it changes (other settings changing leave the key's choice alone).
+  applySetting(visible) {
+    if (visible === this.settingVisible) return;
+    this.settingVisible = visible;
     this.element.hidden = !visible;
+  }
+
+  // The toggle key: settings.value(key) of render.stats_toggle_key, read when pressed.
+  listen(settings) {
+    window.addEventListener('keydown', (event) => {
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.repeat) return;
+      if (event.key.toLowerCase() !== String(settings.value('render.stats_toggle_key')).toLowerCase()) return;
+      this.element.hidden = !this.element.hidden;
+      if (!this.element.hidden && this.snapshot.fps !== undefined) this.element.textContent = this.format(this.snapshot);
+    });
+  }
+
+  // The camera, so a place can be reported and opened again (/#x=...&y=...&z=...&facing=...&pitch=...).
+  setCamera(camera) {
+    this.camera = camera;
   }
 
   // After each rendered frame: interval since the last frame and the frame's own CPU time.
@@ -112,6 +135,12 @@ export class StatsBox {
         `Tex. pool   ${s.poolPages} pages, ${s.poolMb.toFixed(0)} MB allocated · model textures ${s.modelTextures}`,
         `Workers     ${s.workers} (${s.workerJobs} jobs)${failed ? ` · failed ${failed}` : ''}`,
       );
+    }
+    if (this.camera !== null) {
+      const { x, y, z } = this.camera.world;
+      const facing = ((this.camera.facing % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      lines.push(`Camera      #x=${x.toFixed(1)}&y=${y.toFixed(1)}&z=${z.toFixed(1)}`
+        + `&facing=${facing.toFixed(2)}&pitch=${this.camera.pitch.toFixed(2)}`);
     }
     return lines.join('\n');
   }

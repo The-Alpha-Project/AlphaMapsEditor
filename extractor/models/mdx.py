@@ -8,7 +8,8 @@ Layout of the GLB:
 
     scene root "mdx"
       one node per geoset (extras: geoset, material, selection group,
-      alpha, alpha_animated, hidden)
+      alpha, alpha_animated, hidden; billboard: the pivot a geoset hung on
+      billboarded bones turns around to face the camera, libs/mdx/bones.py)
         one primitive per layer of the geoset's material (multi-pass)
     scene extras: name, bounds (glTF axes), and which raw chunks the
     model has (BONE, SEQS, ...) for later steps
@@ -40,7 +41,8 @@ import numpy as np
 from extractor.models.paths import Links
 from libs.gltf.axes import to_gltf
 from libs.gltf.builder import AlphaMode, GltfBuilder, Image, Material, Primitive, Texture, Wrap
-from libs.mdx.model import MdxLayer, MdxModel
+from libs.mdx.bones import billboard_pivots
+from libs.mdx.model import MdxError, MdxLayer, MdxModel
 
 MASK_CUTOFF = 0.75
 SHADING_UNLIT = 0x01
@@ -121,6 +123,11 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     builder = GltfBuilder()
     materials = _Materials(builder, model, links, warnings)
     visibility = {animation.geoset: animation for animation in model.geoset_animations}
+    try:
+        billboards = billboard_pivots(model)
+    except MdxError as error:
+        warnings.append(f"bones: {error}")
+        billboards = {}
     nodes = []
     for index, geoset in enumerate(model.geosets):
         animation = visibility.get(index)
@@ -134,6 +141,9 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
             "alpha_animated": animated,
             "hidden": alpha == 0.0 and not animated,
         }
+        if index in billboards:  # turns to face the camera around this point (glTF axes, libs/mdx/bones.py)
+            pivot = to_gltf(np.array([billboards[index]], dtype=np.float64))[0]
+            extras["billboard"] = [round(float(value), 4) for value in pivot]
         mesh = None
         if len(geoset.indices) and model.materials[geoset.material].layers:
             mesh = builder.add_mesh(

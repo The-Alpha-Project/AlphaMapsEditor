@@ -23,7 +23,7 @@
 // Positions and normals are turned from world axes (x north, y west, z up)
 // into three.js axes (x east, y up, z south): (x, y, z) -> (-y, z, -x).
 
-import { MESH_FIELDS } from '../models/mesh_table.js';
+import { DOODAD_FLOATS, MESH_FIELDS } from '../models/mesh_table.js';
 import { sizeClass } from '../models/texture_sizes.js';
 
 const JOBS = {
@@ -170,8 +170,8 @@ async function loadModel({ url }) {
   };
 }
 
-// translation (3), rotation (4), scale, colour RGBA 0..255 (4): WMO-local, glTF axes.
-const DOODAD_FLOATS = 12;
+// DOODAD_FLOATS per doodad (models/mesh_table.js). A doodad no group references (lit null) is not
+// drawn, as in the client: its model index is -1.
 
 function packDoodads(doodads) {
   const models = [];
@@ -179,13 +179,14 @@ function packDoodads(doodads) {
   const values = new Float32Array(doodads.length * DOODAD_FLOATS);
   const model = new Int32Array(doodads.length);
   doodads.forEach((doodad, number) => {
-    if (!doodad.exists) {
+    if (!doodad.exists || doodad.lit === null || doodad.lit === undefined) {
       model[number] = -1;
     } else {
       if (!index.has(doodad.model)) index.set(doodad.model, models.push(doodad.model) - 1);
       model[number] = index.get(doodad.model);
     }
-    values.set([...doodad.translation, ...doodad.rotation, doodad.scale, ...doodad.color], number * DOODAD_FLOATS);
+    values.set([...doodad.translation, ...doodad.rotation, doodad.scale, ...doodad.color,
+      doodad.lit === 'interior' ? 1 : 0], number * DOODAD_FLOATS);
   });
   return { models, values, model };
 }

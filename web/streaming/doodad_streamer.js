@@ -10,8 +10,9 @@
 //   spawns.load_wmo_doodads     doodads inside WMOs on/off
 //   streaming.concurrency_doodads  simultaneous model fetches
 //
-// Light, as the client's static entities (mdx/mdx_material.js): terrain
-// doodads the sun; WMO doodads their MODD colour, inside.
+// Light, as the client's static entities (mdx/mdx_material.js;
+// MapLoad.cpp: CreateMapObjDefGroupDoodads): terrain doodads and WMO doodads
+// of exterior groups the sun; WMO doodads of interior groups their MODD colour.
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { ModelStreamer } from './model_streamer.js';
@@ -70,7 +71,8 @@ export class DoodadStreamer {
     for (const doodad of doodads) {
       const matrix = new Matrix4().multiplyMatrices(world, doodad.matrix);
       const scale = new Vector3().setFromMatrixScale(matrix).x;
-      const light = [doodad.color[0] / 255, doodad.color[1] / 255, doodad.color[2] / 255, 1];
+      const light = doodad.interior ? [doodad.color[0] / 255, doodad.color[1] / 255, doodad.color[2] / 255, 1]
+        : [...LIGHT_OUTSIDE];
       this.models.addInstance(`w${wmoId}:${doodad.index}`, this.variant(doodad.model), 'wmo', matrix, scale, light);
     }
   }

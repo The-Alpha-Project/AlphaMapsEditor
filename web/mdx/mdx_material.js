@@ -15,6 +15,9 @@
 // plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0); outside, rgb
 // scales the sun's light (1 for doodads, dimmer for ignored spawns: streaming/spawn_streamer.js).
 // Fog as everywhere; additive layers fade to black, so they do not glow in fog.
+// A part on billboarded bones (GLB node extras.billboard, its pivot) is turned
+// to face the camera around that pivot, as the client turns the bone: the
+// model's forward axis toward the camera, its up axis up the screen.
 
 import {
   AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DstColorFactor, FrontSide, GLSL3, Group,
@@ -35,6 +38,7 @@ uniform vec3 uDirect;
 uniform vec3 uLightDirection;
 uniform vec3 uInteriorDirection;
 uniform float uWorkLight;
+uniform vec3 uPivot;
 out vec2 vUv;
 out vec3 vLight;
 out float vDistance;
@@ -45,7 +49,13 @@ void main() {
 #else
   mat4 placed = modelMatrix;
 #endif
+#ifdef BILLBOARD
+  // Model axes (glTF): x is minus the client's y, y up, z minus forward; on screen forward faces the camera.
+  vec3 local = (position - uPivot) * length(placed[0].xyz);
+  vec4 viewPosition = viewMatrix * placed * vec4(uPivot, 1.0) + vec4(-local.x, local.y, -local.z, 0.0);
+#else
   vec4 viewPosition = viewMatrix * placed * vec4(position, 1.0);
+#endif
   gl_Position = projectionMatrix * viewPosition;
   vDistance = length(viewPosition.xyz);
   vUv = uv;
@@ -108,8 +118,8 @@ export function blendOf(gltf) {
 }
 
 // shared: SceneUniforms.uniforms; wmoLight: WmoLightUniforms (its work light); gltf: the GLB's material;
-// map: a ModelTextures entry or null.
-export function createMdxMaterial(shared, wmoLight, gltf, map) {
+// map: a ModelTextures entry or null; billboard: the part's pivot [x, y, z] (glTF axes) or null.
+export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = null) {
   const blend = blendOf(gltf);
   const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
   const defines = {};
@@ -118,6 +128,7 @@ export function createMdxMaterial(shared, wmoLight, gltf, map) {
   if (blend === 'mask') defines.ALPHA_TEST = '';
   if (blend === 'add' || blend === 'add_alpha') defines.ADDITIVE = '';
   if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
+  if (billboard !== null) defines.BILLBOARD = '';
   const color = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -138,6 +149,7 @@ export function createMdxMaterial(shared, wmoLight, gltf, map) {
       uMap: map ? map.map : { value: null },
       uMapLayer: map ? map.layer : { value: 0 },
       uColor: { value: new Vector4(...color) },
+      uPivot: { value: new Vector3(...(billboard || [0, 0, 0])) },
     },
   });
   applyBlend(material, blend);
@@ -172,22 +184,29 @@ export function mdxProgramVariants(shared, wmoLight) {
   const map = { map: { value: null }, layer: { value: 0 } };   // stands in for a ModelTextures entry
   const group = new Group();
   const materials = [];
+  const combinations = [];
   for (const texture of [map, null]) {
     for (const blend of MDX_BLENDS) {
       for (const doubleSided of [false, true]) {
-        for (const unlit of [false, true]) {
-          const gltf = {
-            alphaMode: { mask: 'MASK', opaque: 'OPAQUE' }[blend] || 'BLEND',
-            extras: ['add', 'add_alpha', 'modulate', 'modulate2x'].includes(blend) ? { blend } : {},
-            doubleSided,
-            extensions: unlit ? { KHR_materials_unlit: {} } : undefined,
-          };
-          const material = createMdxMaterial(shared, wmoLight, gltf, texture);
-          materials.push(material);
-          group.add(new InstancedMesh(geometry, material, 1));
-        }
+        for (const unlit of [false, true]) combinations.push({ texture, blend, doubleSided, unlit, billboard: null });
       }
     }
+  }
+  for (const blend of MDX_BLENDS) {   // billboards: textured only
+    for (const doubleSided of [false, true]) {
+      for (const unlit of [false, true]) combinations.push({ texture: map, blend, doubleSided, unlit, billboard: [0, 0, 0] });
+    }
+  }
+  for (const { texture, blend, doubleSided, unlit, billboard } of combinations) {
+    const gltf = {
+      alphaMode: { mask: 'MASK', opaque: 'OPAQUE' }[blend] || 'BLEND',
+      extras: ['add', 'add_alpha', 'modulate', 'modulate2x'].includes(blend) ? { blend } : {},
+      doubleSided,
+      extensions: unlit ? { KHR_materials_unlit: {} } : undefined,
+    };
+    const material = createMdxMaterial(shared, wmoLight, gltf, texture, billboard);
+    materials.push(material);
+    group.add(new InstancedMesh(geometry, material, 1));
   }
   return { group, materials };
 }

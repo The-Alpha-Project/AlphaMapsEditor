@@ -5,6 +5,8 @@
 import numpy as np
 import pytest
 
+from libs.mdx.attachments import read_attachments
+from libs.mdx.bones import billboard_pivots, read_bones
 from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 
@@ -53,3 +55,20 @@ def test_geoset_animations_name_existing_geosets(game_data: GameData) -> None:
         assert all(index < len(model.geosets) for index in ids) and len(set(ids)) == len(ids), name
         checked += len(ids)
     assert checked == 981
+
+
+def test_lamppost_glow_is_a_billboard(game_data: GameData) -> None:
+    """Elwynn's lamp post: the glow quad (geoset 3) hangs on the billboarded bone Plane03."""
+    model = read_mdx(game_data.read("World\\Azeroth\\Elwynn\\PassiveDoodads\\LampPost\\LampPost.mdx"))
+    bones = read_bones(model)
+    assert [(bone.name, bone.flags & 0x08) for bone in bones][-1] == ("Plane03", 0x08)
+    pivots = billboard_pivots(model)
+    assert list(pivots) == [3]
+
+
+def test_human_attachment_points(game_data: GameData) -> None:
+    model = read_mdx(game_data.read("Character\\Human\\Male\\HumanMale.mdx"))
+    points = {point.id: point for point in read_attachments(model)}
+    assert points[11].name == "_Helm" and points[11].position[2] == pytest.approx(2.027, abs=0.001)
+    assert points[1].name == "_HandR" and points[2].name == "_HandL"
+    assert points[1].position[1] < 0 < points[2].position[1]  # right hand on -y (east when facing north)
