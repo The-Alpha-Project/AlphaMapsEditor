@@ -44,6 +44,7 @@
 // 6-12 ms in one frame). Loaded variants stay; the Residency releases them past
 // the memory budget.
 
+import { dataIssues } from '../issues/data_issues.js';
 import { Box3, InstancedBufferAttribute, InstancedMesh, Matrix4, Sphere, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 import { MdxModel, MOTIONS } from '../mdx/mdx_model.js';
@@ -415,6 +416,7 @@ export class ModelStreamer {
     record.state = 'loading';
     const data = await this.loader.request('model', { url: record.variant.url, rule: record.variant.rule || null }).catch((error) => {
       record.state = 'failed';
+      dataIssues.note('model_failed', record.variant.url, { error: String(error) });
       throw error;
     });
     if (this.models.get(record.key) !== record) return;

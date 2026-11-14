@@ -4,7 +4,11 @@
 //
 //   const route = waypointRoute(path, speed)      a type-2 spawn's path (app/spawns/creatures/movement.py)
 //   const route = new WanderRoute(wanderer, seed) a type-1 spawn: its schedule is drawn from a fixed seed
+//   const route = new StaticRoute(position, facing)       a formation leader without a path: it stands
+//   const route = new FormationRoute(leader, link, speed) a formation member (step 3.8c), from its leader's route
 //   route.at(seconds) -> {x, y, z, facing, moving}
+//   route.turnAt(seconds) -> {facing, previous, since}    the facing at that second, the one before it and when
+//                                                          it changed (LegRoute, StaticRoute, FormationRoute)
 //
 // Waypoints as alpha-core walks them (WaypointMovement.py): from the spawn straight to the point nearest it,
 // then on through the points in order, round and round, at `speed` yards a second; at each point it waits the
@@ -45,21 +49,112 @@ export function waypointRoute(path, speed) {
     cycle.push(next);
     time = next.end;
   }
-  return new LegRoute(intro, cycle, time);
+  return new LegRoute(intro, cycle, time, path.orientation || 0);
 }
 
 class LegRoute {
-  constructor(intro, cycle, cycleTime) {
-    Object.assign(this, { intro, cycle, cycleTime });
+  constructor(intro, cycle, cycleTime, startFacing) {
+    Object.assign(this, { intro, cycle, cycleTime, startFacing });
   }
 
   at(seconds) {
-    if (seconds < this.intro.end || this.cycle.length === 0 || this.cycleTime <= 0) {
-      return legAt(this.intro, Math.min(seconds, this.intro.end));
-    }
-    const time = (seconds - this.intro.end) % this.cycleTime;
-    return legAt(this.cycle[findLeg(this.cycle, time)], time);
+    const { leg, time } = this.legOf(seconds);
+    return legAt(leg, time);
   }
+
+  turnAt(seconds) {
+    const { leg, time, index, lap } = this.legOf(seconds);
+    const origin = seconds - time;   // the absolute second of the leg's clock's zero
+    if (time >= leg.arrive) return { facing: leg.waitFacing, previous: leg.facing, since: origin + leg.arrive };
+    let previous = this.startFacing;
+    if (index > 0) previous = this.cycle[index - 1].waitFacing;
+    else if (index === 0) previous = lap === 0 ? this.intro.waitFacing : this.cycle[this.cycle.length - 1].waitFacing;
+    return { facing: leg.facing, previous, since: origin + leg.start };
+  }
+
+  // The leg at `seconds`: {leg, time (the leg's clock), index (-1: the intro), lap}.
+  legOf(seconds) {
+    if (seconds < this.intro.end || this.cycle.length === 0 || this.cycleTime <= 0) {
+      return { leg: this.intro, time: Math.min(seconds, this.intro.end), index: -1, lap: 0 };
+    }
+    const lap = Math.floor((seconds - this.intro.end) / this.cycleTime);
+    const time = seconds - this.intro.end - lap * this.cycleTime;
+    const index = findLeg(this.cycle, time);
+    return { leg: this.cycle[index], time, index, lap };
+  }
+}
+
+export class StaticRoute {
+  constructor([x, y, z], facing) {
+    this.place = { x, y, z, facing, moving: false };
+  }
+
+  at() {
+    return this.place;
+  }
+
+  turnAt() {
+    return { facing: this.place.facing, previous: this.place.facing, since: 0 };
+  }
+}
+
+// A formation member as alpha-core's GroupMovement keeps it (compute_relative_position_from): `distance` yards
+// (at least 0.2) from its leader at `angle` (radians; degrees when above 2 pi) from the leader's facing, at the
+// leader's height plus their spawns' difference (the floor lookup finds the rest). alpha-core steps each
+// member towards its slot every update, lagging a little and catching up; here the slot is exact, except:
+//   start  it walks from its spawn into its slot first, at `speed` (the leader's speed)
+//   turn   when the leader's facing changes the slots swing round: the member walks straight across from the
+//          old slot to the new one at `speed` (no jump)
+// It faces the leader's facing, as alpha-core turns a member that has stopped to its leader's orientation.
+export class FormationRoute {
+  // leader: a route with at() and turnAt(); link: the API's formation link.
+  constructor(leader, link, speed) {
+    this.leader = leader;
+    this.speed = speed;
+    this.distance = Math.max(0.2, link.distance);
+    this.angle = Math.abs(link.angle) > Math.PI * 2 ? link.angle * Math.PI / 180 : link.angle;
+    const [x, y, z] = link.member_position;
+    this.spawn = { x, y, z };
+    this.rise = z - link.leader_position[2];
+    const first = this.slot(leader.at(0), leader.turnAt(0).facing);
+    this.startTime = Math.hypot(first.x - x, first.y - y, first.z - z) / speed;
+    this.startFacing = Math.hypot(first.x - x, first.y - y) > 0.01 ? Math.atan2(first.y - y, first.x - x) : null;
+  }
+
+  slot(leader, facing) {
+    return { x: leader.x + this.distance * Math.cos(this.angle + facing),
+      y: leader.y + this.distance * Math.sin(this.angle + facing), z: leader.z + this.rise };
+  }
+
+  at(seconds) {
+    const leader = this.leader.at(seconds);
+    const turn = this.leader.turnAt(seconds);
+    let place = this.slot(leader, turn.facing);
+    let moving = leader.moving;
+    let facing = leader.facing;
+    const turned = Math.atan2(Math.sin(turn.facing - turn.previous), Math.cos(turn.facing - turn.previous));
+    const across = 2 * this.distance * Math.abs(Math.sin(turned / 2)) / this.speed;
+    if (across > 0 && seconds - turn.since < across) {
+      const from = this.slot(leader, turn.previous);
+      place = lerp(from, place, (seconds - turn.since) / across);
+      moving = true;
+      facing = Math.atan2(place.y - from.y, place.x - from.x);
+    }
+    if (seconds < this.startTime) {
+      place = lerp(this.spawn, place, seconds / this.startTime);
+      moving = true;
+      if (this.startFacing !== null) facing = this.startFacing;
+    }
+    return { ...place, facing, moving };
+  }
+
+  turnAt(seconds) {
+    return this.leader.turnAt(seconds);
+  }
+}
+
+function lerp(a, b, f) {
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f };
 }
 
 // The NPC on a leg at `time` (the leg's own clock): walking from -> to, then waiting at `to`.

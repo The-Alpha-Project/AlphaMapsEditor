@@ -108,6 +108,10 @@ def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> d
                 "leader_position": list(f.leader_position),
                 "distance": f.distance,
                 "angle": f.angle,
+                "moves": f.moves,
+                "leader_orientation": f.leader_orientation,
+                "leader_walks": f.leader_walks,
+                "leader_always_run": f.leader_always_run,
             }
             for f in found.formations
         ],

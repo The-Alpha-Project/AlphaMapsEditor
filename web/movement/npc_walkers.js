@@ -23,12 +23,16 @@
 //   portals   the instance is linked again (its WMO group, model_streamer link) after every yard it walked
 // Which spawns walk (app/spawns/creatures/movement.py): type 2 with a path, at the walking speed (the run speed
 // with the template's always-run flag); type 1 wanders within its radius. Paths only scripts walk do not move.
+// A moving formation's leader walks its path (whatever its type) and its members follow it (FormationRoute,
+// step 3.8c) at the leader's speed and motion; a member waits until its leader's route is loaded (the
+// leader's tile), and follows a leader without a path where it stands.
 // NPCs drawn as markers (no model) stay at their spawns.
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
+import { dataIssues } from '../issues/data_issues.js';
 import { moveSpeed } from '../mdx/mdx_tracks.js';
 import { worldToThree } from '../renderer/coordinates.js';
-import { RUN_SPEED, WALK_SPEED, WanderRoute, waypointRoute } from './npc_routes.js';
+import { FormationRoute, RUN_SPEED, StaticRoute, WALK_SPEED, WanderRoute, waypointRoute } from './npc_routes.js';
 
 const UP = new Vector3(0, 1, 0);
 const FLOOR_BUDGET_MS = 0.5;
@@ -42,6 +46,7 @@ export class NpcWalkers {
   constructor({ settings, store, spawns, floorAt, liquidOver, buildings }) {
     Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings });
     this.walkers = new Map();     // instance key 'c<spawn id>' -> {route, motion, speed}
+    this.followers = new Map();   // member key -> its formation link, until its leader's route is known
     this.seenVersion = -1;
     this.addedTiles = new Set();
     this.floors = new Map();      // spot -> floor height (three.js y)
@@ -80,6 +85,7 @@ export class NpcWalkers {
           floor = this.standAt(this.position);
           lookups += 1;
           if (floor !== null) this.floors.set(spot, floor);
+          else dataIssues.note('route_without_floor', key, { x: at.x, y: at.y, z: at.z });
         }
         if (floor !== undefined && floor !== null) this.position.y = floor;
       }
@@ -143,6 +149,26 @@ export class NpcWalkers {
         this.walkers.set(`c${wanderer.spawn}`, { route: new WanderRoute(wanderer, seedOf(wanderer.spawn)),
           motion: 'walk', speed: WALK_SPEED });
       }
+      for (const link of tile.document.formations) {
+        if (link.moves) this.followers.set(`c${link.member}`, link);
+      }
+    }
+    this.addFollowers();
+  }
+
+  // Formation members whose leader's route is known: a walker's (loaded with its tile), or where it stands.
+  addFollowers() {
+    for (const [key, link] of this.followers) {
+      let leader = this.walkers.get(`c${link.leader}`);
+      if (leader === undefined) {
+        if (link.leader_walks) continue;   // its leader's tile is not loaded yet
+        const run = link.leader_always_run;
+        leader = { route: new StaticRoute(link.leader_position, link.leader_orientation), motion: run ? 'run' : 'walk',
+          speed: run ? RUN_SPEED : WALK_SPEED };
+      }
+      this.walkers.set(key, { route: new FormationRoute(leader.route, link, leader.speed), motion: leader.motion,
+        speed: leader.speed });
+      this.followers.delete(key);
     }
   }
 }

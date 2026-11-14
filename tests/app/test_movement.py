@@ -11,6 +11,7 @@ from app.spawns.creatures.movement import (
     Wanderer,
     Waypoint,
     _paths,
+    groups_of,
 )
 from app.spawns.routes import movement_document
 
@@ -62,3 +63,31 @@ def test_movement_document() -> None:
         {"spawn": 2, "position": [7.0, 8.0, 9.0], "radius": 5.0, "ignored": True, "orientation": 0.0}
     ]
     assert document["formations"][0]["leader"] == 4
+
+
+def _row(leader: int, member: int, flags: int) -> dict[str, Any]:
+    return {"leader_guid": leader, "member_guid": member, "flags": flags}
+
+
+def test_moving_formations() -> None:
+    rows = [
+        _row(1, 1, 0),
+        _row(1, 2, 1),
+        _row(1, 3, 0),  # flag 0x1 on any row: the group moves in formation
+        _row(4, 5, 2),
+        _row(4, 6, 2),  # no 0x1: members keep their own movement
+        _row(7, 8, 1),
+        _row(8, 9, 1),  # 8 leads 9's group but is itself a member of 7's: it follows 7
+    ]
+    groups = groups_of(rows)
+    assert groups.moving == {1, 7, 8}
+    assert groups.leaders == {1, 7}
+    assert groups.members == {2, 3, 8, 9}
+
+
+def test_formation_leader_walks_and_members_do_not() -> None:
+    spawns = [_spawn(1, 10, 0), _spawn(2, 20, 2), _spawn(3, 30, 1)]
+    groups = groups_of([_row(1, 2, 1), _row(1, 3, 1)])
+    found = {p.spawn_id: p for p in _paths(spawns, {1: _points(1), 2: _points(2)}, {}, {}, groups)}
+    assert not found[1].script_only  # a type-0 leader walks its path in a moving formation
+    assert found[2].script_only  # a member's own path: it follows its leader instead
