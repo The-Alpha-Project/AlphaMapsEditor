@@ -40,6 +40,9 @@ export class MdxModel {
     Object.assign(this, { path, data, textures, shared, wmoLight, memory, particles, category, clocks });
     this.replaceable = (variant && variant.textures) || {};
     this.geosets = (variant && variant.geosets) || null;
+    // A game object loops only its Stand sequence (and global sequences) while playing: its other sequences
+    // (Open, Close, Opened, ...) are triggered in the game (mdx/mdx_tracks.js playClock).
+    this.standOnly = Boolean(variant && variant.gameobject);
     const { rows, meta } = unpackModel(data);
     this.meta = meta;
     this.pending = rows;
@@ -52,7 +55,10 @@ export class MdxModel {
     // Skinning for the play key (mdx/mdx_material.js SKINNED): a model the loader worker posed keeps each
     // vertex's matrix group; the bones texture holds per group and clock its matrix relative to the still pose
     // (identity until it plays), the tracks come from the worker on the first play (animation).
-    this.bones = (meta.groupCount || 0) > 0 && data.stillInverse ? { value: bonesTexture(meta.groupCount, clocks) } : null;
+    // One row more than the clocks: row `clocks` stays the identity, the still pose, for instances that never
+    // move (game objects of the types in render.play_still_go_types; streaming/model_streamer.js).
+    this.bones = (meta.groupCount || 0) > 0 && data.stillInverse ? { value: bonesTexture(meta.groupCount, clocks + 1) }
+      : null;
     this.animation = null;
     this.lastAnimated = 0;
     this.usedClocks = null;   // the clocks drawn instances use (streaming/model_streamer.js)
@@ -96,7 +102,7 @@ export class MdxModel {
   // seconds and written again. Shared by every instance of the model (one material, one geometry).
   animate(seconds, step) {
     if (this.textureAnimated.length > 0) {
-      const clock = playClock(this.meta, seconds);
+      const clock = playClock(this.meta, seconds, 0, this.standOnly);
       for (const { material, animation } of this.textureAnimated) {
         const m = textureMatrix(animation, clock);
         material.uniforms.uUvRow0.value.set(m[0], m[1], m[2]);
@@ -129,7 +135,7 @@ export class MdxModel {
     const product = new Array(16);
     for (let clock = 0; clock < this.clocks; clock += 1) {
       if (clocks !== null && clocks !== undefined && !clocks.has(clock)) continue;
-      const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks));
+      const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks, this.standOnly));
       this.playAttachments[clock] = attachmentMatrices(animation.nodes, pose);   // worn items follow these
       const groups = groupMatrices(pose, animation.groups);
       groups.forEach((g, index) => {

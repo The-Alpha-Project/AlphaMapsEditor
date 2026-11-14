@@ -57,6 +57,7 @@ export class SpawnStreamer {
           render: settings.value('lod.model_render_radius') }),
         concurrency: () => settings.value('streaming.concurrency_models'),
         shows: (kind) => this.showsModel(kind),
+        still: (instance) => instance.goType !== undefined && this.stillTypes.has(instance.goType),
       } });
     this.markers = new SpawnMarkers(scene, shared.uniforms);
     this.faintMarkers = new SpawnMarkers(scene, shared.uniforms, { opacity: INVISIBLE_OPACITY,
@@ -69,9 +70,11 @@ export class SpawnStreamer {
     this.eyeThree = new Vector3();
     this.shownMarkers = 0;
     this.brightness = settings.value('spawns.ignored_brightness');
+    this.stillTypes = goTypes(settings.value('render.play_still_go_types'));
   }
 
   applySettings() {
+    this.stillTypes = goTypes(this.settings.value('render.play_still_go_types'));
     const brightness = this.settings.value('spawns.ignored_brightness');
     if (brightness !== this.brightness) {
       this.brightness = brightness;
@@ -144,6 +147,7 @@ export class SpawnStreamer {
       const rotation = new Quaternion(-qy, qz, -qx, qw).normalize();
       const matrix = new Matrix4().compose(position, rotation, new Vector3().setScalar(spawn.scale));
       instance = this.addInstance(`g${id}`, this.modelVariant(display.model), 'gameobject', spawn, matrix);
+      if (instance !== undefined) instance.goType = spawn.type;   // gameobject_template.type
     }
     this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect,
       invisible });
@@ -241,7 +245,7 @@ export class SpawnStreamer {
     const key = `m${model}`;
     let variant = this.variants.get(key);
     if (variant === undefined) {
-      variant = { key, url: cacheUrl(model), textures: null, geosets: null };
+      variant = { key, url: cacheUrl(model), textures: null, geosets: null, gameobject: true };
       this.variants.set(key, variant);
     }
     return variant;
@@ -343,4 +347,10 @@ function cacheUrl(path) {
 
 function cellKey(x, z) {
   return `${x},${z}`;
+}
+
+// render.play_still_go_types: gameobject_template types, comma-separated ('0,1,3,6,9').
+function goTypes(text) {
+  return new Set(String(text || '').split(',').map((part) => part.trim()).filter((part) => part !== '')
+    .map(Number).filter(Number.isInteger));
 }

@@ -126,6 +126,10 @@ function withWidth(track, width) {
   return track;
 }
 
+export function hasStand(meta) {
+  return (meta.sequences || []).some(([name]) => name.toLowerCase().startsWith('stand'));
+}
+
 // The still clock: the start of the first Stand sequence (else the first), global sequences at 0.
 export function stillClock(meta) {
   const list = meta.sequences || [];
@@ -135,10 +139,12 @@ export function stillClock(meta) {
 }
 
 // The clock while playing: the still sequence (Stand, else the first) looping from its start, `phase` (0..1) of a
-// loop ahead, global sequences at the elapsed time (they loop by their own lengths).
-export function playClock(meta, seconds, phase = 0) {
+// loop ahead, global sequences at the elapsed time (they loop by their own lengths). standOnly (game objects):
+// only a Stand sequence loops; without one the sequence stays at its still time and only global sequences run.
+export function playClock(meta, seconds, phase = 0, standOnly = false) {
   const still = stillClock(meta);
-  const length = still.sequence.end - still.sequence.start;
+  const loops = !standOnly || hasStand(meta);
+  const length = loops ? still.sequence.end - still.sequence.start : 0;
   const ms = seconds * 1000 + phase * Math.max(length, 0);
   const time = length > 0 ? still.sequence.start + (ms % length) : still.sequence.start;
   return { sequence: still.sequence, time, globalLengths: still.globalLengths, globalTime: ms };

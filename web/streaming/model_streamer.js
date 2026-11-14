@@ -32,6 +32,7 @@
 //                         instances drawn inside render (and never beyond the fog)
 //   concurrency()         simultaneous model fetches
 //   shows(kind)           whether instances of a kind are shown
+//   still(instance)       optional: whether an instance keeps its still pose while playing
 //
 // Which instances are drawn is recomputed when the camera has moved
 // streaming.requeue_distance yards (not every frame), looking only at the
@@ -223,7 +224,11 @@ export class ModelStreamer {
     this.setDrawn(record, drawn);
     if (drawn.length > record.capacity) this.grow(record, drawn.length);
     const clocks = record.model.clocks;
-    record.model.usedClocks = new Set(drawn.map((instance) => phaseOf(instance.key, clocks)));
+    // An instance that never moves reads the bones texture's last row, the still pose (mdx/mdx_model.js).
+    const still = this.config.still || (() => false);
+    const phaseFor = (instance) => (still(instance) ? clocks : phaseOf(instance.key, clocks));
+    record.model.usedClocks = new Set(drawn.filter((instance) => !still(instance))
+      .map((instance) => phaseOf(instance.key, clocks)));
     for (const mesh of record.meshes) {
       const light = mesh.geometry.getAttribute('instanceLight');
       const phase = mesh.geometry.getAttribute('instancePhase');
@@ -231,7 +236,7 @@ export class ModelStreamer {
         instance.slot = index;
         mesh.setMatrixAt(index, instance.hidden ? HIDDEN : instance.matrix);
         light.setXYZW(index, ...instance.light);
-        if (phase !== undefined) phase.setX(index, phaseOf(instance.key, clocks));
+        if (phase !== undefined) phase.setX(index, phaseFor(instance));
       });
       if (phase !== undefined) phase.needsUpdate = true;
       mesh.count = drawn.length;
