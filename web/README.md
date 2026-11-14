@@ -37,6 +37,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `issues/data_issues.js` | The log of data problems the renderer meets, and those the extractor found (`window.alphaMapsIssues()`). |
 | `commands/` | The command box (Enter, lower left), the command owner (`.help`), `.tel` (teleport by name, search, coords, jump; across maps) and `.time`. |
 | `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), the GPU time (`EXT_disjoint_timer_query_webgl2`) and the GPU memory count. |
+| `icons/` | The site icon: `source.png` (60 × 60, the original) and the sizes made from it (`favicon.ico` with 16 and 32, `favicon-16.png`, `favicon-32.png`), linked in `index.html` with `?v=` to bust caches. |
 | `minimap/` | The minimap: a small square in the upper right that follows the camera, `m` full screen, `Esc` back, `M` hides the small one. Tiles through the loader worker. |
 
 Colour: the client lights and blends in its own (gamma) colour space and
