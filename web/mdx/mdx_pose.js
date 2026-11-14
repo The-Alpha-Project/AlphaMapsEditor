@@ -8,6 +8,8 @@
 //                                                hidden: the geosets hidden at the clock (geosetStill)
 //   const { alpha, color } = geosetStill(extras, clock)    a geoset's alpha and colour at the clock
 //   const groups = groupMatrices(pose, matrixGroups)    per matrix group (bone object ids) a matrix
+//   writeSkin(pose, matrixGroups, inverse, pixels, at)  per group its matrix times its still inverse, the top three
+//                                                rows written as 3 RGBA texels from `at` (a bones texture row)
 //   posePoints(array, width, vertexGroups, groups, direction)   in place: positions (width 3), pivots
 //                                                                (width 4) or normals (direction true)
 //   attachmentMatrices(nodes, pose)              {attachment id: 16 numbers}: where an item is attached
@@ -50,10 +52,10 @@ export function nodePose(nodes, clock, hidden = null) {
       return pose.get(node.id);
     }
     const p = toGltf(node.pivot);
-    const t = node.translation ? toGltf(evaluateTrack(withWidth(node.translation, 3), clock, [0, 0, 0])) : [0, 0, 0];
-    const [qx, qy, qz, qw] = node.rotation ? evaluateTrack(withWidth(node.rotation, 4), clock, [0, 0, 0, 1])
+    const t = node.translation ? toGltf(evaluateTrack(node.translation, clock, [0, 0, 0])) : [0, 0, 0];
+    const [qx, qy, qz, qw] = node.rotation ? evaluateTrack(node.rotation, clock, [0, 0, 0, 1])
       : [0, 0, 0, 1];
-    const s = node.scale ? evaluateTrack(withWidth(node.scale, 3), clock, [1, 1, 1]) : [1, 1, 1];
+    const s = node.scale ? evaluateTrack(node.scale, clock, [1, 1, 1]) : [1, 1, 1];
     // T(pivot) T(t) R S T(-pivot): a rotation-scale block, and a translation p + t - (R S) p.
     const rs = rotationScale([-qy, qz, -qx, qw], [s[1], s[2], s[0]]);
     const local = [...rs];
@@ -74,8 +76,8 @@ export function geosetStill(extras, clock) {
   const clamp = (value) => Math.min(Math.max(value, 0), 1);
   let alpha = extras.alpha === undefined ? 1 : extras.alpha;
   let color = extras.color || [1, 1, 1];
-  if (extras.alpha_track) alpha = evaluateTrack(withWidth(extras.alpha_track, 1), clock, [alpha])[0];
-  if (extras.color_track) color = evaluateTrack(withWidth(extras.color_track, 3), clock, color);
+  if (extras.alpha_track) alpha = evaluateTrack(extras.alpha_track, clock, [alpha])[0];
+  if (extras.color_track) color = evaluateTrack(extras.color_track, clock, color);
   return { alpha: clamp(alpha), color: color.map(clamp) };
 }
 
@@ -91,6 +93,35 @@ export function groupMatrices(pose, matrixGroups) {
     }
     return count === 0 ? [...IDENTITY] : sum.map((value) => value / count);
   });
+}
+
+// The play key's bones (mdx/mdx_model.js poseRow): per matrix group the average of its bones' matrices
+// (groupMatrices) times the group's still inverse (16 numbers each in `inverse`), whose rows 0-2 go to `pixels`
+// as three RGBA texels per group from float index `at`. One loop, no arrays per group.
+export function writeSkin(pose, matrixGroups, inverse, pixels, at) {
+  const g = new Float64Array(16);
+  for (let index = 0; index < matrixGroups.length; index += 1) {
+    g.fill(0);
+    let count = 0;
+    for (const id of matrixGroups[index]) {
+      const matrix = pose.get(id);
+      if (matrix === undefined) continue;
+      for (let i = 0; i < 16; i += 1) g[i] += matrix[i];
+      count += 1;
+    }
+    if (count === 0) { g[0] = 1; g[5] = 1; g[10] = 1; g[15] = 1; } else if (count > 1) {
+      for (let i = 0; i < 16; i += 1) g[i] /= count;
+    }
+    const s = index * 16;
+    const out = at + index * 12;
+    for (let row = 0; row < 3; row += 1) {
+      for (let column = 0; column < 4; column += 1) {
+        const c = s + column * 4;
+        pixels[out + row * 4 + column] = g[row] * inverse[c] + g[4 + row] * inverse[c + 1]
+          + g[8 + row] * inverse[c + 2] + g[12 + row] * inverse[c + 3];
+      }
+    }
+  }
 }
 
 // In place: each vertex's first three components moved by its group's matrix (a direction only turned and
@@ -200,9 +231,4 @@ function multiply(a, b) {
 
 function toGltf([x, y, z]) {
   return [-y, z, -x];
-}
-
-function withWidth(track, width) {
-  if (track.width === undefined) track.width = width;
-  return track;
 }

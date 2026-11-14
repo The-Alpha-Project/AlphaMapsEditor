@@ -29,7 +29,7 @@ import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_m
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { createMdxMaterial } from './mdx_material.js';
-import { attachmentMatrices, groupMatrices, nodePose } from './mdx_pose.js';
+import { attachmentMatrices, nodePose, writeSkin } from './mdx_pose.js';
 import {
   animationGroup, moveClock, playClock, StandSchedule, standClock, stateClock, stillClock, textureMatrix,
 } from './mdx_tracks.js';
@@ -218,30 +218,11 @@ export class MdxModel {
   poseRow(row, at) {
     const animation = this.animation;
     const texture = this.bones.value;
-    const pixels = texture.image.data;
     const width = texture.image.width;
-    const inverse = this.data.stillInverse;
-    const product = this.product || (this.product = new Array(16));
     const pose = nodePose(animation.nodes, at);
     this.playAttachments[row] = attachmentMatrices(animation.nodes, pose);
     texture.addUpdateRange(row * width * 4, width * 4);   // only the rows posed go to the GPU
-    const groups = groupMatrices(pose, animation.groups);
-    groups.forEach((g, index) => {
-      const s = inverse.subarray(index * 16, index * 16 + 16);
-      for (let column = 0; column < 4; column += 1) {
-        for (let r = 0; r < 4; r += 1) {
-          product[column * 4 + r] = g[r] * s[column * 4] + g[4 + r] * s[column * 4 + 1]
-            + g[8 + r] * s[column * 4 + 2] + g[12 + r] * s[column * 4 + 3];
-        }
-      }
-      const at = (row * width + index * 3) * 4;
-      for (let r = 0; r < 3; r += 1) {
-        pixels[at + r * 4] = product[r];
-        pixels[at + r * 4 + 1] = product[4 + r];
-        pixels[at + r * 4 + 2] = product[8 + r];
-        pixels[at + r * 4 + 3] = product[12 + r];
-      }
-    });
+    writeSkin(pose, animation.groups, this.data.stillInverse, texture.image.data, row * width * 4);
   }
 
   finishPose() {

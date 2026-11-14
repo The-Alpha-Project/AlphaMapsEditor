@@ -30,7 +30,7 @@ import { DOODAD_FLOATS, MESH_FIELDS } from '../models/mesh_table.js';
 import { sizeClass } from '../models/texture_sizes.js';
 import { animated, attachmentMatrices, geosetStill, groupMatrices, invert, nodePose, posedPivot, posePoints }
   from '../mdx/mdx_pose.js';
-import { stillClock } from '../mdx/mdx_tracks.js';
+import { bindTracks, ownTrack, stillClock } from '../mdx/mdx_tracks.js';
 
 const JOBS = {
   json: loadJson,
@@ -165,6 +165,7 @@ async function loadModel({ url, rule = null }) {
   const groups = [];   // {node, lightmap, primitives}
   const scene = json.scenes[json.scene || 0];
   const sceneExtras = scene.extras || {};
+  modelTracks(json, binary);
   // MDX: the frozen pose (mdx/mdx_pose.js), the start of the Stand sequence (else of the first), posed here so
   // the tracks never reach the page: each geoset's alpha and colour at that moment (alpha 0 hides it and its
   // bones), the merged arrays posed before packing, attachment points and emitter positions in the meta.
@@ -239,7 +240,7 @@ async function loadModel({ url, rule = null }) {
   const packed = packMeshes(json, binary, groups, poser);
   const doodads = packDoodads(sceneExtras.doodads || []);
   const meta = {
-    nodes: (json.nodes || []).map((node) => ({ name: node.name, children: node.children, extras: node.extras,
+    nodes: (json.nodes || []).map((node) => ({ name: node.name, children: node.children, extras: withoutTracks(node.extras),
       translation: node.translation, rotation: node.rotation, scale: node.scale })),
     roots: scene.nodes,
     ambient: sceneExtras.ambient || null,
@@ -259,7 +260,6 @@ async function loadModel({ url, rule = null }) {
     portals: sceneExtras.portals || null,   // WMO portals (extractor/models/wmo.py)
     sequences: sceneExtras.sequences || [],             // MDX: [name, start, end]
     globalSequences: sceneExtras.global_sequences || [],
-    textureAnimations: sceneExtras.texture_animations || [],
     // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
     emitters: (sceneExtras.emitters || []).map((emitter, index) => ({ ...emitter,
       position: pose !== null && poser !== null ? posedPivot(pose, emitter.id, emitter.position) : emitter.position,
@@ -267,9 +267,12 @@ async function loadModel({ url, rule = null }) {
     attachments: pose !== null ? attachmentMatrices(mdxNodes, pose) : {},   // MDX: attachment id -> 16 numbers
     groupCount,   // MDX: matrix groups across the model (0: nothing to skin)
   };
+  // Texture animations go as objects (their keys typed arrays of their own), not in the JSON meta.
+  const textureAnimations = (sceneExtras.texture_animations || []).map((animation) => Object.fromEntries(
+    Object.entries(animation).map(([name, track]) => [name, ownTrack(track)])));
   return {
     result: { buffer: packed.buffer, table: packed.table, bounds: packed.bounds, meta: JSON.stringify(meta),
-      doodads: doodads.values, doodadModel: doodads.model, stillInverse },
+      doodads: doodads.values, doodadModel: doodads.model, stillInverse, textureAnimations },
     transfer: [packed.buffer, packed.table.buffer, packed.bounds.buffer, doodads.values.buffer, doodads.model.buffer,
       stillInverse.buffer],
   };
@@ -280,7 +283,8 @@ async function loadModel({ url, rule = null }) {
 // 'model' job so the page never parses them for models that only stand still.
 async function loadAnimation({ url }) {
   const buffer = await (await fetchOk(url)).arrayBuffer();
-  const { json } = splitGlb(buffer);
+  const { json, binary } = splitGlb(buffer);
+  const keys = modelTracks(json, binary);
   const sceneExtras = (json.scenes[json.scene || 0] || {}).extras || {};
   const groups = [];
   for (const node of json.nodes || []) {
@@ -288,8 +292,26 @@ async function loadAnimation({ url }) {
     if (matrixGroups && matrixGroups.length > 0) groups.push(...matrixGroups);
   }
   for (const emitter of sceneExtras.emitters || []) groups.push([emitter.id]);   // as loadModel numbers them
+  // Every node's tracks are views of `keys`: one buffer moves to the page.
   return { result: { nodes: sceneExtras.nodes || [], sequences: sceneExtras.sequences || [],
-    globalSequences: sceneExtras.global_sequences || [], groups } };
+    globalSequences: sceneExtras.global_sequences || [], groups }, transfer: keys === null ? [] : [keys.buffer] };
+}
+
+// An MDX model's packed track keys (extractor/models/mdx.py _Tracks: the scene extras' "tracks" accessor), bound
+// to every track (mdx/mdx_tracks.js bindTracks); null for a model without tracks.
+function modelTracks(json, binary) {
+  const index = ((json.scenes[json.scene || 0] || {}).extras || {}).tracks;
+  if (index === undefined) return null;
+  const keys = accessorArray(json, binary, index);
+  bindTracks(json, keys);
+  return keys;
+}
+
+// A glTF node's extras without its geoset tracks (the worker uses them; the page does not).
+function withoutTracks(extras) {
+  if (!extras || (extras.alpha_track === undefined && extras.color_track === undefined)) return extras;
+  const { alpha_track: alpha, color_track: color, ...rest } = extras;
+  return rest;
 }
 
 const IDENTITY_16 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

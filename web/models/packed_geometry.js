@@ -11,7 +11,9 @@ import { meshCount, meshRow } from './mesh_table.js';
 export function unpackModel(data) {
   const rows = [];
   for (let row = 0; row < meshCount(data.table); row += 1) rows.push({ row, fields: meshRow(data.table, row) });
-  return { rows, meta: JSON.parse(data.meta) };
+  const meta = JSON.parse(data.meta);
+  meta.textureAnimations = data.textureAnimations || [];   // MDX: tracks with typed keys (loader worker)
+  return { rows, meta };
 }
 
 export function packedGeometry(data, row, fields) {

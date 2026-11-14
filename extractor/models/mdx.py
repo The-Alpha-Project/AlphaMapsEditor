@@ -29,8 +29,10 @@ Layout of the GLB:
     loads it); its sequences ([name, start, end, flags, move speed, frequency,
     replay low, replay high]) and
     global sequence lengths; and its texture animations
-    (libs/mdx/texture_animations.py) as tracks of keys [time, value...,
-    tangents...], named by the materials' extras.texture_animation (-1: none). Spline
+    (libs/mdx/texture_animations.py) as tracks whose keys [time, value...,
+    tangents...] lie in the binary chunk (one float32 accessor, the scene
+    extras' "tracks"; _Tracks), named by the materials' extras.texture_animation
+    (-1: none). Spline
     emitters, emitters that throw models or emitters, replaceable textures
     and ones off at the still pose are left out with a warning or silently
     (off).
@@ -155,9 +157,54 @@ class _Materials:
         return Texture(Image(uri=self.links.texture_uri(source.path)), wrap_s, wrap_t), (1.0, 1.0, 1.0, 1.0)
 
 
+class _Tracks:
+    """Every animation track of one model, packed into one float32 array (the scene extras' "tracks"
+    accessor): per key its time, value, and with hermite or bezier keys its in and out tangents, keys in
+    time order. A track's extras say where its keys are (offset in floats, count, stride), so the page
+    reads them from the GLB's binary chunk instead of parsing JSON (web/mdx/mdx_tracks.js evaluateTrack)."""
+
+    def __init__(self) -> None:
+        self.parts: list[np.ndarray] = []
+        self.size = 0
+
+    def add(self, track: Track) -> dict[str, object]:
+        width = len(track.keys[0].value) if track.keys else 1
+        tangents = any(key.in_tangent is not None for key in track.keys)
+        stride = 1 + width * (3 if tangents else 1)
+        rows = np.zeros((len(track.keys), stride), dtype=np.float64)
+        for index, key in enumerate(track.keys):
+            row = (key.time, *key.value, *((*key.in_tangent, *key.out_tangent) if tangents else ()))  # type: ignore[misc]
+            assert len(row) == stride, (len(row), stride)
+            rows[index] = row
+        times = rows[:, 0]
+        assert np.all(times[1:] >= times[:-1]), "keys out of time order"
+        assert len(times) == 0 or times.max() < MAX_EXACT_TIME, times.max()
+        entry: dict[str, object] = {
+            "interpolation": track.interpolation,
+            "global_sequence": track.global_sequence,
+            "width": width,
+            "stride": stride,
+            "offset": self.size,
+            "count": len(track.keys),
+        }
+        self.parts.append(rows.astype(np.float32).reshape(-1))
+        self.size += rows.size
+        return entry
+
+    def accessor(self, builder: GltfBuilder) -> int | None:
+        if not self.parts:
+            return None
+        packed = np.ascontiguousarray(np.concatenate(self.parts), dtype="<f4")
+        return builder.add_accessor(packed, Component.FLOAT, "SCALAR", None)
+
+
+MAX_EXACT_TIME = 1 << 24  # times are integers in float32: exact below 2^24 ms (the largest in 0.5.3: 592 000)
+
+
 def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     warnings: list[str] = []
     builder = GltfBuilder()
+    packed_tracks = _Tracks()
     materials = _Materials(builder, model, links, warnings)
     visibility = {animation.geoset: animation for animation in model.geoset_animations}
     try:
@@ -167,7 +214,7 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
         geoset_tracks = {}
     nodes = []
     for index, geoset in enumerate(model.geosets):
-        extras = _geoset_extras(index, geoset, visibility.get(index), geoset_tracks.get(index))
+        extras = _geoset_extras(index, geoset, visibility.get(index), geoset_tracks.get(index), packed_tracks)
         mesh = None
         if len(geoset.indices) and model.materials[geoset.material].layers:
             mesh = builder.add_mesh(
@@ -180,12 +227,19 @@ def build_mdx_glb(model: MdxModel, links: Links) -> tuple[bytes, list[str]]:
     emitters = _emitters(model, links, warnings)
     if emitters:
         extras["emitters"] = emitters
-    extras.update(_animation_extras(model, warnings))
+    extras.update(_animation_extras(model, warnings, packed_tracks))
+    tracks_accessor = packed_tracks.accessor(builder)
+    if tracks_accessor is not None:
+        extras["tracks"] = tracks_accessor
     return builder.build([root], extras=extras), warnings
 
 
 def _geoset_extras(
-    index: int, geoset: MdxGeoset, animation: GeosetAnimation | None, tracks: GeosetTracks | None
+    index: int,
+    geoset: MdxGeoset,
+    animation: GeosetAnimation | None,
+    tracks: GeosetTracks | None,
+    packed: _Tracks,
 ) -> dict[str, object]:
     alpha = animation.alpha if animation else 1.0
     animated = bool(animation and animation.animated)
@@ -200,13 +254,13 @@ def _geoset_extras(
         "color": [round(value, 4) for value in animation.color] if animation else [1.0, 1.0, 1.0],
     }
     if tracks is not None and tracks.alpha is not None:
-        extras["alpha_track"] = _track_extras(tracks.alpha)
+        extras["alpha_track"] = packed.add(tracks.alpha)
     if tracks is not None and tracks.color is not None:
-        extras["color_track"] = _track_extras(tracks.color)
+        extras["color_track"] = packed.add(tracks.color)
     return extras
 
 
-def _animation_extras(model: MdxModel, warnings: list[str]) -> dict[str, object]:
+def _animation_extras(model: MdxModel, warnings: list[str], packed: _Tracks) -> dict[str, object]:
     """The model's nodes, sequences, global sequences and texture animations, for posing and play."""
     extras: dict[str, object] = {}
     try:
@@ -215,7 +269,7 @@ def _animation_extras(model: MdxModel, warnings: list[str]) -> dict[str, object]
         warnings.append(f"nodes: {error}")
         model_nodes = []
     if model_nodes:
-        extras["nodes"] = [_node_extras(node) for node in model_nodes]
+        extras["nodes"] = [_node_extras(node, packed) for node in model_nodes]
     try:
         animations = read_texture_animations(model)
         extras["sequences"] = [
@@ -236,13 +290,13 @@ def _animation_extras(model: MdxModel, warnings: list[str]) -> dict[str, object]
         animations = []
     if animations:
         extras["texture_animations"] = [
-            _transform_tracks(animation.translation, animation.rotation, animation.scale)
+            _transform_tracks(animation.translation, animation.rotation, animation.scale, packed)
             for animation in animations
         ]
     return extras
 
 
-def _node_extras(node: Node) -> dict[str, object]:
+def _node_extras(node: Node, packed: _Tracks) -> dict[str, object]:
     return {
         "id": node.object_id,
         "kind": node.kind,
@@ -251,15 +305,15 @@ def _node_extras(node: Node) -> dict[str, object]:
         "pivot": [round(value, 5) for value in node.pivot],
         "attachment": node.attachment_id,
         "geoset": node.geoset,
-        **_transform_tracks(node.translation, node.rotation, node.scale),
+        **_transform_tracks(node.translation, node.rotation, node.scale, packed),
     }
 
 
 def _transform_tracks(
-    translation: Track | None, rotation: Track | None, scale: Track | None
+    translation: Track | None, rotation: Track | None, scale: Track | None, packed: _Tracks
 ) -> dict[str, object]:
     named = (("translation", translation), ("rotation", rotation), ("scale", scale))
-    return {name: _track_extras(track) for name, track in named if track is not None}
+    return {name: packed.add(track) for name, track in named if track is not None}
 
 
 def _primitives(
@@ -327,24 +381,6 @@ def _matrix_groups(geoset: MdxGeoset) -> list[list[int]]:
         groups.append(flat[start : start + int(size)])
         start += int(size)
     return groups
-
-
-def _track_extras(track: Track) -> dict[str, object]:
-    """A track for web/mdx/mdx_tracks.js: keys as [time, value..., in tangent..., out tangent...]."""
-    return {
-        "interpolation": track.interpolation,
-        "global_sequence": track.global_sequence,
-        "keys": [
-            [
-                key.time,
-                *(
-                    round(value, 6)
-                    for value in (*key.value, *(key.in_tangent or ()), *(key.out_tangent or ()))
-                ),
-            ]
-            for key in track.keys
-        ],
-    }
 
 
 def _emitters(model: MdxModel, links: Links, warnings: list[str]) -> list[dict[str, object]]:

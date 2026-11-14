@@ -4,8 +4,10 @@
 // animated value: texture animations now, bones in 3.7b.
 //
 //   evaluateTrack(track, clock, fallback) -> value (array)
-//     track   {interpolation, global_sequence, keys: [[time, value..., in tangent..., out tangent...]]}
-//             (extractor/models/mdx.py), with `width` (1, 3 or 4) set by the caller
+//     track   {interpolation, global_sequence, width, stride, offset, count, keys} (extractor/models/mdx.py
+//             _Tracks): its keys are `count` rows of `stride` floats from `offset` in `keys`, a Float32Array
+//             of all the model's tracks (bound by the loader worker, bindTracks): [time, value...,
+//             in tangent..., out tangent...], in time order
 //     clock   {sequence: {start, end}, time (absolute, inside the sequence), globalLengths, globalTime}
 //
 // The client's rules:
@@ -27,64 +29,108 @@ const LINEAR = 1;
 const SPLINE_HERMITE = 2;
 
 export function evaluateTrack(track, clock, fallback) {
-  const width = track.width;
-  let keys;
+  const { keys, offset, stride, width } = track;
+  let first = 0;
+  let last = track.count;   // the keys used: [first, last)
   let time;
   let endTime;
   if (track.global_sequence >= 0) {
     const length = clock.globalLengths[track.global_sequence] || 0;
-    keys = track.keys;
     time = length ? clock.globalTime % length : 0;
     endTime = length;
   } else {
-    // The sequence's keys, cached on the track per sequence (bones evaluate every frame while playing).
-    const cacheKey = clock.sequence.start * 100003 + clock.sequence.end;
-    if (track.cachedFor !== cacheKey) {
-      track.cachedFor = cacheKey;
-      track.cachedKeys = track.keys.filter((key) => key[0] >= clock.sequence.start && key[0] <= clock.sequence.end);
-    }
-    keys = track.cachedKeys;
+    // Only the keys inside the sequence's [start, end]; keys are in time order, so a range found by bisection.
+    first = firstAtOrAfter(keys, offset, stride, track.count, clock.sequence.start);
+    last = firstAfter(keys, offset, stride, track.count, clock.sequence.end);
     time = clock.time;
     endTime = clock.sequence.end;
   }
-  if (keys.length === 0) return fallback;
-  if (keys.length === 1) return valueOf(keys[0], width, 0);
-  let current = -1;
-  for (let i = 0; i < keys.length; i += 1) if (keys[i][0] <= time) current = i;
+  const count = last - first;
+  if (count <= 0) return fallback;
+  const at = (index) => offset + (first + index) * stride;   // a used key's first float
+  if (count === 1) return valueOf(keys, at(0), width, 0);
+  // The last key at or before the time; before the first key the pair is (last key at or before the end, first).
+  let current = firstAfter(keys, offset + first * stride, stride, count, time) - 1;
   let past;
   if (current === -1) {
-    past = time - keys[0][0];
-    current = keys.length - 1;
-    for (let i = 0; i < keys.length; i += 1) if (keys[i][0] <= endTime) current = i;
+    past = time - keys[at(0)];
+    current = firstAfter(keys, offset + first * stride, stride, count, endTime) - 1;
+    if (current === -1) current = count - 1;
   } else {
-    past = time - keys[current][0];
+    past = time - keys[at(current)];
   }
-  const next = current === keys.length - 1 ? 0 : current + 1;
-  let gap = keys[next][0] - keys[current][0];
+  const next = current === count - 1 ? 0 : current + 1;
+  const a = at(current);
+  const b = at(next);
+  let gap = keys[b] - keys[a];
   if (gap < 0) gap += endTime;
-  if (gap === 0 || track.interpolation === NONE) return valueOf(keys[current], width, 0);
+  if (gap === 0 || track.interpolation === NONE) return valueOf(keys, a, width, 0);
   const t = past / gap;
-  const a = keys[current];
-  const b = keys[next];
   if (width === 4) {
-    if (track.interpolation === LINEAR) return slerp(t, valueOf(a, 4, 0), valueOf(b, 4, 0));
+    if (track.interpolation === LINEAR) return slerp(t, valueOf(keys, a, 4, 0), valueOf(keys, b, 4, 0));
     // Hermite: squad over the keys and their tangents (the client asserts bezier never occurs for rotations).
-    return squad(t, valueOf(a, 4, 0), valueOf(a, 4, 2), valueOf(b, 4, 1), valueOf(b, 4, 0));
+    return squad(t, valueOf(keys, a, 4, 0), valueOf(keys, a, 4, 2), valueOf(keys, b, 4, 1), valueOf(keys, b, 4, 0));
   }
-  if (track.interpolation === LINEAR) return valueOf(a, width, 0).map((v, i) => v * (1 - t) + valueOf(b, width, 0)[i] * t);
+  const out = new Array(width);
+  if (track.interpolation === LINEAR) {
+    for (let i = 0; i < width; i += 1) out[i] = keys[a + 1 + i] * (1 - t) + keys[b + 1 + i] * t;
+    return out;
+  }
   const rows = track.interpolation === SPLINE_HERMITE ? HERMITE : BEZIER;
   const c = rows.map(([c0, c1, c2, c3]) => ((c0 * t + c1) * t + c2) * t + c3);
-  const p0 = valueOf(a, width, 0);
-  const out = valueOf(a, width, 2);
-  const into = valueOf(b, width, 1);
-  const p1 = valueOf(b, width, 0);
-  return p0.map((v, i) => v * c[0] + out[i] * c[1] + into[i] * c[2] + p1[i] * c[3]);
+  for (let i = 0; i < width; i += 1) {
+    out[i] = keys[a + 1 + i] * c[0] + keys[a + 1 + 2 * width + i] * c[1] + keys[b + 1 + width + i] * c[2]
+      + keys[b + 1 + i] * c[3];
+  }
+  return out;
 }
 
-// part 0: the value, 1: the in tangent, 2: the out tangent.
-function valueOf(key, width, part) {
-  const start = 1 + part * width;
-  return key.slice(start, start + width);
+// The index of the first of `count` keys (rows of `stride` from `offset`) whose time is >= `time` (count: none).
+function firstAtOrAfter(keys, offset, stride, count, time) {
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (keys[offset + mid * stride] < time) low = mid + 1; else high = mid;
+  }
+  return low;
+}
+
+// The index of the first key whose time is > `time` (count: none).
+function firstAfter(keys, offset, stride, count, time) {
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (keys[offset + mid * stride] <= time) low = mid + 1; else high = mid;
+  }
+  return low;
+}
+
+// A key's part (0: the value, 1: the in tangent, 2: the out tangent) from its first float `at`.
+function valueOf(keys, at, width, part) {
+  const start = at + 1 + part * width;
+  const value = new Array(width);
+  for (let i = 0; i < width; i += 1) value[i] = keys[start + i];
+  return value;
+}
+
+// Every track of a model (scene extras nodes and texture animations, glTF node extras' geoset tracks) bound to
+// `keys`, the model's packed track floats (the scene extras' "tracks" accessor). In place.
+export function bindTracks(json, keys) {
+  const sceneExtras = (json.scenes[json.scene || 0] || {}).extras || {};
+  const bind = (owner, names) => {
+    for (const name of names) if (owner[name]) owner[name].keys = keys;
+  };
+  for (const node of sceneExtras.nodes || []) bind(node, ['translation', 'rotation', 'scale']);
+  for (const animation of sceneExtras.texture_animations || []) bind(animation, ['translation', 'rotation', 'scale']);
+  for (const node of json.nodes || []) if (node.extras) bind(node.extras, ['alpha_track', 'color_track']);
+}
+
+// A copy of one track with its own keys (offset 0), for sending a few tracks without the model's whole array.
+export function ownTrack(track) {
+  const length = track.count * track.stride;
+  return { ...track, keys: track.keys.slice(track.offset, track.offset + length), offset: 0 };
 }
 
 function slerp(t, p, q) {
@@ -105,9 +151,9 @@ function squad(t, p, a, b, q) {
 
 // Anim.cpp AnimateTextureMap: u, v moved by the translation, scaled about (0.5, 0.5), then turned about it.
 export function textureMatrix(animation, clock) {
-  const [tx, ty] = animation.translation ? evaluateTrack(withWidth(animation.translation, 3), clock, [0, 0, 0]) : [0, 0];
-  const [sx, sy] = animation.scale ? evaluateTrack(withWidth(animation.scale, 3), clock, [1, 1, 1]) : [1, 1];
-  const [x, y, z, w] = animation.rotation ? evaluateTrack(withWidth(animation.rotation, 4), clock, [0, 0, 0, 1])
+  const [tx, ty] = animation.translation ? evaluateTrack(animation.translation, clock, [0, 0, 0]) : [0, 0];
+  const [sx, sy] = animation.scale ? evaluateTrack(animation.scale, clock, [1, 1, 1]) : [1, 1];
+  const [x, y, z, w] = animation.rotation ? evaluateTrack(animation.rotation, clock, [0, 0, 0, 1])
     : [0, 0, 0, 1];
   // The rotation's 2 x 2 part in the uv plane (a row vector times the client's matrix is the usual rotation).
   const r00 = 1 - 2 * (y * y + z * z);
@@ -119,11 +165,6 @@ export function textureMatrix(animation, clock) {
   const bx = (tx - 0.5) * sx; const by = (ty - 0.5) * sy;   // S_c(uv + t) - c = S (uv + t - c)
   return [r00 * ax, r01 * ay, r00 * bx + r01 * by + 0.5,
     r10 * ax, r11 * ay, r10 * bx + r11 * by + 0.5];
-}
-
-function withWidth(track, width) {
-  if (track.width === undefined) track.width = width;
-  return track;
 }
 
 // The still clock: the start of the first Stand sequence (else the first), global sequences at 0. rule: a game
