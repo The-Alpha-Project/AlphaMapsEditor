@@ -29,10 +29,13 @@
 // client puts them before any animation turns the bones (no animations yet).
 // Game objects whose display is a WMO (seven displays: ships, a moonwell) and
 // displays the client data lacks are shown as markers.
+// An NPC's stand and emote states (creature_addon, step 3.8d) pick what it plays while it stands, frozen or
+// playing (unitState); its Stand varies while playing by the client's pick (mdx/mdx_tracks.js StandSchedule).
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 import { SpawnMarkers } from '../spawns/spawn_markers.js';
+import { dataIssues } from '../issues/data_issues.js';
 import { ModelStreamer, rowOf } from './model_streamer.js';
 
 const GRID_CELL = 64;            // yards, for the marker plan
@@ -129,6 +132,8 @@ export class SpawnStreamer {
       const matrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
         new Vector3().setScalar(spawn.scale));
       instance = this.addInstance(`c${id}`, this.creatureVariant(spawn.display, display), 'creature', spawn, matrix);
+      const state = unitState(id, spawn);
+      if (instance !== undefined && state !== undefined) instance.state = state;
       this.addWorn(id, spawn, display, matrix);
     }
     this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance });
@@ -242,7 +247,7 @@ export class SpawnStreamer {
       const textures = {};
       for (const [slot, path] of Object.entries(display.textures)) textures[slot] = cacheUrl(path);
       variant = { key, url: cacheUrl(display.model), textures,
-        geosets: display.geosets === null ? null : new Set(display.geosets) };
+        geosets: display.geosets === null ? null : new Set(display.geosets), variations: true };
       this.variants.set(key, variant);
     }
     return variant;
@@ -374,4 +379,33 @@ function goRule(spawn) {
 function goTypes(text) {
   return new Set(String(text || '').split(',').map((part) => part.trim()).filter((part) => part !== '')
     .map(Number).filter(Number.isInteger));
+}
+
+// What a standing NPC plays for its stand state (Unit.h UNITSTANDSTATE; Unit_C.cpp s_standStateAnims and
+// ChooseAnimation; the names are g_animationNames', matched to the model's sequences by their first word). 0
+// (standing) and 2 (sitting on a chair, which the client shows standing: ANIM_STATE_IDLE) have none.
+const STAND_STATES = {
+  1: { name: 'SitGround', mode: 'loop' },      // sitting
+  3: { name: 'Sleep', mode: 'loop' },          // sleeping
+  4: { name: 'SitChairLow', mode: 'loop' },
+  5: { name: 'SitChairMed', mode: 'loop' },
+  6: { name: 'SitChairHigh', mode: 'loop' },
+  7: { name: 'Death', mode: 'end' },           // dead: Death held at its end
+  8: { name: 'KneelLoop', mode: 'loop' },      // kneeling
+};
+
+// An NPC's state while standing: its emote state's animation, replayed (the client plays it over the stand
+// state, except on a sleeping unit: Unit_C.cpp PlayEmoteAnimation), else its stand state's; undefined: Stand.
+// An emote state the client does not play (app/spawns/routes.py: not in 0.5.3's Emotes.dbc, EmoteFlags 0x2,
+// no animation) is ignored, as the client does, and noted as a data issue.
+export function unitState(id, spawn) {
+  const emote = spawn.emote;
+  if (emote) {
+    if (emote.problem !== null) {
+      dataIssues.note('emote_not_played', `c${id}`, { emote_state: emote.state, problem: emote.problem });
+    } else if (spawn.stand_state !== 3) {
+      return { name: emote.animation, mode: 'loop' };
+    }
+  }
+  return STAND_STATES[spawn.stand_state];
 }

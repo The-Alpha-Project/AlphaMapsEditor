@@ -10,6 +10,11 @@
 //   route_without_floor   a walker's route point with no floor from 1.5 yards above to 6 below it
 //                         (movement/npc_walkers.js; key 'c<spawn id>', first spot only)
 //   model_failed          a model that did not load (streaming/model_streamer.js; key its url)
+//   emote_not_played      an NPC's emote state the 0.5.3 client does not play (streaming/spawn_streamer.js
+//                         unitState; key 'c<spawn id>'; detail {emote_state, problem: not_in_emotes,
+//                         never_as_state or no_animation})
+//   animation_missing     a stand or emote state's animation the model lacks: the NPC stands (mdx/mdx_model.js
+//                         stateRow; key '<model>|<animation>')
 // Kinds the extractor finds (extractor/steps/issues.py, cache/issues/v<n>/issues.json):
 //   wmo_never_placed      a WMO the client ships that no map places (key its GLB path; detail {source, groups})
 //   terrain_hole_without_building

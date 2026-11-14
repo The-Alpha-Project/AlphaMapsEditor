@@ -17,6 +17,10 @@
 //   streamer.readyVersion                grows whenever a variant becomes ready
 //   streamer.moveInstance(key, matrix)   a new world matrix for one instance, written in place if drawn
 //   streamer.setMotion(key, motion)      'walk', 'run' or null: the instance's rows in its bones texture (rowOf)
+//   instance.state                       {name, mode} or undefined: a unit's stand or emote state (step 3.8d), its
+//                                        own rows while it stands (rowOf; set by the feeder after addInstance)
+//   streamer.poseStates(seconds)         once per frame, playing or not: state rows new since the last frame at
+//                                        their frozen pose (mdx/mdx_model.js posePending)
 //   streamer.refreshBounds()             once per frame after moves: the instanced meshes' bounds again
 //   streamer.link(locate, version)       once per frame: links drawn 'link' instances, LINK_BUDGET_MS a frame,
 //                                        again whenever version (the placed buildings) changed
@@ -314,11 +318,7 @@ export class ModelStreamer {
       if (model.moves) model.animate(seconds, step);
       if (model.bones === null) continue;
       if (model.animation === null) {
-        if (!model.animationRequested) {
-          model.animationRequested = true;
-          this.loader.request('animation', { url: record.variant.url })
-            .then((animation) => { model.animation = animation; }, () => {});
-        }
+        this.requestAnimation(record);
         continue;
       }
       if (now - model.lastAnimated >= SKELETON_INTERVAL_MS) skeletons.push(model);
@@ -333,6 +333,24 @@ export class ModelStreamer {
       model.lastAnimated = now;
       budget.left -= performance.now() - started;
     }
+  }
+
+  // State rows made since the last frame (instances that sit, sleep, kneel, lie dead or hold an emote) posed at
+  // their frozen pose, or at `seconds` once something played (mdx/mdx_model.js posePending). Cheap when none.
+  poseStates(seconds) {
+    for (const record of this.models.values()) {
+      if (record.state !== 'ready' || record.model.frozenRows.size === 0 || record.model.bones === null) continue;
+      if (record.model.animation === null) this.requestAnimation(record);
+      else record.model.posePending(seconds);
+    }
+  }
+
+  requestAnimation(record) {
+    const model = record.model;
+    if (model.animationRequested) return;
+    model.animationRequested = true;
+    this.loader.request('animation', { url: record.variant.url })
+      .then((animation) => { model.animation = animation; }, () => {});
   }
 
   // locate(position) -> {wmo, groups} or null: the group a drawn 'link' instance stands in.
@@ -520,11 +538,17 @@ function boundsOf(drawn, geometry) {
 }
 
 // An instance's row of its model's bones texture (mdx/mdx_model.js): the still row, or its motion's block
-// (standing, walking, running) at its phase clock.
+// (standing, walking, running) at its phase clock; standing with a stand or emote state, that state's block
+// (Stand when the model lacks the animation).
 export function rowOf(instance, model, still = false) {
   if (still) return model.stillRow;
+  const phase = phaseOf(instance.key, model.clocks);
+  if (!instance.motion && instance.state !== undefined) {
+    const base = model.stateRow(instance.state);
+    if (base !== null) return base + phase;
+  }
   const block = instance.motion ? Math.max(0, MOTIONS.indexOf(instance.motion)) : 0;
-  return block * model.clocks + phaseOf(instance.key, model.clocks);
+  return block * model.clocks + phase;
 }
 
 // An instance's phase clock (0 .. clocks - 1), stable for its key, so a crowd is spread over the clocks.

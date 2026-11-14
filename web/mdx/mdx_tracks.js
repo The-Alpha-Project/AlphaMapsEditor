@@ -198,3 +198,124 @@ export function goSequence(meta, rule) {
   if (open !== null) return { sequence: open, mode: rule === 'opened' ? 'end' : 'start' };
   return { sequence: stand, mode: 'loop' };
 }
+
+// --- Animations by name, Stand variations and stand or emote states (step 3.8d) ---------------------------------
+//
+// The client groups a model's sequences by their name's first word, case aside ("Stand", "Stand - Var1",
+// "Stand - Var 2": one animation, Stand); the shortest name is the primary, the earlier on a tie, the rest are its
+// variations (Engine/Source/Anim/Interface.cpp: the sequence order). animationGroup(meta, word) ->
+// {primary, variations} (sequence rows [name, start, end, flags, move speed, frequency, replay low, replay high])
+// or null.
+export function animationGroup(meta, word) {
+  const wanted = word.toLowerCase();
+  const members = (meta.sequences || []).filter(([name]) => firstWord(name) === wanted);
+  if (members.length === 0) return null;
+  let primary = members[0];
+  for (const member of members) if (member[0].length < primary[0].length) primary = member;
+  return { primary, variations: members.filter((member) => member !== primary) };
+}
+
+function firstWord(name) {
+  return name.trim().split(/\s+/)[0].toLowerCase();
+}
+
+// A unit's Stand variations while playing, as the client picks them (Anim/Interface.cpp SetSeqFrequencies,
+// Anim/Transform.cpp PickRandomSequence, RandomInRange, SetSequence; WoW Unit_C.cpp OnPickNextStandHandler):
+//   chances   each sequence's frequency x 32767, rounded; the ones without (0) share what is left of 32767
+//             equally with the primary, which always gets that share, whatever its own frequency
+//   pick      a draw of rand() (0..32767) against the primary's chance, then each variation's in turn (the
+//             last variation when the draw passes them all)
+//   replay    when a sequence starts it is played 1 + low + (rand() >> 2) % (high - low) times (low when
+//             high = low), then the next pick
+// The client also picks at the start. Draws come from a generator seeded with `seed` (the client's rand() is
+// one shared stream; see Deviations in ARKITEKTUR), so the same seed always gives the same schedule.
+//   const schedule = new StandSchedule(group, seed)
+//   schedule.at(ms) -> {sequence: {start, end}, time}
+export class StandSchedule {
+  constructor(group, seed) {
+    this.members = [group.primary, ...group.variations];
+    const chances = this.members.map((member) => Math.round((member[5] || 0) * 32767));
+    const given = chances.slice(1).reduce((sum, chance) => sum + chance, 0);
+    const missing = 1 + chances.slice(1).filter((chance) => chance === 0).length;
+    const share = given < 0x7fff ? Math.floor((0x7fff - given) / missing) : 0;
+    this.chances = chances.map((chance, index) => (index === 0 || chance === 0 ? share : chance));
+    this.random = seeded(seed);
+    this.segments = [];   // {from, until, member}: drawn as far as asked
+    this.until = 0;
+  }
+
+  at(ms) {
+    while (this.until <= ms) this.drawSegment();
+    let low = 0;
+    let high = this.segments.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (this.segments[mid].from <= ms) low = mid; else high = mid - 1;
+    }
+    const { from, member } = this.segments[low];
+    const length = member[2] - member[1];
+    const time = length > 0 ? member[1] + ((ms - from) % length) : member[1];
+    return { sequence: { start: member[1], end: member[2] }, time };
+  }
+
+  drawSegment() {
+    const member = this.members[this.pick()];
+    const [low, high] = [member[6] || 0, member[7] || 0];
+    const replays = high - low > 0 ? low + ((this.rand() >> 2) % (high - low)) : low;
+    const length = Math.max(member[2] - member[1], MIN_SEGMENT_MS);
+    this.segments.push({ from: this.until, until: this.until + length * (1 + replays), member });
+    this.until += length * (1 + replays);
+  }
+
+  pick() {
+    if (this.members.length === 1) return 0;
+    let draw = this.rand();
+    for (let index = 0; index < this.members.length; index += 1) {
+      if (draw < this.chances[index]) return index;
+      draw -= this.chances[index];
+    }
+    return this.members.length - 1;
+  }
+
+  rand() {
+    return Math.floor(this.random() * 32768);   // the client's rand(): 0..32767
+  }
+}
+
+const MIN_SEGMENT_MS = 33;   // a sequence of length 0 still takes a frame, so a schedule always moves on
+
+// The clock of a standing unit's Stand while playing: its schedule's sequence at the elapsed time.
+export function standClock(meta, seconds, schedule) {
+  const ms = seconds * 1000;
+  const { sequence, time } = schedule.at(ms);
+  return { sequence, time, globalLengths: meta.globalSequences || [], globalTime: ms };
+}
+
+// A unit's stand or emote state as a sequence (step 3.8d): state {name (an animation's first word), mode}:
+//   'loop'   the animation's primary looping from its start, `phase` of a loop ahead (an emote state replays
+//            whenever it ends, as the client's GenericAnimEndHandler plays it again)
+//   'end'    held at its end (Death for a dead unit)
+// frozen: the pose before anything played: a loop at its start. -> clock, or null when the model lacks it.
+export function stateClock(meta, seconds, phase, state, frozen = false) {
+  const group = animationGroup(meta, state.name);
+  if (group === null) return null;
+  const [, start, end] = group.primary;
+  const length = end - start;
+  const ms = frozen ? 0 : seconds * 1000;
+  let time = start;
+  if (state.mode === 'end') time = end;
+  else if (length > 0 && !frozen) time = start + ((ms + phase * length) % length);
+  return { sequence: { start, end }, time, globalLengths: meta.globalSequences || [], globalTime: ms };
+}
+
+// An integer seed -> a generator of floats in [0, 1) (mulberry32).
+export function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}

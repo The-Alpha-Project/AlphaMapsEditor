@@ -305,6 +305,7 @@ export class WorldView {
     // Walking NPCs (movement/npc_walkers.js) stand where the clock's seconds put them, playing or not, so an
     // instance that streams in while stopped is placed too; their worn items follow.
     this.walkers.update(clock, this.camera.world);
+    this.spawns.models.poseStates(clock.seconds);   // NPCs that sit, sleep, kneel or hold an emote, frozen too
     this.spawns.followWorn();
     if (!clock.playing) return;
     const radius = this.settings.value('render.play_radius');

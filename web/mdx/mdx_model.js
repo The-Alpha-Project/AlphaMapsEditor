@@ -27,9 +27,12 @@ import { CLAMP } from '../renderer/texture_pool.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_material.js';
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
+import { dataIssues } from '../issues/data_issues.js';
 import { createMdxMaterial } from './mdx_material.js';
 import { attachmentMatrices, groupMatrices, nodePose } from './mdx_pose.js';
-import { moveClock, playClock, stillClock, textureMatrix } from './mdx_tracks.js';
+import {
+  animationGroup, moveClock, playClock, StandSchedule, standClock, stateClock, stillClock, textureMatrix,
+} from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
 export const MOTIONS = ['stand', 'walk', 'run'];   // the bones texture's row blocks (rowOf)
@@ -58,9 +61,19 @@ export class MdxModel {
     // Rows of the bones texture: per motion (MOTIONS: standing, walking, running) one row per phase clock, then
     // one row that stays the identity, the still pose, for instances that never move (game objects of the
     // types in render.play_still_go_types; streaming/model_streamer.js rowOf).
+    // After it, per stand or emote state an instance holds (stateRow, step 3.8d) one row per phase clock, added
+    // as instances need them (the texture grows).
     this.stillRow = MOTIONS.length * clocks;
     this.bones = (meta.groupCount || 0) > 0 && data.stillInverse
       ? { value: bonesTexture(meta.groupCount, this.stillRow + 1) } : null;
+    this.states = [];             // per state block: {key, state, base}; its rows base .. base + clocks - 1
+    this.stateBases = new Map();  // state key -> base row, or null when the model lacks the animation
+    this.frozenRows = new Set();  // state rows still to be posed at their frozen pose (posePending)
+    // A unit's Stand variations while playing (variant.variations: NPCs): one schedule per phase clock, seeded by
+    // the variant (the display) and the clock (mdx_tracks.js StandSchedule), made on the first play.
+    this.variations = Boolean(variant && variant.variations);
+    this.variantKey = (variant && variant.key) || path;
+    this.standSchedules = null;
     // Walking and running animations play at speed / (the sequence's move speed x the model's scale), as the
     // client's DetermineWalkRunTimeScale; set by the walkers (movement/npc_walkers.js): {walk, run}.
     this.moveRates = { walk: 1, run: 1 };
@@ -127,46 +140,128 @@ export class MdxModel {
     return this.textureAnimated.length > 0 || this.particleParts.length > 0;
   }
 
-  // The play key's bones (needs this.animation, the 'animation' job's result): for each phase clock the pose at
-  // its time, each matrix group's matrix times the inverse of its still matrix, written as the bones texture's
-  // rows. All instances on one clock move together; instances are spread over the clocks.
-  // clocks: the phase clocks drawn instances use (all when not known).
+  // The play key's bones (needs this.animation, the 'animation' job's result): for each row the pose at its
+  // clock, each matrix group's matrix times the inverse of its still matrix, written as the bones texture's row.
+  // Rows: per motion and phase clock (standing: Stand, or its variations by the client's pick for a unit), the
+  // still row (never posed), then the state rows (stateRow). All instances on one row move together; instances
+  // are spread over the clocks. rows: the rows drawn instances use (all when not known).
   animateSkeleton(seconds, rows = null) {
+    const all = rows === null || rows === undefined;
+    const wanted = all ? this.allRows() : rows;
+    for (const row of wanted) this.poseRow(row, this.clockOf(row, seconds, false));
+    this.finishPose();
+  }
+
+  // State rows made since the last call, at their frozen pose (before anything played; while stopped after play
+  // at `seconds`), so a sitting NPC sits even when frozen. Needs this.animation. -> whether any was posed.
+  posePending(seconds) {
+    if (this.frozenRows.size === 0) return false;
+    for (const row of this.frozenRows) this.poseRow(row, this.clockOf(row, seconds, seconds <= 0));
+    this.frozenRows.clear();
+    this.finishPose();
+    return true;
+  }
+
+  // The base row of a stand or emote state ({name, mode}, mdx_tracks.js stateClock) for this model, made on
+  // first use; null when the model has no such animation (the instance stands) or cannot be posed.
+  stateRow(state) {
+    if (this.bones === null) return null;
+    const key = `${state.name.toLowerCase()}|${state.mode}`;
+    if (this.stateBases.has(key)) return this.stateBases.get(key);
+    let base = null;
+    if (animationGroup(this.meta, state.name) === null) {
+      dataIssues.note('animation_missing', `${this.path}|${state.name}`, { model: this.path, animation: state.name });
+    } else {
+      base = this.stillRow + 1 + this.states.length * this.clocks;
+      this.states.push({ key, state, base });
+      this.growBones(base + this.clocks);
+      for (let row = base; row < base + this.clocks; row += 1) this.frozenRows.add(row);
+    }
+    this.stateBases.set(key, base);
+    return base;
+  }
+
+  allRows() {
+    const rows = [];
+    for (let row = 0; row < this.stillRow; row += 1) rows.push(row);
+    for (const { base } of this.states) for (let row = base; row < base + this.clocks; row += 1) rows.push(row);
+    return rows;
+  }
+
+  // A row's clock at `seconds` (frozen: the state's frozen pose).
+  clockOf(row, seconds, frozen) {
+    const animation = this.animation;
+    const phaseIndex = row < this.stillRow ? row % this.clocks : (row - this.stillRow - 1) % this.clocks;
+    const phase = phaseIndex / this.clocks;
+    if (row > this.stillRow) {
+      const block = this.states[Math.floor((row - this.stillRow - 1) / this.clocks)];
+      return stateClock(animation, seconds, phase, block.state, frozen) || playClock(animation, seconds, phase);
+    }
+    const motion = MOTIONS[Math.floor(row / this.clocks)];
+    if (motion !== 'stand') return moveClock(animation, seconds, phase, motion, this.moveRates[motion]);
+    const schedule = this.standSchedule(phaseIndex);
+    return schedule !== null ? standClock(animation, seconds, schedule) : playClock(animation, seconds, phase, this.rule);
+  }
+
+  // The Stand schedule of a phase clock, for a unit whose Stand has variations; else null.
+  standSchedule(phaseIndex) {
+    if (!this.variations || this.rule !== null) return null;
+    if (this.standSchedules === null) {
+      const group = animationGroup(this.animation, 'stand');
+      this.standSchedules = group === null || group.variations.length === 0 ? []
+        : Array.from({ length: this.clocks }, (_, index) => new StandSchedule(group, scheduleSeed(this.variantKey, index)));
+    }
+    return this.standSchedules[phaseIndex] || null;
+  }
+
+  // One row of the bones texture posed at `at` (a clock), and its attachment points (worn items follow them).
+  poseRow(row, at) {
     const animation = this.animation;
     const texture = this.bones.value;
     const pixels = texture.image.data;
     const width = texture.image.width;
     const inverse = this.data.stillInverse;
-    const product = new Array(16);
-    for (let clock = 0; clock < this.stillRow; clock += 1) {
-      if (rows !== null && rows !== undefined && !rows.has(clock)) continue;
-      const motion = MOTIONS[Math.floor(clock / this.clocks)];
-      const phase = (clock % this.clocks) / this.clocks;
-      const at = motion === 'stand' ? playClock(animation, seconds, phase, this.rule)
-        : moveClock(animation, seconds, phase, motion, this.moveRates[motion]);
-      const pose = nodePose(animation.nodes, at);
-      this.playAttachments[clock] = attachmentMatrices(animation.nodes, pose);   // worn items follow these
-      texture.addUpdateRange(clock * width * 4, width * 4);   // only the rows posed go to the GPU
-      const groups = groupMatrices(pose, animation.groups);
-      groups.forEach((g, index) => {
-        const s = inverse.subarray(index * 16, index * 16 + 16);
-        for (let column = 0; column < 4; column += 1) {
-          for (let row = 0; row < 4; row += 1) {
-            product[column * 4 + row] = g[row] * s[column * 4] + g[4 + row] * s[column * 4 + 1]
-              + g[8 + row] * s[column * 4 + 2] + g[12 + row] * s[column * 4 + 3];
-          }
+    const product = this.product || (this.product = new Array(16));
+    const pose = nodePose(animation.nodes, at);
+    this.playAttachments[row] = attachmentMatrices(animation.nodes, pose);
+    texture.addUpdateRange(row * width * 4, width * 4);   // only the rows posed go to the GPU
+    const groups = groupMatrices(pose, animation.groups);
+    groups.forEach((g, index) => {
+      const s = inverse.subarray(index * 16, index * 16 + 16);
+      for (let column = 0; column < 4; column += 1) {
+        for (let r = 0; r < 4; r += 1) {
+          product[column * 4 + r] = g[r] * s[column * 4] + g[4 + r] * s[column * 4 + 1]
+            + g[8 + r] * s[column * 4 + 2] + g[12 + r] * s[column * 4 + 3];
         }
-        const at = (clock * width + index * 3) * 4;
-        for (let row = 0; row < 3; row += 1) {
-          pixels[at + row * 4] = product[row];
-          pixels[at + row * 4 + 1] = product[4 + row];
-          pixels[at + row * 4 + 2] = product[8 + row];
-          pixels[at + row * 4 + 3] = product[12 + row];
-        }
-      });
-    }
-    texture.needsUpdate = true;
+      }
+      const at = (row * width + index * 3) * 4;
+      for (let r = 0; r < 3; r += 1) {
+        pixels[at + r * 4] = product[r];
+        pixels[at + r * 4 + 1] = product[4 + r];
+        pixels[at + r * 4 + 2] = product[8 + r];
+        pixels[at + r * 4 + 3] = product[12 + r];
+      }
+    });
+  }
+
+  finishPose() {
+    // A texture not uploaded yet goes up whole: three.js uploads only the update ranges even the first time.
+    if (this.freshBones) this.bones.value.clearUpdateRanges();
+    this.freshBones = false;
+    this.bones.value.needsUpdate = true;
     this.poseVersion += 1;
+  }
+
+  // The bones texture with at least `rows` rows: a taller one with the old rows copied (and new rows the
+  // identity), swapped in the shared uniform so every material and particle part sees it.
+  growBones(rows) {
+    const old = this.bones.value;
+    if (old.image.height >= rows) return;
+    const texture = bonesTexture(this.meta.groupCount, rows);
+    texture.image.data.set(old.image.data);
+    this.bones.value = texture;
+    this.freshBones = true;
+    old.dispose();
   }
 
   // The attachment points at the frozen pose: attachment id -> Matrix4 (model space, glTF axes), as the
@@ -245,6 +340,14 @@ export class MdxModel {
     this.particleParts = [];
     this.textureAnimated = [];
   }
+}
+
+// A phase clock's Stand schedule seed: the variant's key and the clock, so every load gives the same schedules.
+function scheduleSeed(path, clock) {
+  let hash = 2166136261;
+  const text = `${path}|${clock}`;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  return hash >>> 0;
 }
 
 // A float texture of `groups` x 3 texels (a matrix's three rows) by `clocks` rows, every matrix the identity.
