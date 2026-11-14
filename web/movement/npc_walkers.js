@@ -16,7 +16,8 @@
 //             own height where none is found. Looked up per yard and kept
 //             (most walkers repeat their routes), cleared when buildings come or go; new spots at most every
 //             FLOOR_EVERY_FRAMES frames within FLOOR_BUDGET_MS, none for walkers portal culling hides; the
-//             route's height (the server's points, straight between them) until then
+//             walker keeps its last floor's height over its route at a spot not looked up yet (so it does
+//             not sink to the route's height and pop up again), the route's own height before its first floor
 //   motion    streaming/model_streamer.js setMotion: the instance's rows of its bones texture; the animation
 //             plays at speed / (the sequence's move speed x the model's scale), as the client's
 //             DetermineWalkRunTimeScale (one rate per model, from the first walker of it)
@@ -87,7 +88,12 @@ export class NpcWalkers {
           if (floor !== null) this.floors.set(spot, floor);
           else dataIssues.note('route_without_floor', key, { x: at.x, y: at.y, z: at.z });
         }
-        if (floor !== undefined && floor !== null) this.position.y = floor;
+        if (floor !== undefined && floor !== null) {
+          walker.lift = floor - this.position.y;
+          this.position.y = floor;
+        } else if (floor === undefined && walker.lift !== undefined) {
+          this.position.y += walker.lift;   // not looked up yet: as high over its route as at its last floor
+        }
       }
       this.place(instance, walker, at.facing);
       placed += 1;
