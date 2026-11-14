@@ -354,6 +354,18 @@ Every substep must give something that can be run and seen.
 
    All of step 2 is done before step 3 starts.
 3. **Step 3: the 3D world** (complete, 2026-11-14)
+
+   **Summary at completion.** Terrain, far terrain, liquids, light and fog, the minimap, WMOs with portal culling, doodads, NPCs and game objects with their displays, worn items, the frozen Stand pose and, on the play key, skeletal animation, particles, texture animations, NPC movement along alpha-core's routes and formations, stand and emote states and Stand variations; a command box with `.tel` and `.time`; a data issues log. Final numbers (fps cap off, 1600 × 900, AMD RX 580):
+
+   | Measurement | Waterfox | Chromium |
+   | --- | --- | --- |
+   | Flight 2.1 km, animations off: median / p99 / worst | 3.4-3.6 / 15.0-15.7 / 26.9-30.8 ms (three runs after the preload; 29-37 ms worst over all later runs: one Firefox GC slice) | 0.4 / 5.0-5.5 / 21.1-21.9 ms (three runs) |
+   | Frames over 16 ms in the flight | 20-24 | 1-2 |
+   | Goldshire start, fog: frame / CPU | 3.6 / 2.8 ms | 1.1 / 1.0 ms (GPU 0.95 ms) |
+   | Stormwind trade district standing / playing (median) | 5.1 / 9.0 ms (p99 playing 12.2 ms) | not measured |
+   | Start-up preload | 4-7 s | about the same |
+
+   The same seven views (Goldshire, the Goldshire inn, Stormwind's trade district, Undercity, Duskwood's spider web, Ironforge with emote states) look the same in both browsers: at most 0.02 % of pixels differ by more than 32/255. The goal (flight p99 under 16.6 ms, worst frame under 33 ms) is met in both browsers; in Waterfox the worst frame is at the limit because of one garbage collection (see Future steps).
    1. Terrain (fine and WDL), liquid, camera and streaming with the buffer rings in Goldshire; the terrain shader with layers, alpha maps and shadow; light and fog from `lights.lit` (done).
    2. A small square minimap in the upper right; `M` switches to full screen, `Esc` back (done).
    3. WMO buildings with liquid, light maps for interiors (as the client) and the work light (done).
@@ -495,6 +507,7 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 | 3.6.2, WMO batches per material, Waterfox (3 runs) | 2.1 km, fog | 3.3-3.5 ms | 16.1-17.1 ms | 28.6-32.2 ms | 0 (25-40 frames over 16 ms) |
 | 3.6, one streaming budget per frame, Waterfox (3 runs) | 2.1 km, fog | 3.5-3.7 ms | 15.9-16.5 ms | 26.2-28.6 ms | 0 (25-30 frames over 16 ms) |
 | 3.6.3, start-up preload, Waterfox (3 runs) | 2.1 km, fog | 3.4-3.6 ms | 15.0-15.7 ms | 26.9-30.8 ms | 0 (20-24 frames over 16 ms) |
+| 3.6 end, Chromium (3 runs) | 2.1 km, fog | 0.4 ms | 5.0-5.5 ms | 21.1-21.9 ms | 0 (1-2 frames over 16 ms; one spike at about 150 yards) |
 
 **Step 3.4 (doodads), what was found on the way.**
 
