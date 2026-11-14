@@ -10,15 +10,29 @@
 //
 //   model = new WmoModel(...); while (!model.step(deadline)) {...}   then await model.ready
 //   placed = model.instance(placement); while (!placed.step(deadline)) {...}   placed.group, placed.parts
+//   placed.batches.update(budget)   once per frame after the groups' visibility is set (merged batches)
 //   model.dispose()
+//
+// Merged batches (step 3.6, item 2): a material used by several groups is also drawn as one mesh per batch, a
+// chunk of those groups lying near each other (at most MAX_BATCH_BYTES of vertex data, so its first upload
+// fits the first-draw budget). The batch's vertices are the groups' meshes one after another; each placed copy
+// has its own index buffer holding only its shown groups' triangles, rewritten when that set changes, so
+// portal culling and culling per group work as before. Until a batch is first drawn (streaming.first_draw_mb,
+// renderer/first_draw_budget.js) its groups' own meshes draw; then those are hidden and the batch draws. The
+// groups' own meshes stay for raycasts (floors, wmo/wmo_portals.js). Stormwind: about 1 260 meshes in view
+// from its gate, 428 materials, of which 60 are shared by several groups.
 
-import { Box3, Group, Matrix4, Mesh, Quaternion, Sphere, Vector3 } from 'three';
+import { Box3, BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Matrix4, Mesh, Quaternion, Sphere, Vector3 }
+  from 'three';
 import { DOODAD_FLOATS } from '../models/mesh_table.js';
 import { packedGeometry, unpackModel } from '../models/packed_geometry.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { createWmoMaterial } from './wmo_material.js';
 import { portalGroupsOf } from './wmo_portals.js';
+
+const MAX_BATCH_BYTES = 2 * 1024 * 1024;   // vertex data per merged batch (its first upload, at most)
+const BATCH_CELL = 64;                     // yards: groups are ordered by cell so a batch's groups lie together
 
 
 export class WmoModel {
@@ -43,6 +57,10 @@ export class WmoModel {
     this.pending = this.meta.roots.map((root) => ({ index: root, parent: this.template }));
     this.ready = null;              // set when building is done: resolves when every texture has loaded
     this.instances = 0;
+    this.ownMeshes = [];            // {mesh, key, group}: group meshes drawn with this model's materials
+    this.batches = null;            // merged batches, planned once the groups are built
+    this.batchQueue = [];
+    this.instanceGeometries = new Set();   // each placed copy's batch geometries (their own index buffers)
   }
 
   get meshes() {
@@ -59,8 +77,85 @@ export class WmoModel {
       if (performance.now() >= deadline) break;
     }
     if (this.pending.length > 0) return false;
+    if (this.batches === null) this.planBatches();
+    while (this.batchQueue.length > 0) {
+      this.buildBatch(this.batchQueue.shift());
+      if (performance.now() >= deadline) return false;
+    }
     if (this.ready === null) this.finish();
     return true;
+  }
+
+  // The merged batches: per material key the groups using it, ordered by cell, cut at MAX_BATCH_BYTES; a batch
+  // of one group gains nothing and is left out.
+  planBatches() {
+    const byKey = new Map();
+    for (const entry of this.ownMeshes) {
+      if (!byKey.has(entry.key)) byKey.set(entry.key, []);
+      byKey.get(entry.key).push(entry);
+    }
+    this.batches = [];
+    for (const entries of byKey.values()) {
+      if (entries.length < 2) continue;
+      entries.sort((a, b) => a.cell - b.cell || a.group - b.group);
+      let chunk = [];
+      let bytes = 0;
+      const close = () => {
+        if (chunk.length >= 2) this.batches.push({ entries: chunk, bytes });
+        chunk = [];
+        bytes = 0;
+      };
+      for (const entry of entries) {
+        const size = geometryBytes(entry.mesh.geometry);
+        if (chunk.length > 0 && bytes + size > MAX_BATCH_BYTES) close();
+        chunk.push(entry);
+        bytes += size;
+      }
+      close();
+    }
+    this.batchQueue = [...this.batches];
+  }
+
+  // One batch's vertices (its groups' meshes one after another) and its full index, with each group's range.
+  buildBatch(batch) {
+    const first = batch.entries[0].mesh.geometry;
+    const names = Object.keys(first.attributes);
+    let vertices = 0;
+    let indices = 0;
+    for (const { mesh } of batch.entries) {
+      vertices += mesh.geometry.getAttribute('position').count;
+      indices += mesh.geometry.index.count;
+    }
+    const geometry = new BufferGeometry();
+    for (const name of names) {
+      const source = first.getAttribute(name);
+      const array = new source.array.constructor(vertices * source.itemSize);
+      let at = 0;
+      for (const { mesh } of batch.entries) {
+        const part = mesh.geometry.getAttribute(name);
+        array.set(part.array.subarray(0, part.count * part.itemSize), at);
+        at += part.count * part.itemSize;
+      }
+      geometry.setAttribute(name, new BufferAttribute(array, source.itemSize, source.normalized));
+    }
+    const index = new Uint32Array(indices);
+    const ranges = new Map();   // group -> [start, count] in index
+    let base = 0;
+    let at = 0;
+    for (const { mesh, group } of batch.entries) {
+      const part = mesh.geometry.index.array;
+      const count = mesh.geometry.index.count;
+      for (let i = 0; i < count; i += 1) index[at + i] = part[i] + base;
+      ranges.set(group, [at, count]);
+      at += count;
+      base += mesh.geometry.getAttribute('position').count;
+    }
+    batch.geometry = geometry;
+    batch.index = index;
+    batch.ranges = ranges;
+    batch.material = batch.entries[0].mesh.material;
+    this.geometries.push(geometry);
+    this.bytes += geometryBytes(geometry);
   }
 
   finish() {
@@ -87,6 +182,11 @@ export class WmoModel {
           ? this.material(fields)
           : this.liquidMaterials.wmo(extras);
         const mesh = new Mesh(geometry, material);
+        if (extras.liquid === undefined && extras.group !== undefined) {
+          const center = geometry.boundingBox.getCenter(new Vector3());
+          const cell = Math.floor(center.x / BATCH_CELL) * 4096 + Math.floor(center.z / BATCH_CELL);
+          this.ownMeshes.push({ mesh, key: this.materialKey(fields), group: extras.group, cell });
+        }
         if (extras.liquid !== undefined) {
           mesh.renderOrder = 1;
           mesh.userData.liquidKind = extras.liquid;   // 'water', 'magma', 'slime' (liquid/camera_liquid.js)
@@ -144,8 +244,12 @@ export class WmoModel {
       && z >= min[2] && z <= max[2]).map(({ group }) => group);
   }
 
+  materialKey(fields) {
+    return `${fields.material}|${fields.interior}|${fields.lightmap}|${fields.uv1 >= 0}|${fields.mocv >= 0}`;
+  }
+
   material(fields) {
-    const key = `${fields.material}|${fields.interior}|${fields.lightmap}|${fields.uv1 >= 0}|${fields.mocv >= 0}`;
+    const key = this.materialKey(fields);
     let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[fields.material];
@@ -184,17 +288,21 @@ export class WmoModel {
     group.updateMatrix();
     const pending = this.template.children.map((child) => [child, group]);
     const parts = [];
+    const copies = new Map();   // template object -> its copy in this placement
     this.instances += 1;
-    const step = (deadline) => {
+    const placed = { group, parts, batches: null, step: null };
+    placed.step = (deadline) => {
       while (pending.length > 0) {
         const [source, parent] = pending.shift();
         const copy = source.clone(false);   // a Mesh copy shares geometry and material
         copy.matrixAutoUpdate = false;
         copy.updateMatrix();
         parent.add(copy);
+        copies.set(source, copy);
         for (const child of source.children) pending.push([child, copy]);
         if (performance.now() >= deadline) return false;
       }
+      placed.batches = new PlacedBatches(this, group, copies);
       group.updateMatrixWorld(true);
       // Placed once and never moved: the scene's per-frame matrix walk skips the whole subtree.
       group.matrixWorldAutoUpdate = false;
@@ -208,10 +316,12 @@ export class WmoModel {
       });
       return true;
     };
-    return { group, parts, step };
+    return placed;
   }
 
   dispose() {
+    for (const geometry of this.instanceGeometries) geometry.dispose();
+    this.instanceGeometries.clear();
     for (const geometry of this.geometries) geometry.dispose();
     for (const material of this.materials.values()) material.dispose();
     for (const entry of this.acquired) this.textures.release(entry);
@@ -219,5 +329,74 @@ export class WmoModel {
     this.geometries = [];
     this.materials.clear();
     this.acquired = [];
+  }
+}
+
+// One placement's merged batches (see the top): per batch a mesh sharing the model's batch vertices, with an index
+// buffer of its own holding the triangles of the batch's groups shown now.
+class PlacedBatches {
+  constructor(model, root, copies) {
+    this.list = [];
+    const nodeOfGroup = new Map();
+    for (const [source, copy] of copies) {
+      if (source.userData.wmoGroup !== undefined) nodeOfGroup.set(source.userData.wmoGroup, copy);
+    }
+    for (const batch of model.batches) {
+      const geometry = new BufferGeometry();
+      for (const [name, attribute] of Object.entries(batch.geometry.attributes)) geometry.setAttribute(name, attribute);
+      const index = new BufferAttribute(new Uint32Array(batch.index.length), 1);
+      index.setUsage(DynamicDrawUsage);
+      geometry.setIndex(index);
+      geometry.setDrawRange(0, 0);
+      model.instanceGeometries.add(geometry);
+      const mesh = new Mesh(geometry, batch.material);
+      mesh.frustumCulled = false;   // its groups are culled one by one (wmo_streamer.js), as before
+      mesh.matrixAutoUpdate = false;
+      mesh.visible = false;
+      root.add(mesh);
+      const groups = batch.entries.map(({ group, mesh: own }) => ({ group, node: nodeOfGroup.get(group),
+        own: copies.get(own) }));
+      this.list.push({ batch, mesh, groups, active: false, shown: new Uint8Array(groups.length), dirty: true });
+    }
+  }
+
+  // Once per frame after the groups' visibility is set: a batch takes over from its groups' meshes once the
+  // first-draw budget lets its vertices up; its index is rewritten when the set of shown groups changed.
+  update(budget) {
+    for (const entry of this.list) {
+      let changed = entry.dirty;
+      let any = false;
+      entry.groups.forEach(({ node }, i) => {
+        const shown = node !== undefined && node.visible && node.parent.visible ? 1 : 0;
+        if (shown !== entry.shown[i]) { entry.shown[i] = shown; changed = true; }
+        if (shown) any = true;
+      });
+      if (!entry.active) {
+        if (!any || !budget.allow(entry.batch, entry.batch.bytes)) continue;
+        entry.active = true;
+        for (const { own } of entry.groups) if (own !== undefined) own.visible = false;
+        changed = true;
+      }
+      if (changed) this.rewrite(entry);
+    }
+  }
+
+  rewrite(entry) {
+    const { batch, mesh } = entry;
+    const target = mesh.geometry.index;
+    let count = 0;
+    entry.groups.forEach(({ group }, i) => {
+      if (!entry.shown[i]) return;
+      const [start, length] = batch.ranges.get(group);
+      target.array.set(batch.index.subarray(start, start + length), count);
+      count += length;
+    });
+    entry.dirty = false;
+    mesh.geometry.setDrawRange(0, count);
+    mesh.visible = count > 0;
+    if (count === 0) return;
+    target.clearUpdateRanges();
+    target.addUpdateRange(0, count);
+    target.needsUpdate = true;
   }
 }

@@ -167,11 +167,12 @@ export class WmoStreamer {
   }
 
   placed(instance) {
-    const { group, parts } = instance.building;
+    const { group, parts, batches } = instance.building;
     instance.building = null;
     if (this.models.get(instance.path) !== instance.record) return;   // released meanwhile
     instance.group = group;
     instance.parts = parts;
+    instance.batches = batches;
     instance.group.visible = false;
     this.scene.add(instance.group);
     this.version += 1;
@@ -202,6 +203,7 @@ export class WmoStreamer {
           && camera.position.distanceTo(sphere.center) - sphere.radius <= reach
           && this.firstDraws.allow(part.object, part.bytes);
       }
+      if (instance.batches) instance.batches.update(this.firstDraws);   // merged batches (wmo/wmo_model.js)
     }
   }
 
@@ -215,6 +217,7 @@ export class WmoStreamer {
       }
       instance.group = null;
       instance.parts = null;
+      instance.batches = null;
       instance.building = null;
     }
     this.placing = this.placing.filter((instance) => instance.record !== record);
