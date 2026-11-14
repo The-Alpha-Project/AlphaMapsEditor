@@ -4,11 +4,17 @@
 //   import { dataIssues } from '../issues/data_issues.js'
 //   dataIssues.note(kind, key, detail)    kind: a fixed name below; key: what it is about; detail: plain data
 //   dataIssues.list()                     [{kind, key, detail, at}] (also window.alphaMapsIssues())
+//   dataIssues.loadFound(loader, catalog) once per page: adds the cases the extractor found in the game files
 //
 // Kinds noted so far:
 //   route_without_floor   a walker's route point with no floor from 1.5 yards above to 6 below it
 //                         (movement/npc_walkers.js; key 'c<spawn id>', first spot only)
 //   model_failed          a model that did not load (streaming/model_streamer.js; key its url)
+// Kinds the extractor finds (extractor/steps/issues.py, cache/issues/v<n>/issues.json):
+//   wmo_never_placed      a WMO the client ships that no map places (key its GLB path; detail {source, groups})
+//   terrain_hole_without_building
+//                         a chunk with hole blocks no placed WMO covers (key 'map:row_col:x,y' of the tile and
+//                         chunk; detail {blocks, of, at [x, y, z]})
 
 const LIMIT = 5000;   // cases kept; more are counted only
 
@@ -27,6 +33,15 @@ class DataIssues {
 
   list() {
     return [...this.cases.values()];
+  }
+
+  async loadFound(loader, catalog) {
+    if (catalog.manifest.steps.issues === undefined) return;   // a cache from before the issues step
+    const found = await loader.request('json', { url: `${catalog.base('issues')}/issues.json` });
+    for (const { model, source, groups } of found.wmo_never_placed) this.note('wmo_never_placed', model, { source, groups });
+    for (const { map, tile, chunk, blocks, of, at } of found.terrain_hole_without_building) {
+      this.note('terrain_hole_without_building', `${map}:${tile.join('_')}:${chunk.join(',')}`, { blocks, of, at });
+    }
   }
 }
 

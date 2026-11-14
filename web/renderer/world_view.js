@@ -42,6 +42,7 @@ import { FirstDrawBudget } from './first_draw_budget.js';
 import { GpuUploader } from './gpu_uploader.js';
 import { CLAMP, REPEAT, TexturePool } from './texture_pool.js';
 import { MapCatalog } from './map_catalog.js';
+import { dataIssues } from '../issues/data_issues.js';
 import { isFirefox } from './browser.js';
 import { SceneUniforms } from './scene_uniforms.js';
 
@@ -115,6 +116,7 @@ export class WorldView {
     this.wmoLight = new WmoLightUniforms();
     this.catalog = catalog;
     this.elements = elements;
+    dataIssues.loadFound(loader, catalog).catch((error) => console.warn('data issues:', error));
     this.terrainShared = createTerrainShared({ loader, catalog, memory: this.memory, renderer: this.renderer });
     this.modelTextures = new ModelTextures({
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
