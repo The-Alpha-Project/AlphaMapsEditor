@@ -18,8 +18,9 @@
 
 const DAY = 2880;                 // half minutes
 const BAND = {
-  direct: 0, ambient: 1, sky0: 2, shadow: 8, water0: 14,
+  direct: 0, ambient: 1, sky0: 2, shadow: 8, cloud0: 9, water0: 14,
 };
+const CLOUD_BANDS = 5;            // 0 the sun and moon, 1 cloud sun light, 2 cloud ambient, 3 cloud emissive, 4 unused
 const SKY_BANDS = 6;              // sky0..sky5: zenith to horizon; sky5 is also the fog colour
 const WATER_BANDS = 4;            // river near, river far, ocean near, ocean far
 const WHITE = [255, 255, 255];
@@ -56,6 +57,7 @@ export class DayLight {
       state.direct = scale(darken * 0.25 + 0.75)(state.direct);
     }
     state.direction = sunDirection(progression);
+    state.progression = progression;
     state.shadowColor = state.ambient.map((value) => (85 * value + 255) >> 8);
     state.shadowOpacity = state.shadowBand[0] / 255;
     return state;
@@ -96,6 +98,11 @@ function trackValues(variant, time) {
     water: range(WATER_BANDS).map((index) => colorAt(bands[BAND.water0 + index], time)),
     fogEnd: valueAt(fogTimes, variant.fog.map((marker) => marker[1]), time),
     fogStartScalar: valueAt(fogTimes, variant.fog.map((marker) => marker[2]), time),
+    // The sky (step 3.9): CloudArray, CloudData[1] (the second sky value; times: band 9's markers) and
+    // Darkness (highlightSky), as CalcLightColors reads them; the storm variant is never used by the client.
+    cloud: range(CLOUD_BANDS).map((index) => colorAt(bands[BAND.cloud0 + index], time)),
+    cloudDensity: valueAt(variant.sky.map((marker) => marker[0]), variant.sky.map((marker) => marker[2]), time),
+    darkness: variant.highlight_sky,
   };
 }
 
@@ -119,6 +126,7 @@ function fixedLight(light) {
     sky: range(SKY_BANDS).map((index) => (index === 5 ? light.fog : BLACK)),
     water: range(WATER_BANDS).map(() => BLACK),
     fogEnd: light.fogEnd, fogStartScalar: light.fogStartScalar,
+    cloud: range(CLOUD_BANDS).map(() => BLACK), cloudDensity: 0, darkness: 0,
   };
 }
 
@@ -129,6 +137,7 @@ function whiteLight() {
     sky: range(SKY_BANDS).map(() => WHITE),
     water: range(WATER_BANDS).map(() => WHITE),
     fogEnd: Infinity, fogStartScalar: 0.5,
+    cloud: range(CLOUD_BANDS).map(() => WHITE), cloudDensity: 0, darkness: 0,
   };
 }
 
@@ -140,6 +149,9 @@ function blendInto(state, area, alpha) {
   state.shadowBand = mix(state.shadowBand, area.shadowBand);
   state.sky = state.sky.map((color, index) => mix(color, area.sky[index]));
   state.water = state.water.map((color, index) => mix(color, area.water[index]));
+  state.cloud = state.cloud.map((color, index) => mix(color, area.cloud[index]));
+  state.cloudDensity += (area.cloudDensity - state.cloudDensity) * alpha;
+  state.darkness += (area.darkness - state.darkness) * alpha;
   state.fogEnd += (area.fogEnd - state.fogEnd) * alpha;
   state.fogStartScalar += (area.fogStartScalar - state.fogStartScalar) * alpha;
 }
@@ -197,7 +209,7 @@ function sunDirection(progression) {
 }
 
 // InterpTable: piecewise linear over [key, value] pairs, wrapping at 1.
-function interpolateTable(table, key) {
+export function interpolateTable(table, key) {
   let next = table.findIndex(([x]) => key <= x);
   let previous;
   if (next === -1) {

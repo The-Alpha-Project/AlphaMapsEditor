@@ -13,7 +13,8 @@ import { StartPreload } from './start_preload.js';
 import { ColorManagement, LinearSRGBColorSpace, Scene, Vector2, WebGLRenderer } from 'three';
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
-import { SkyDome } from '../lights/sky_dome.js';
+import { Sky } from '../lights/sky.js';
+import { LineOfSight } from './line_of_sight.js';
 import { LiquidMaterials } from '../liquid/liquid_material.js';
 import { ModelTextures } from '../models/model_textures.js';
 import { MinimapView } from '../minimap/minimap_view.js';
@@ -83,7 +84,7 @@ export class WorldView {
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
     // frame with Stormwind and its doodads in the scene. Everything placed computes its world
     // matrix once when it is made (tiles, WMO instances, instanced doodads at identity); the one
-    // object that moves, the sky, updates its own (SkyDome.follow).
+    // object that moves, the sky, updates its own (lights/sky.js).
     this.scene.matrixAutoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
     this.memory = new GpuMemory();
@@ -91,9 +92,14 @@ export class WorldView {
     this.dayLight = new DayLight();
     this.dayLight.setMap(map.lights);
     this.camera = new FlyCamera(this.canvas, settings, start);
-    this.sky = new SkyDome(this.shared.uniforms);
-    this.sky.mesh.layers.set(SKY_LAYER);
-    this.scene.add(this.sky.mesh);
+    // The sky (lights/sky.js, step 3.9): dome, stars, sun, moons and clouds before the world, glare after it.
+    this.sky = new Sky({ shared: this.shared.uniforms, loader, catalog, settings });
+    const skyObjects = this.sky.objects();
+    for (const object of skyObjects.before) {
+      object.traverse((child) => child.layers.set(SKY_LAYER));
+      this.scene.add(object);
+    }
+    for (const object of skyObjects.after) this.scene.add(object);
     this.portalView = new PortalView();
     this.cameraLiquid = new CameraLiquid();
     this.playClock = new PlayClock(settings);   // all motion waits for the play key (animation/play_clock.js)
@@ -163,6 +169,8 @@ export class WorldView {
     this.doodads = new DoodadStreamer(models);
     this.wmos = new WmoStreamer({ ...models, doodads: this.doodads });
     this.wmos.groupShown = (uniqueId, group) => this.portalView.groupShown(uniqueId, group);
+    this.lineOfSight = new LineOfSight({ terrain: this.streamer, wmos: this.wmos, doodads: this.doodads,
+      tiles: map.fineTiles });
     this.spawnStore = new SpawnStore({ loader, map });
     this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
     // NPC movement (movement/movement_store.js): the paths view (paths/path_view.js, on or off as it was on the
@@ -339,7 +347,8 @@ export class WorldView {
     const light = this.dayLight.evaluate(world, this.timeOverride ?? this.settings.value('render.time_of_day'), liquid);
     this.shared.apply(light, this.settings);
     this.shared.uniforms.uRiverByDistance.value = liquid === CAMERA_LIQUID.river ? 1 : 0;
-    this.sky.mesh.visible = liquid === CAMERA_LIQUID.none;
+    this.light = light;
+    this.liquid = liquid;
     this.camera.setFar(this.farPlane());
     this.renderer.setClearColor(this.shared.fog.color);
     const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };
@@ -374,7 +383,9 @@ export class WorldView {
     const uploadMb = this.settings.value(isFirefox() ? 'streaming.texture_upload_mb_firefox' : 'streaming.texture_upload_mb');
     this.pool.uploadSome(uploadMb * 1024 * 1024);
     this.pool.flush();
-    this.sky.follow(this.camera.camera);
+    this.sky.update({ camera: this.camera.camera, light: this.light, clock: this.playClock,
+      frameSeconds: Math.min(interval / 1000, MAX_FRAME_SECONDS), underWater: this.liquid !== CAMERA_LIQUID.none,
+      lineOfSight: this.lineOfSight });
     const rendering = performance.now();
     this.gpuTimer.begin();
     this.render();
