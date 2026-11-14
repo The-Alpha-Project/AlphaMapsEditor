@@ -1,23 +1,24 @@
 # app/
 
-Flask-API:t. Svarar bara på det som ändras (inställningar, status, senare spawns);
-allt statiskt serveras av nginx.
+The Flask API. It answers only what changes (settings, status, spawns, movement, locations);
+everything static is served by nginx.
 
-Läs `main.py` uppifrån och ned: `create_app()` → `load_config()` → `bootstrap()` → `register_routes()`.
+Read `main.py` top-down: `create_app()` → `load_config()` → `bootstrap()` → `register_routes()`.
 
-| Katalog/fil | Ansvar |
+| Directory/file | Responsibility |
 | --- | --- |
-| `config.py` | Läser `.env`-variablerna (bara det som behövs innan databasen nås). |
-| `database/` | Anslutningspool och frågehjälpare (`fetch_all`, `fetch_one`, `execute`, `transaction`). Ingen ORM. |
-| `bootstrap/` | Uppstart, migreringar av inställningsdatabasen, CLI för `make db-init/db-migrate`. |
-| `status/` | Kontroller (MariaDB, inställnings-DB, alpha-core, cache), statustavlan och `/api/status`. |
-| `events/` | SSE: händelsenavet och `/api/events`. |
-| `settings/` | `SettingsOwner` – enda ägaren av inställningstabellerna – och `/api/settings`. |
-| `world/` | Tile-manifest och höjdfrågor (steg 3). |
-| `spawns/` | Spawns per map tile, `GET /api/spawns/<map>/<row>_<col>` (`routes.py`). `creatures/owner.py` owns NPC spawns (with `creature_addon`), `creatures/equipment.py` their weapons and where they hang, `gameobjects/owner.py` GO spawns, `creatures/movement.py` waypoint paths, wanderers and formations (which groups move in formation, whose leader walks) (`GET /api/movement/<map>/<row>_<col>`). All read only. |
+| `config.py` | Reads the `.env` variables (only what is needed before the database is reached). |
+| `database/` | Connection pool and query helpers (`fetch_all`, `fetch_one`, `execute`, `transaction`). No ORM. |
+| `bootstrap/` | Start-up, migrations of the settings database, the CLI for `make db-init/db-migrate`. |
+| `status/` | Checks (MariaDB, settings database, alpha-core, cache), the status board and `/api/status`. |
+| `events/` | SSE: the event hub and `/api/events`. |
+| `settings/` | `SettingsOwner`, the one owner of the settings tables, and `/api/settings`. |
+| `world/` | Tile manifests and height queries (step 3). |
+| `spawns/` | Spawns per map tile, `GET /api/spawns/<map>/<row>_<col>` (`routes.py`). `creatures/owner.py` owns NPC spawns (with `creature_addon`: display, equipment, sheath, stand and emote states), `creatures/equipment.py` their weapons and where they hang, `gameobjects/owner.py` GO spawns, `creatures/movement.py` waypoint paths, wanderers and formations (which groups move in formation, whose leader walks) (`GET /api/movement/<map>/<row>_<col>`). All read only. |
 | `locations/` | `LocationOwner`: alpha-core's worldports for `.tel` (exact, prefix, fuzzy) and `.tel search`, `GET /api/locations/find` and `/search`. Read only. |
-| `lookups/` | `LookupOwner`, the one owner of display lookups: display id → model, textures, geosets, worn items and attachment points (from the extractor's lookup files). |
+| `lookups/` | `LookupOwner`, the one owner of display lookups: display id → model, textures, geosets, worn items and attachment points, and emote id → animation (from the extractor's lookup files). |
+| `cache/` | `CacheWarmer`: optional warming of the OS page cache with `cache/` at start (`cache.warm_on_start`). |
 
-Regel: varje tabell har exakt en ägarklass. Allt annat går via ägaren.
+Rule: every table has exactly one owner class. Everything else goes through the owner.
 
-**Bor inte här:** formatläsning (`libs/`), statiska filer (`web/`), SQL-migreringar (`sql/`).
+**Does not live here:** format reading (`libs/`), static files (`web/`), SQL migrations (`sql/`).

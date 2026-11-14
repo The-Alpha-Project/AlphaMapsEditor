@@ -1,36 +1,36 @@
 # AlphaMapsEdit
 
-Webbaserad editor för creature- och GO-spawns i världsdatabasen för
+A web-based editor for creature and game object spawns in the world database of
 [alpha-core](https://github.com/The-Alpha-Project/alpha-core) (World of Warcraft 0.5.3).
 
-Bakgrund och arkitektur: [docs/](docs/).
+Background and architecture: [docs/](docs/).
 
-## Kom igång
+## Getting started
 
 ```bash
-cp .env.example .env     # fyll i MariaDB och WOW_DATA_PATH
-make deps               # docker, compose och curl finns
+cp .env.example .env     # fill in MariaDB and WOW_DATA_PATH
+make deps                # docker, compose and curl are present
 make build
-make up                  # http://127.0.0.1:$HTTP_PORT (kör make vendor först: three.js till web/vendor/)
-make extract             # bakar speldatan till cache/ (steg 2)
+make up                  # http://127.0.0.1:$HTTP_PORT (run make vendor first: three.js into web/vendor/)
+make extract             # bakes the game data into cache/ (step 2)
 ```
 
-`make` utan mål listar alla kommandon.
+`make` without a target lists every command.
 
-## Tjänster
+## Services
 
-| Tjänst | Roll |
+| Service | Role |
 | --- | --- |
-| nginx | Serverar `web/` och `cache/` (förkomprimerat) och proxar `/api/` till app. |
-| app | Flask + gunicorn: inställningar, status, SSE (senare spawns). |
-| extractor | Körs på begäran: extraktion, tester, lint. |
+| nginx | Serves `web/` and `cache/` (pre-compressed) and proxies `/api/` to app. |
+| app | Flask + gunicorn: settings, status, SSE, spawns, movement, locations. |
+| extractor | Runs on demand: extraction, tests, lint. |
 
-MariaDB är extern; det finns ingen databascontainer. Vid start skapar och migrerar
-appen sin egen inställningsdatabas (`DB_NAME`). alpha-cores databaser (`alpha_world`,
-`alpha_dbc`) läses bara; saknas de visar statussidan "väntar på alpha-core" och appen
-kopplar upp automatiskt när de dyker upp.
+MariaDB is external; there is no database container. At start the app creates and
+migrates its own settings database (`DB_NAME`). alpha-core's databases (`alpha_world`,
+`alpha_dbc`) are only read; when they are missing the status page shows "waiting for
+alpha-core" and the app connects by itself once they appear.
 
-## Kataloger
+## Directories
 
-Varje toppkatalog har en egen README: [app/](app/), [libs/](libs/), [extractor/](extractor/),
+Every top-level directory has its own README: [app/](app/), [libs/](libs/), [extractor/](extractor/),
 [web/](web/), [sql/](sql/), [docker/](docker/), [tests/](tests/), [cache/](cache/).

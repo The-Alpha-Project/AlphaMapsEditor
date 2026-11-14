@@ -1,24 +1,24 @@
 # extractor/
 
-CLI-pipeline som bakar speldatan till `cache/` innan arbetet börjar (`make extract`).
+A CLI pipeline that bakes the game data into `cache/` before work begins (`make extract`).
 
-- `main.py` – läses uppifrån och ned: läs inställningar, kontrollera indata, kör stegen i ordning, skriv `manifest.json` sist.
-- `options.py` – `extract.workers` och `extract.png_compress_level` från inställningsdatabasen; `--workers` och `--png-level` går före (`make extract EXTRACT_ARGS="--workers 8"`).
-- `steps/` – ett steg per fil. Klart: `textures.py` (BLP2 → PNG) `terrain.py` (WDT-tiles → mesh, alfa- och skuggatlas, höjdkarta) `minimap.py` (minimap-tiles → PNG-tilepyramid per karta) `liquid.py` (MCLQ → vätskeytor per typ), `models.py` (WMO och MDX → GLB) `placements.py` (MDDF/MODF → manifest per tile) `lookups.py` (displayId → modell och texturer) `wmo_minimaps.py` (WMO-minimap-tiles → en bild per grupp) `wdl.py` (WDL → grov GLB per tile) och `lights.py` (lights.lit → ljus och dimma som JSON).
-- `models/` – omvandling modell → GLB: `paths.py` (sökvägar och textur-URI), `wmo.py` och `mdx.py`.
-- `humanoid.py` – vilka geoset och vilken hårtextur en humanoid display visar (en portering av klientens logik).
-- `maps.py` – kartorna i Map.dbc som har en WDT; terräng och minimap namnger sina kataloger efter dem.
-- `pool.py` – kör ett stegs uppgifter i parallella processer, med en `GameData` per process.
-- `state.py` – inkrementella körningar: ett steg gör bara om filer vars källarkiv, stegversion eller parametrar ändrats.
-- `output.py` – atomisk skrivning och förkomprimering (.gz och .br) av allt utom PNG; brotli kvalitet 11 upp till 256 KB, 9 över det.
-- `manifest.py` – `cache/manifest.json`.
+- `main.py`: read top-down: read the settings, check the inputs, run the steps in order, write `manifest.json` last.
+- `options.py`: `extract.workers` and `extract.png_compress_level` from the settings database; `--workers` and `--png-level` take precedence (`make extract EXTRACT_ARGS="--workers 8"`).
+- `steps/`: one step per file: `textures.py` (BLP2 → PNG), `gpu_textures.py` (BLP2 → KTX2: DXT blocks as they are, palette images as RGBA8), `terrain.py` (WDT tiles → mesh, alpha and shadow atlases, height map), `minimap.py` (minimap tiles → a PNG tile pyramid per map), `liquid.py` (MCLQ → liquid surfaces per kind), `models.py` (WMO and MDX → GLB), `placements.py` (MDDF/MODF → a manifest per tile), `lookups.py` (display ids → models and textures, emotes → animations), `wmo_minimaps.py` (WMO minimap tiles → one image per group), `wdl.py` (WDL → a coarse GLB per tile), `lights.py` (lights.lit → light and fog as JSON) and `issues.py` (data problems in the game files: WMOs never placed, terrain holes with no building over them).
+- `models/`: model → GLB conversion: `paths.py` (paths and texture URIs), `wmo.py` and `mdx.py`.
+- `humanoid.py`: which geosets and which hair texture a humanoid display shows (a port of the client's logic).
+- `items.py`: the helmet, shoulder and weapon models a display or an NPC wears.
+- `maps.py`: the maps in Map.dbc that have a WDT; terrain and minimap name their directories after them.
+- `pool.py`: runs a step's tasks in parallel processes, with one `GameData` per process.
+- `state.py`: incremental runs: a step redoes only files whose source archive, step version or parameters changed.
+- `output.py`: atomic writing and pre-compression (.gz and .br) of everything but PNG; brotli quality 11 up to 256 KB, 9 above.
+- `manifest.py`: `cache/manifest.json`.
 
-Speldatan monteras skrivskyddat på `/data/wow` från `WOW_DATA_PATH` i `.env`.
+The game data is mounted read-only at `/data/wow` from `WOW_DATA_PATH` in `.env`.
 
-En källfil som inte går att avkoda loggas, hoppas över och listas under `skipped` i manifestet.
-Den sparas i stegets `.state.json` med sha256 för sina byte och provas inte igen förrän de ändras.
-Sådant som inte stoppar ett steg men är värt att titta på (till exempel texturer som en tile
-nämner men klienten saknar) listas under `warnings`.
-Alla andra fel stoppar körningen, och då skrivs inget manifest.
+A source file that cannot be decoded is logged, skipped and listed under `skipped` in the manifest.
+It is kept in the step's `.state.json` with the sha256 of its bytes and not tried again until they change.
+Things that do not stop a step but are worth a look (for example textures a tile names that the client
+lacks) are listed under `warnings`. Every other error stops the run, and then no manifest is written.
 
-**Bor inte här:** formatläsning (ligger i `libs/`) och Flask.
+**Does not live here:** format reading (in `libs/`) and Flask.

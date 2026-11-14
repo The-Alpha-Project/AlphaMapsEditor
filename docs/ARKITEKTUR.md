@@ -1,58 +1,58 @@
-# AlphaMapsEdit – Arkitektur
+# AlphaMapsEdit – Architecture
 
 Nov 12, 2026 · @Magnus Pettersson
 
-## Syfte och omfattning
+## Purpose and scope
 
-AlphaMapsEdit är en webbaserad editor för NPC:er (creatures) och gameobjects (GO) i världsdatabasen för emulatorn alpha-core, som kör World of Warcraft 0.5.3. Editorn läser alpha-cores databaser och klientens egna datafiler, och skriver ändringar tillbaka via en enda ägare per tabell.
+AlphaMapsEdit is a web-based editor for NPCs (creatures) and game objects (GOs) in the world database of the emulator alpha-core, which runs World of Warcraft 0.5.3. The editor reads alpha-core's databases and the client's own data files, and writes changes back through a single owner per table.
 
-Två vyer med olika roller:
+Two views with different roles:
 
-- **Minimap (2D)** – främst för orientering: var är jag, var ligger något, hoppa dit.
-- **3D-världen** – främst för editering: placera, flytta och granska spawns i sin miljö.
+- **Minimap (2D):** mainly for orientation: where am I, where is something, jump there.
+- **3D world:** mainly for editing: place, move and review spawns in their surroundings.
 
-I det här skedet finns inget gränssnitt utöver att rita världen. 3D-vyn fyller sidan med en liten minimap uppe till höger som växlar till fullbild med M; editeringsverktygen bestäms när gränssnittet är på plats. Arkitekturen hålls därför fri från UI-antaganden: minimap och 3D-vy bygger på samma data och samma koordinatsystem, så de kan kombineras på valfritt sätt senare.
+At this stage there is no interface beyond drawing the world. The 3D view fills the page, with a small minimap in the upper right that switches to full screen with M; the editing tools are decided once the interface is in place. The architecture is therefore kept free of UI assumptions: the minimap and the 3D view build on the same data and the same coordinate system, so they can be combined in any way later.
 
-## Förhållningslinjer
+## Guidelines
 
-> ”Den enklaste lösningen vinner alltid, men den behöver alltid vara så komplex som uppgiften kräver. Varken mer eller mindre.”
+> "The simplest solution always wins, but it always has to be as complex as the task demands. No more, no less."
 
-1. **Snabbt att arbeta i.** Uppstart får vara seg; arbetet får inte vara det. Allt dyrt görs i förväg av extractorn, Flask hanterar bara det som ändras.
-2. **Tydlighet före kompakthet.** Hellre fler rader som går att läsa än en smart one-liner. Koden ska gå att ändra om en månad, av någon annan.
-3. **Top-down.** Varje entrypoint läses uppifrån och ned: `main()` → `bootstrap()` → `register_routes()`. Ingen dold registrering.
-4. **En väg in.** Varje tabell eller resurs har exakt en ägarklass. Andra delar som vill spawna eller ändra går via ägaren, aldrig direkt mot databasen.
-5. **DRY via delade bibliotek.** Format­läsning (MPQ, DBC, BLP, WDT, WMO, MDX) finns en gång, i `libs/`, och används av både extractor och app.
-6. **Inga designmönster av slentrian.** Ett mönster används bara som ett medvetet, dokumenterat val.
+1. **Quick to work in.** Start-up may be slow; the work may not. Everything expensive is done in advance by the extractor; Flask handles only what changes.
+2. **Clarity before compactness.** Rather more lines that can be read than a clever one-liner. The code must be changeable in a month, by someone else.
+3. **Top-down.** Every entry point reads from the top down: `main()` → `bootstrap()` → `register_routes()`. No hidden registration.
+4. **One way in.** Every table or resource has exactly one owner class. Other parts that want to spawn or change something go through the owner, never straight to the database.
+5. **DRY through shared libraries.** Format reading (MPQ, DBC, BLP, WDT, WMO, MDX) exists once, in `libs/`, and is used by both the extractor and the app.
+6. **No design patterns by habit.** A pattern is used only as a deliberate, documented choice.
 
-### NASA:s 10 regler som riktlinjer
+### NASA's 10 rules as guidelines
 
-| Regel (anpassad) | Hur den tillämpas |
+| Rule (adapted) | How it is applied |
 | --- | --- |
-| Enkelt kontrollflöde | Ingen rekursion, inga dolda hopp, tidiga `return` vid fel |
-| Begränsade loopar | Varje loop har en känd övre gräns, särskilt vid fil- och binärparsning |
-| Korta funktioner | Riktvärde högst \~60 rader, en uppgift per funktion |
-| Assertions | Kontrollera indata och format­antaganden (magic bytes, storlekar) |
-| Minsta scope | Variabler deklareras där de används, inga globala tillstånd utöver konfiguration |
-| Kontrollera returvärden | Inga tysta `except`, fel loggas eller lyfts med kontext |
-| Ingen metaprogrammering | Inga metaklasser, ingen dynamisk import, inga egna magiska decorators |
-| Varningar som fel | Linter och typkontroll körs i Makefile och ska vara rena |
+| Simple control flow | No recursion, no hidden jumps, early `return` on errors |
+| Bounded loops | Every loop has a known upper bound, especially in file and binary parsing |
+| Short functions | About 60 lines at most as a guide, one task per function |
+| Assertions | Check inputs and format assumptions (magic bytes, sizes) |
+| Smallest scope | Variables are declared where they are used, no global state beyond configuration |
+| Check return values | No silent `except`; errors are logged or raised with context |
+| No metaprogramming | No metaclasses, no dynamic imports, no magic decorators of our own |
+| Warnings as errors | The linter and type checker run in the Makefile and must be clean |
 
-Regeln om ingen dynamisk minnesallokering gäller inte i Python och tas inte med.
+The rule against dynamic memory allocation does not apply in Python and is left out.
 
-### Kodkonventioner
+### Code conventions
 
-- Alla `.py`-filer börjar med:
+- Every `.py` file starts with:
 
 ```python
 #!/usr/bin/env python3.15
 # -*- coding: utf-8 -*-
 ```
 
-- Typhints överallt, `dataclass` för data som flyttas mellan lager.
-- En fil har ett ansvar; filnamnet säger vad den äger.
-- Varje toppkatalog har en kort `README.md`: vad som bor här och vad som inte gör det.
+- Type hints everywhere, `dataclass` for data that moves between layers.
+- A file has one responsibility; its name says what it owns.
+- Every top-level directory has a short `README.md`: what lives there and what does not.
 
-## Teknikval
+## Technology choices
 
 ### Supported browsers
 
@@ -62,136 +62,129 @@ Chromium (157 tested) and Firefox-based browsers (Waterfox 6.6.6, on Firefox 140
 
 **Failed loads** are recorded with the file (`web/streaming/load_failures.js`): the stats box lists the latest three and the console all. The first one found this way: GLBs of models without geometry have no BIN chunk, which the worker refused (FreeStandingTorch02); they now load as empty models.
 
-| Område | Val | Motivering |
+| Area | Choice | Reason |
 | --- | --- | --- |
-| Språk | Python 3.15 | Stabil sedan 9 okt 2026; snabbare JIT och `lazy` imports för kortare uppstart |
-| Webbserver (API) | Flask + gunicorn | Bara små JSON-svar för spawns och inställningar |
-| Statiska filer | nginx | Serverar förextraherad data förkomprimerad, med långa cache-headers |
-| Databas | MariaDB, extern server | alpha-cores databaser + editorns egen inställningsdatabas |
-| Databasåtkomst | Handskriven, parametriserad SQL via egen `database/`-modul med pool | Ingen ORM: vi äger inte alpha-cores schema, SQL:en syns i ägarklassen, ingen dold lazy loading |
-| DB-drivrutin | PyMySQL | Ren Python, fungerar direkt på 3.15. MariaDB Connector/Python fanns bara som 2.0.0rc2 när steg 1 byggdes |
-| Appserver | gunicorn, 1 worker med `gthread` och 32 trådar | En process så att SSE-navet och statusövervakningen delas av alla förfrågningar; trådar räcker för små JSON-svar och långlivade SSE-strömmar |
-| 3D-rendering | three.js (WebGL2) | Frustum culling, `InstancedMesh`, LOD, raycasting och glTF-laddare färdigt |
-| Minimap | Leaflet med `CRS.Simple` | Färdig tile-visning med zoomnivåer |
-| Live-uppdateringar | Server-Sent Events | Enkel push från Flask när inställningar ändras |
-| Miljö | Docker + docker compose, Makefile | Samma upplägg som `pandaria_548_docker` |
-| nginx-image | Byggs på `alpine` med paketet `nginx-mod-http-brotli` | Den officiella nginx-imagen saknar brotli-modulen, och `brotli_static` behövs för de förkomprimerade filerna |
-| Källkod i containrarna | Monteras skrivskyddat (`app/`, `libs/`, `sql/`, `web/`), kopieras inte in | Imagen innehåller bara beroenden; en kodändring kräver `make restart`, inte `make build` |
-| Verktygscontainer | `extractor`-tjänsten (profilen `tools`) kör även `db-init`, `db-migrate`, `test`, `lint` och `shell` | Har både körnings- och utvecklingsberoenden; startas bara på begäran, som verktygscontainern i `pandaria_548_docker` |
+| Language | Python 3.15 | Stable since 9 Oct 2026; a faster JIT and `lazy` imports for a shorter start-up |
+| Web server (API) | Flask + gunicorn | Only small JSON answers for spawns and settings |
+| Static files | nginx | Serves the pre-extracted data pre-compressed, with long cache headers |
+| Database | MariaDB, external server | alpha-core's databases + the editor's own settings database |
+| Database access | Hand-written, parameterised SQL through our own `database/` module with a pool | No ORM: we do not own alpha-core's schema, the SQL is visible in the owner class, no hidden lazy loading |
+| DB driver | PyMySQL | Pure Python, works on 3.15 as is. MariaDB Connector/Python existed only as 2.0.0rc2 when step 1 was built |
+| App server | gunicorn, 1 worker with `gthread` and 32 threads | One process, so the SSE hub and the status monitor are shared by every request; threads are enough for small JSON answers and long-lived SSE streams |
+| 3D rendering | three.js (WebGL2) | Frustum culling, `InstancedMesh`, LOD, raycasting and a glTF loader ready-made |
+| Minimap | Leaflet with `CRS.Simple` | Ready-made tile display with zoom levels |
+| Live updates | Server-Sent Events | Simple push from Flask when settings change |
+| Environment | Docker + docker compose, Makefile | The same set-up as `pandaria_548_docker` |
+| nginx image | Built on `alpine` with the package `nginx-mod-http-brotli` | The official nginx image lacks the brotli module, and `brotli_static` is needed for the pre-compressed files |
+| Source in the containers | Mounted read-only (`app/`, `libs/`, `sql/`, `web/`), not copied in | The image holds only dependencies; a code change needs `make restart`, not `make build` |
+| Tools container | The `extractor` service (profile `tools`) also runs `db-init`, `db-migrate`, `test`, `lint` and `shell` | Has both run-time and development dependencies; started only on demand, like the tools container in `pandaria_548_docker` |
 
-SQLAlchemy Core (utan ORM) är en möjlig mellanväg om poolhanteringen blir besvärlig, men börjar inte som standard.
+SQLAlchemy Core (without the ORM) is a possible middle way if the pool handling becomes awkward, but is not the starting point.
 
-## Katalogstruktur
+## Directory structure
 
-Katalogerna grupperas efter ansvar, inte efter teknisk typ. Den som ska ändra hur NPC-spawns sparas letar i `app/spawns/creatures/`; den som ska ändra hur BLP läses letar i `libs/blp/`.
+The directories are grouped by responsibility, not by technical type. Whoever wants to change how NPC spawns are saved looks in `app/spawns/creatures/`; whoever wants to change how BLP is read looks in `libs/blp/`. Each directory's README lists its files.
 
 ```text
 AlphaMapsEdit/
 ├── Makefile
 ├── docker-compose.yml
 ├── .env.example
-├── requirements.txt         # körningsberoenden (app + extractor)
+├── requirements.txt         # run-time dependencies (app + extractor)
 ├── requirements-dev.txt     # pytest, ruff, mypy
-├── pyproject.toml           # ruff-, mypy- och pytest-inställningar
-├── docs/                    # uppdrag och den här arkitekturen
-├── docker/                  # en katalog per tjänst: app/, extractor/, nginx/ (Dockerfile, nginx.conf)
+├── pyproject.toml           # ruff, mypy and pytest settings
+├── docs/                    # the brief, this architecture, FORMAT_053.md
+├── docker/                  # one directory per service: app/, extractor/, nginx/ (Dockerfile, nginx.conf)
 ├── sql/
 │   └── settings/            # 001_schema.sql, 002_defaults.sql ...
-├── libs/                    # delade bibliotek, vet inget om Flask/DB
-│   ├── mpq/
-│   ├── dbc/
-│   ├── blp/
-│   ├── lit/                 # lights.lit: globalt ljus och områdesljus, dimma och himmel över dygnet
-│   ├── wdl/                 # WDL: grov höjdkarta och meshen för terräng på långt håll
-│   ├── wdt/                 # alpha-WDT med inbäddade ADT, geometri och koordinater
-│   ├── minimap/             # md5translate.txt: vilken hashad BLP som är vilken minimap-tile
-│   ├── terrain/             # projektets terrängformat i cache/: mesh, höjdkarta, atlas, layout och vätska
-│   ├── wmo/                 # v14: rot (MOMO) och grupper (MOGP)
-│   ├── mdx/                 # alphans modellformat (VERS 1300); alla chunkar sparas
-│   └── gltf/                # skrivare för glTF/GLB
-├── extractor/               # CLI-pipeline
+├── libs/                    # shared libraries, know nothing of Flask or the database
+│   ├── mpq/ dbc/ blp/ ktx2/
+│   ├── wdt/                 # the alpha WDT with embedded ADTs, geometry and coordinates
+│   ├── wdl/                 # WDL: the coarse height map and the far-terrain mesh
+│   ├── lit/                 # lights.lit: global and area light, fog and sky over the day
+│   ├── minimap/             # md5translate.txt: which hashed BLP is which minimap tile
+│   ├── terrain/             # the project's terrain formats in cache/: mesh, height map, atlases, layout, liquid
+│   ├── wmo/                 # v14: root (MOMO) and groups (MOGP), light maps, liquid, portals
+│   ├── mdx/                 # the alpha's model format (VERS 1300): geometry, nodes, tracks, emitters
+│   └── gltf/                # the glTF/GLB writer
+├── extractor/               # the CLI pipeline
 │   ├── main.py
-│   ├── pool.py              # processpool, en GameData per process
-│   ├── maps.py              # kartorna i Map.dbc som har en WDT
-│   ├── models/              # modell → GLB: paths.py, wmo.py och mdx.py
-│   └── steps/               # textures.py, terrain.py, models.py, minimap.py, lookups.py
+│   ├── pool.py              # process pool, one GameData per process
+│   ├── maps.py              # the maps in Map.dbc that have a WDT
+│   ├── models/              # model → GLB: paths.py, wmo.py and mdx.py
+│   └── steps/               # one file per step (textures, gpu_textures, terrain, ..., lights, issues)
 ├── app/                     # Flask
 │   ├── main.py
-│   ├── config.py            # läser .env-variablerna
-│   ├── bootstrap/           # uppstart, migreringar, CLI för db-init/db-migrate
-│   ├── database/            # pool och frågehjälpare
-│   ├── settings/            # ägare av inställningar, API, versionsbevakare
-│   ├── events/              # SSE-nav och /api/events (delas av inställningar och status)
-│   ├── status/              # kontroller, statustavla, bakgrundsövervakning, /api/status
-│   ├── world/               # tile-manifest, höjdfrågor
-│   └── spawns/
-│       ├── creatures/       # ägare av creature-spawns
-│       └── gameobjects/     # ägare av GO-spawns
-├── web/                     # klientens JS
-│   ├── index.html, styles.css
-│   ├── main.js
-│   ├── events/              # SSE-klient med återanslutning
-│   ├── settings/            # live-inställningar och inställningstabellen
-│   ├── status/              # statuspanelen
-│   ├── renderer/
-│   ├── streaming/           # prioritering, buffringsringar
-│   ├── camera/
-│   └── minimap/
-├── tests/                   # speglar libs/, extractor/, app/
-└── cache/                   # genereras av extractorn (volym, ej i git)
+│   ├── config.py            # reads the .env variables
+│   ├── bootstrap/           # start-up, migrations, the CLI for db-init/db-migrate
+│   ├── database/            # pool and query helpers
+│   ├── settings/            # the settings owner, API, version watcher
+│   ├── events/              # the SSE hub and /api/events (shared by settings and status)
+│   ├── status/              # checks, status board, background monitor, /api/status
+│   ├── cache/               # optional page-cache warming
+│   ├── lookups/             # display and emote lookups from the extractor's files
+│   ├── locations/           # alpha-core's worldports for .tel
+│   ├── world/               # tile manifests, height queries
+│   └── spawns/              # creature and GO spawn owners, movement
+├── web/                     # the client's JS (see web/README.md)
+│   ├── index.html, styles.css, main.js
+│   ├── renderer/ camera/ lights/ terrain/ liquid/ minimap/
+│   ├── streaming/ workers/ models/ wmo/ mdx/ particles/
+│   ├── animation/ movement/ paths/ spawns/ issues/ commands/
+│   └── events/ settings/ status/ stats/
+├── tests/                   # mirrors libs/, extractor/, app/
+└── cache/                   # made by the extractor (not in git)
 ```
 
-Spelets datafiler (MPQ) monteras som en skrivskyddad volym och ligger aldrig i repot eller i en image.
+The game's data files (MPQ) are mounted as a read-only volume and never lie in the repository or in an image.
 
-`app/status/` och `app/events/` ligger utanför `bootstrap/` och `settings/` eftersom de lever under hela körningen: statusen kontrolleras om med jämna mellanrum (så att ”väntar på alpha-core” går över av sig själv), och samma SSE-ström bär både inställnings- och statushändelser. `web/events/`, `web/settings/` och `web/status/` är klientdelarna till dem.
+`app/status/` and `app/events/` lie outside `bootstrap/` and `settings/` because they live for the whole run: the status is checked again at intervals (so "waiting for alpha-core" clears by itself), and the same SSE stream carries both settings and status events. `web/events/`, `web/settings/` and `web/status/` are their client parts.
 
-## Dataflöde
+## Data flow
 
-&#91;embedded content: dataflöde · förberedelse och arbete\]
+The extractor bakes the game data into `cache/` before work begins. During work the browser fetches everything static from nginx and talks to Flask only about what changes: spawns, movement, locations and settings.
 
-Extractorn bakar speldatan till `cache/` innan arbetet börjar. Under arbetet hämtar webbläsaren allt statiskt från nginx och pratar bara med Flask om det som ändras: spawns och inställningar.
+## Shared libraries and the 0.5.3 formats
 
-## Delade bibliotek och 0.5.3-formaten
+The rule for `libs/`: a library takes bytes and returns plain data (dataclasses, lists, numpy arrays). It knows nothing of Flask, the database or the project's paths. Then the extractor, the app and the tests can use the same code, and every library can be tested on its own.
 
-Regeln för `libs/`: ett bibliotek tar emot bytes och returnerar enkel data (dataclasses, listor, numpy-arrayer). Det vet ingenting om Flask, databasen eller projektets sökvägar. Då kan extractor, app och tester använda samma kod, och varje bibliotek kan testas för sig.
+0.5.3 differs a lot from MoP (5.4.8). From PyPandariaEmu mainly ideas and structure are reused, not code as it is.
 
-0.5.3 skiljer sig mycket från MoP (5.4.8). Från PyPandariaEmu återanvänds främst idéer och struktur, inte kod rakt av.
-
-| Bibliotek | 0.5.3 | MoP 5.4.8 (PyPandariaEmu) | Återanvändning |
+| Library | 0.5.3 | MoP 5.4.8 (PyPandariaEmu) | Reuse |
 | --- | --- | --- | --- |
-| `mpq` | MPQ v0 med zlib; åtta basarkiv med krypterad listfile, plus en fil per arkiv (t.ex. `*.wdt.MPQ`) utan listfile | Nyare MPQ-versioner med utökade tabeller | Delvis: grundläsning, hash och dekomprimering |
-| `dbc` | WDBC | WDBC/WDB2 med andra fält | Hög: läsaren, nya fältdefinitioner |
-| `blp` | BLP2 (palett och DXT1/3/5) | BLP2 | Medel: samma format, men alfavarianterna måste verifieras |
-| `wdt` | Monolitisk WDT (MVER 18) med inbäddade ADT/MCNK; normaler lagrade som (−y, z, −x) | Separata ADT-filer | Låg: idén med splat-atlas (16×16 block om 66×66) från Dashboard-exemplet |
-| `wmo` | v14 | v17 | Låg |
-| `mdx` | MDX (`MDLX`, VERS 1300, Warcraft 3-släkt) | M2 | Ingen |
+| `mpq` | MPQ v0 with zlib; eight base archives with an encrypted listfile, plus one file per archive (e.g. `*.wdt.MPQ`) without a listfile | Newer MPQ versions with extended tables | Partly: basic reading, hashing and decompression |
+| `dbc` | WDBC | WDBC/WDB2 with other fields | High: the reader, new field definitions |
+| `blp` | BLP2 (palette and DXT1/3/5) | BLP2 | Medium: the same format, but the alpha variants had to be verified |
+| `wdt` | Monolithic WDT (MVER 18) with embedded ADT/MCNK; normals stored as (−y, z, −x) | Separate ADT files | Low: the idea of a splat atlas (16×16 blocks of 66×66) from the Dashboard example |
+| `wmo` | v14 | v17 | Low |
+| `mdx` | MDX (`MDLX`, VERS 1300, Warcraft 3 kin) | M2 | None |
 
-Detaljerna om filerna, `alpha_dbc` och spawn-tabellerna står i [FORMAT_053.md](FORMAT_053.md).
+The details of the files, `alpha_dbc` and the spawn tables are in [FORMAT_053.md](FORMAT_053.md).
 
-**Speldata-ägaren.** `libs/mpq/game_data.py` (`GameData`) är den enda vägen till spelets filer. Den svarar på ”ge mig fil X” oavsett om filen ligger i ett basarkiv (hittad via listfile), i ett enskilt `<namn>.MPQ` på disk (där filen bara heter `Azeroth.wdt`), eller som lös fil (`md5translate.txt`). Katalogträdet matchas skiftlägesokänsligt, som på Windows. Filer läses med slumpvis åtkomst: bara de sektorer som en läsning berör packas upp.
+**The game data owner.** `libs/mpq/game_data.py` (`GameData`) is the only way to the game's files. It answers "give me file X" whether the file lies in a base archive (found through the listfile), in a single `<name>.MPQ` on disk (where the file is just called `Azeroth.wdt`), or as a loose file (`md5translate.txt`). The directory tree is matched case-insensitively, as on Windows. Files are read with random access: only the sectors a read touches are unpacked.
 
-**WDT läses per tile.** En kontinents WDT är ungefär 750 MB okomprimerat och läses aldrig in hel. Parsern hoppar till en tile via `MAIN`-offseten och läser bara den tilens chunkar, med begränsade loopar och kontroller av chunk-taggar och storlekar. `WdtFile` tar vad som helst med `size` och `read(offset, längd)`, så den läser direkt ur MPQ-filen.
+**The WDT is read per tile.** A continent's WDT is about 750 MB uncompressed and is never read whole. The parser jumps to a tile through the `MAIN` offset and reads only that tile's chunks, with bounded loops and checks of chunk tags and sizes. `WdtFile` takes anything with `size` and `read(offset, length)`, so it reads straight from the MPQ file.
 
-**Koordinater.** Världsaxlarna är databasens: x norrut, y västerut, z uppåt (högerhänt). `libs/wdt/geometry.py` är den enda platsen som vet hur tile, chunk och punkt ligger i världen. three.js-axlarna (x österut, y uppåt, z söderut) är en ren rotation av dem: (x, y, z)₃ = (−y, z, −x). Klienten roterar därför en grupp och behöver aldrig spegla eller vända trianglarnas ordning.
+**Coordinates.** The world axes are the database's: x north, y west, z up (right-handed). `libs/wdt/geometry.py` is the only place that knows where tile, chunk and point lie in the world. The three.js axes (x east, y up, z south) are a pure rotation of them: (x, y, z)₃ = (−y, z, −x). The client therefore rotates a group and never has to mirror it or flip the triangles' order.
 
-## Förextrahering
+## Pre-extraction
 
-Allt som inte ändras medan man arbetar bakas av extractorn innan webbläsaren öppnas. Resultatet hamnar i `cache/` och serveras statiskt av nginx.
+Everything that does not change while one works is baked by the extractor before the browser opens. The result lands in `cache/` and is served statically by nginx.
 
-| Data | Bakas till | Vinst |
+| Data | Baked into | Gain |
 | --- | --- | --- |
-| Texturer (BLP2) | PNG (ev. WebP för storleken) | Webbläsaren kan läsa dem. Möjlig senare optimering: lämna DXT-texturerna komprimerade och ladda dem direkt till GPU:n (`WEBGL_compressed_texture_s3tc`), vilket sparar avkodning och minne |
-| Modeller (MDX) och byggnader (WMO v14) | glTF/GLB | three.js laddar dem direkt; kan öppnas i Blender för felsökning |
-| Terräng | En binär fil per tile med positions-, normal-, lager- och indexbuffrar; chunkarna ligger efter varandra i den | Laddas rakt in på GPU:n, ingen beräkning i klienten |
-| Terrängens texturlager | Alfakartor per chunk i en atlas per tile (PNG), skuggkarta i en egen atlas, texturlista per tile (JSON). Långt håll: minimap-tiles (steg 2.5) | Billig LOD |
-| Doodad- och WMO-placeringar | Manifest per tile (JSON) | Klienten vet direkt vad som ska hämtas |
-| Höjddata | Kompakt höjdkarta per tile | Snabb markhöjd vid placering av spawns, även i Flask |
-| DBC-uppslag som saknas i `alpha_dbc` | JSON (t.ex. `CreatureModelData`: modell-id → `.mdx`) | Se Uppslag nedan |
-| Minimap | PNG-tilepyramid | Se Minimap |
+| Textures (BLP2) | PNG, and KTX2 with the DXT blocks as they are (`gpu_textures`, step 3.6) | The browser can read them; the KTX2 files go to the GPU without decoding |
+| Models (MDX) and buildings (WMO v14) | glTF/GLB | three.js loads them directly; they can be opened in Blender for debugging |
+| Terrain | One binary file per tile with position, normal, layer and index buffers; the chunks lie one after another in it | Loaded straight onto the GPU, no computation in the client |
+| The terrain's texture layers | Alpha maps per chunk in an atlas per tile (PNG), the shadow map in an atlas of its own, the texture list per tile (JSON). Far away: minimap tiles (step 2.5) | Cheap LOD |
+| Doodad and WMO placements | A manifest per tile (JSON) | The client knows at once what to fetch |
+| Height data | A compact height map per tile | Quick ground height when placing spawns, in Flask too |
+| DBC lookups missing from `alpha_dbc` | JSON (e.g. `CreatureModelData`: model id → `.mdx`) | See Lookups below |
+| Minimap | A PNG tile pyramid | See Minimap |
 
-Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar filerna utan att komprimera i farten. PNG är redan komprimerat, och gzip eller brotli vinner bara ungefär 1 % på det. Brotli körs med kvalitet 11 upp till 256 KB och kvalitet 9 över det: för en terrängmesh på 1,1 MB tar kvalitet 11 2,5 s (341 KB) och kvalitet 9 0,05 s (421 KB).
+Everything but PNG is compressed in advance (gzip and brotli), so nginx sends the files without compressing on the fly. PNG is already compressed, and gzip or brotli gain only about 1 % on it. Brotli runs at quality 11 up to 256 KB and quality 9 above that: for a terrain mesh of 1.1 MB quality 11 takes 2.5 s (341 KB) and quality 9 0.05 s (421 KB).
 
-**Modellerna i cache.** `cache/models/v<n>/<sökväg i gemener>.glb`, en GLB per modell (inte per display). Texturerna refereras med relativ URI till `cache/textures/v<n>/`. Därför ingår texturstegets version i modellstegets parametrar: byter texturerna version byggs alla GLB om. En WMO blir en nod per grupp och en primitiv per batch; kollisionstrianglar tas inte med. Doodad-set och doodads (modell, transform i glTF-axlar, färg) och WMO:ns ambientfärg ligger i scenens `extras`. En grupp med vätska får en barnnod `liquid` med platta celler och ett enkelt material per typ (vatten, magma, slem), med typen i `extras.liquid`. `MOCV` (inbakat ljus) är inte `COLOR_0`, eftersom ytterdelarnas färger är nollställda och three.js då skulle göra allt svart; den ligger i stället i det egna attributet `_MOCV`.
+**The models in the cache.** `cache/models/v<n>/<path in lower case>.glb`, one GLB per model (not per display). Textures are referenced by relative URI into `cache/textures/v<n>/`. Therefore the texture step's version is part of the model step's parameters: when the textures change version every GLB is rebuilt. A WMO becomes one node per group and one primitive per batch; collision triangles are left out. Doodad sets and doodads (model, transform in glTF axes, colour) and the WMO's ambient colour lie in the scene's `extras`. A group with liquid gets a child node `liquid` with flat cells and a simple material per kind (water, magma, slime), with the kind in `extras.liquid`. `MOCV` (baked light) is not `COLOR_0`, since the exterior groups' colours are zero and three.js would then make everything black; it lies instead in the attribute of our own `_MOCV`.
 
 **Doodads (step 3.4).** Terrain doodads (MDDF, from the tile placements, kept once by `unique_id`) and the doodads of placed WMOs (doodad set 0 and the placement's set, transformed by the WMO) are drawn as one `InstancedMesh` per model part. Light, as the client's static entities (`MapDoodadDef.cpp`, approximated): outside, the sun as on the terrain; inside a WMO, the doodad's MODD colour from the client's fixed interior direction plus half of it as ambient; the work light shows plain texture. All MDX blend modes (alpha test at 0.75, blend, add, add alpha, modulate, modulate 2x). The six materials with a replaceable texture (set per display) are drawn untextured until displays come in 3.5. Distances: `lod.doodad_render_radius` (500) and `lod.doodad_preload_radius` (800).
 
@@ -208,160 +201,161 @@ Allt utom PNG komprimeras i förväg (gzip och brotli), så att nginx skickar fi
 - **A batch's indices count from its range's vertex start** (`gxBatch.vertStart` in the header tables), as the client draws them. *Read from vertex 0 until models v5*, 4 225 of 56 604 batches took the vertices (and uv) of other batches: windows showed the roof's texture and Stormwind's streets and bridges were missing. Read correctly, every batch's triangles have the batch's own material in MOPY (0 mismatches over all WMOs; the earlier note that 3 964 batches differ from MOPY was this error).
 
 
-**MDX i cache.** Varje MDX blir en GLB med en nod per geoset och en primitiv per materiallager. Utbytbara texturer (varelsehud, hår, karaktärshud) får ingen textur i GLB:n utan `extras.replaceable` med sitt id; klienten fyller i dem från uppslagsdatan. Geoset med animerad synlighet markeras `alpha_animated` i nodens `extras`; inget geoset i 0.5.3 är statiskt dolt.
+**MDX in the cache.** Every MDX becomes a GLB with one node per geoset and one primitive per material layer. Replaceable textures (creature skin, hair, character skin) get no texture in the GLB but `extras.replaceable` with their id; the client fills them in from the lookup data. Geosets with animated visibility are marked `alpha_animated` in the node's `extras`; no geoset in 0.5.3 is statically hidden. Nodes, sequences (with frequency and replay, models v18), global sequences, texture animations and particle emitters lie in the scene's `extras`; since models v19 every animation track's keys lie in one float32 accessor of the binary chunk (the scene extras' `tracks`), and a track's extras say where.
 
-**Additiva material.** glTF saknar additiv blandning. MDX har 1 158 additiva lager i 661 modeller (WMO har inga). De skrivs som `alphaMode: BLEND` med `extras.blend` = `add` eller `add_alpha` (och `modulate`/`modulate2x` för de 27 modulerande). Förslag för steg 3: klienten läser `extras.blend` och sätter three.js `AdditiveBlending` (respektive `MultiplyBlending`) och `depthWrite: false`. En vanlig glTF-läsare visar dem som vanlig alfablandning, vilket ser något mörkare ut men aldrig fel placerat.
+**Additive materials.** glTF has no additive blending. MDX has 1 158 additive layers in 661 models (WMOs have none). They are written as `alphaMode: BLEND` with `extras.blend` = `add` or `add_alpha` (and `modulate`/`modulate2x` for the 27 modulating ones). The client reads `extras.blend` and sets three.js `AdditiveBlending` (or `MultiplyBlending`) and `depthWrite: false`. An ordinary glTF reader shows them as plain alpha blending, which looks somewhat darker but never misplaced.
 
-**Uppslagsdatan i cache.** `cache/lookups/v<n>/creature_displays.json` ger för varje varelsedisplay modellens GLB, skalor, de tre hudtexturerna (för utbytbara id 11, 12 och 13) och för humanoider rasdata, den bakade texturen (utbytbart id 1), hårtexturen (id 6) och listan över geoset som ska visas. Basmodellen innehåller alla frisyrer, skägg och klädvarianter som egna geoset; urvalet är en portering av klientens egen logik (`extractor/humanoid.py`), och klienten döljer de geoset som inte står i listan. `gameobject_displays.json` ger GO-displayernas GLB, och `creature_model_data.json` är tabellen som saknas i `alpha_dbc`. Sökvägarna är relativa till `models_dir` och `textures_dir`, som står i filerna. Därför ingår modell- och texturstegens versioner i uppslagsstegets parametrar. Uppslagsägaren i appen läser dessa filer, så resten av koden behöver inte veta varifrån svaret kommer.
+**The lookup data in the cache.** `cache/lookups/v<n>/creature_displays.json` gives for every creature display the model's GLB, scales, the three skin textures (for replaceable ids 11, 12 and 13) and for humanoids race data, the baked texture (replaceable id 1), the hair texture (id 6) and the list of geosets to show. The base model holds every hairstyle, beard and clothing variant as geosets of their own; the selection is a port of the client's own logic (`extractor/humanoid.py`), and the client hides the geosets not in the list. `gameobject_displays.json` gives the GO displays' GLBs, `item_displays.json` the worn items, `emotes.json` what an emote state plays, and `creature_model_data.json` is the table missing from `alpha_dbc`. The paths are relative to `models_dir` and `textures_dir`, given in the files. Therefore the model and texture steps' versions are part of the lookup step's parameters. The lookup owner in the app reads these files, so the rest of the code need not know where an answer comes from.
 
-**Placeringarna i cache.** `cache/placements/v<n>/<karta>/<rad>_<kol>.json` listar tilens WMO- och doodad-placeringar med GLB-sökväg, världsposition och en färdig transform i glTF-axlar; `global.json` har en WMO-kartas enda WMO, placerad med offset 0 i stället för kartans mitt (klientens regel, verifierad mot instansernas spawns). Samma placering kan stå i flera tiles: 3 240 WMO-referenser gäller 2 570 placeringar och 287 201 doodad-referenser 270 840. Alla 17 031 upprepningar har identisk modell och transform, så klienten tar bort dubbletter via `unique_id` för både WMO och doodads.
+**The placements in the cache.** `cache/placements/v<n>/<map>/<row>_<col>.json` lists the tile's WMO and doodad placements with GLB path, world position and a ready transform in glTF axes; `global.json` has a WMO map's single WMO, placed with offset 0 instead of the map's centre (the client's rule, verified against the instances' spawns). The same placement can stand in several tiles: 3 240 WMO references are 2 570 placements and 287 201 doodad references 270 840. All 17 031 repetitions have an identical model and transform, so the client drops duplicates by `unique_id` for both WMOs and doodads.
 
-**WMO-minimaps i cache.** `cache/wmo_minimaps/v1/<wmo-sökväg>/<grupp>.png` är en bild per WMO-grupp, ihopsatt av klientens tiles, och `index.json` anger per WMO (nyckel: modellens GLB-sökväg) gruppernas bilder och gränsboxar. Pixel (kolumn, rad) motsvarar WMO-lokalt x = min x + kolumn/2, y = min y + (höjd − rad)/2; klienten placerar bilden med WMO:ns placering, som GLB:n. Visas när kameran är inne i en byggnad, eller som karta för RazorfenDowns.
+**WMO minimaps in the cache.** `cache/wmo_minimaps/v1/<wmo path>/<group>.png` is one image per WMO group, put together from the client's tiles, and `index.json` gives per WMO (key: the model's GLB path) the groups' images and bounding boxes. Pixel (column, row) corresponds to WMO-local x = min x + column/2, y = min y + (height − row)/2; the client places the image with the WMO's placement, as the GLB. Shown when the camera is inside a building, or as the map for RazorfenDowns.
 
-**Terräng på långt håll i cache.** `cache/wdl/v1/<karta>/<rad>_<kol>.glb` är en grov mesh per tile i glTF-axlar. Noden är förflyttad till tilens origo, precis som terrängen. Ytan och kjolarna är en enda dubbelsidig primitiv, texturerad med tilens minimap-bild (`cache/minimap/v<n>/<karta>/6/<kol>_<rad>.png`, relativ URI). `tiles.json` anger kjolarnas djup och om minimap-bilden finns; 72 tiles saknar den och är grå. Minimap- och terrängstegens versioner ingår i stegets parametrar.
+**Far terrain in the cache.** `cache/wdl/v1/<map>/<row>_<col>.glb` is a coarse mesh per tile in glTF axes. The node is moved to the tile's origin, exactly like the terrain. The surface and the skirts are one double-sided primitive, textured with the tile's minimap image (`cache/minimap/v<n>/<map>/6/<col>_<row>.png`, relative URI). `tiles.json` gives the skirts' depth and whether the minimap image exists; 72 tiles lack it and are grey. The minimap and terrain steps' versions are part of the step's parameters.
 
-**Dataproblem i cache.** Steget `issues` läser varje WDT i klienten och skriver `cache/issues/v1/issues.json`: WMO som ingen karta placerar (`wmo_never_placed`) och terrängchunkar med hål som ingen placerad WMO täcker (`terrain_hole_without_building`). Sidans datalogg (`web/issues/data_issues.js`) lägger in dem under samma namn.
+**Data problems in the cache.** The `issues` step reads every WDT in the client and writes `cache/issues/v1/issues.json`: WMOs no map places (`wmo_never_placed`) and terrain chunks with holes no placed WMO covers (`terrain_hole_without_building`). The page's data log (`web/issues/data_issues.js`) adds them under the same names.
 
-**Ljus och dimma i cache.** `cache/lights/v1/<karta>.json` innehåller det globala ljuset och områdesljusen, med världsposition, radie och avtoningsavstånd i yards, och för var och en de fyra varianterna (normalt, storm, under vatten, storm under vatten): 18 färgspår, dimslut, dimstart och himmelsvärden över dygnet. Klienten utvärderar spåren för vald tid på dygnet med klientens regler (`libs/lit/lit.py` visar dem) och lägger områdesljusen ovanpå det globala efter avstånd. En karta utan ljus får vitt ljus och ingen dimma.
+**Light and fog in the cache.** `cache/lights/v1/<map>.json` holds the global light and the area lights, with world position, radius and falloff distance in yards, and for each of them the four variants (normal, storm, under water, storm under water): 18 colour tracks, fog end, fog start and sky values over the day. The client evaluates the tracks for the chosen time of day by the client's rules (`libs/lit/lit.py` shows them) and lays the area lights on top of the global one by distance. A map without lights gets white light and no fog.
 
-Förslag för steg 3: en live-inställning för tid på dygnet (standard middag) och en för att stänga av dimman i arbetsläge, på samma sätt som arbetsljuset för WMO-interiörer.
+Done in step 3: a live setting for the time of day (default noon) and one that turns the fog off in work mode, like the work light for WMO interiors.
 
-**Vätskan i cache.** `cache/liquid/v1/<karta>/<rad>_<kol>.liquid` har ett ytnät per vätsketyp: två trianglar per cell som ritas, över cellens fyra hörnhöjder, i samma tile-lokala koordinater som terrängen. Klienten färgar ytorna efter typ, utan flöde eller vågor. Tiles utan vätska får ingen fil, och `<karta>/tiles.json` listar de som har.
+**The liquid in the cache.** `cache/liquid/v<n>/<map>/<row>_<col>.liquid` has one surface mesh per liquid kind: two triangles per drawn cell, over the cell's four corner heights, in the same tile-local coordinates as the terrain. Tiles without liquid get no file, and `<map>/tiles.json` lists those that have one.
 
-**Terrängen i cache.** `cache/terrain/v1/` innehåller `layout.bin` (texturkoordinater och atlaskoordinater, samma för alla tiles), `maps.json` och per karta `tiles.json` samt fem filer per tile: `.mesh`, `.json`, `.alpha.png`, `.shadow.png` och `.height`. Formaten beskrivs i `libs/terrain/`. Appen läser `.height` för markhöjden, med samma triangelindelning som den ritade terrängen. Tile-JSON:en anger texturerna som sökvägar under texturstegets katalog, så terrängsteget beror inte på texturstegets version.
+**The terrain in the cache.** `cache/terrain/v<n>/` holds `layout.bin` (texture and atlas coordinates, the same for every tile), `maps.json` and per map `tiles.json`, plus five files per tile: `.mesh`, `.json`, `.alpha.png`, `.shadow.png` and `.height`. The formats are described in `libs/terrain/`. The app reads `.height` for the ground height, with the same triangulation as the drawn terrain. The tile JSON gives the textures as paths under the texture step's directory, so the terrain step does not depend on the texture step's version.
 
-Varje steg skriver under `cache/<steg>/v<stegversion>/`, till exempel `cache/textures/v1/creature/kobold/koboldskinnormal.png` med sökvägen i gemener och `/`. Det finns ingen hash per fil. När ett stegs utdata ändras höjs stegversionen, och då byts sökvägen, så webbläsaren kan cacha filerna för alltid. `manifest.json` (no-cache) anger varje stegs version och sökväg och listar källfiler som hoppats över.
+Every step writes under `cache/<step>/v<step version>/`, for example `cache/textures/v1/creature/kobold/koboldskinnormal.png` with the path in lower case and `/`. There is no hash per file. When a step's output changes its version is raised, and then the path changes, so the browser can cache the files forever. `manifest.json` (no-cache) gives every step's version and path and lists source files that were skipped.
 
-**Uppslag.** Appen har en enda ägare för alla uppslag (displayId → modell, modell → sökväg osv.). Den läser från `alpha_dbc` där tabellen finns och från extractorns JSON för resten. Ingen annan kod vet varifrån svaret kommer.
+**Lookups.** The app has a single owner for all lookups (display id → model, model → path and so on). It reads the extractor's JSON (the lookup files), since the files already join the tables with the model and texture paths. No other code knows where an answer comes from.
 
-Spawns förextraheras **inte**, eftersom de ändras. De hämtas per tile-område via Flask: frågan använder alpha-cores index på karta och filtrerar x/y utan index (se Beslut).
+Spawns are **not** pre-extracted, since they change. They are fetched per tile area through Flask: the query uses alpha-core's index on the map and filters x/y without an index (see Decisions).
 
-Extractorn är inkrementell. Varje steg gör bara om filer vars källarkiv, stegversion eller parametrar har ändrats, till exempel PNG-nivån. Antalet processer och PNG-nivån är inställningar (`extract.workers`, `extract.png_compress_level`) som gäller från nästa körning.
+The extractor is incremental. Every step redoes only files whose source archive, step version or parameters changed, for example the PNG level. The number of processes and the PNG level are settings (`extract.workers`, `extract.png_compress_level`) that apply from the next run.
 
-## Streaming i 3D-världen
+## Streaming in the 3D world
 
-Klienten startar i Goldshire med Dashboard-exemplets standardinställningar och laddar det som är framför kameran först. Terräng, byggnader, doodads och spawns följer samma prioritering.
+The client starts in Goldshire with the Dashboard example's default settings and loads what is in front of the camera first. Terrain, buildings, doodads and spawns follow the same priorities.
 
-Tre zoner runt kameran:
+Three zones around the camera:
 
-| Zon | Innehåll | Tillstånd |
+| Zone | Contents | State |
 | --- | --- | --- |
-| 1. Ritbuffer | Det som syns i kamerans synfält inom ritavståndet | Laddat och ritas |
-| 2. Förladdningsring | En cirkel runt kameran ut till förladdningsradien | Laddat, ritas inte |
-| 3. Utkastningsradie | Allt utanför en radie som är större än förladdningsradien | Släpps från minnet |
+| 1. Draw buffer | What the camera sees within the draw distance | Loaded and drawn |
+| 2. Preload ring | A circle around the camera out to the preload radius | Loaded, not drawn |
+| 3. Eviction radius | Everything outside a radius larger than the preload radius | Released from memory |
 
-Utkastningsradien är större än förladdningsradien (hysteres), så att tiles inte laddas och släpps om och om igen när kameran står på en gräns.
+The eviction radius is larger than the preload radius (hysteresis), so tiles are not loaded and released again and again while the camera stands on a border.
 
-**Terräng på långt håll (WDL).** Bortom förladdningsradien ritas en grov tile från `cache/wdl/` i stället för den fina terrängen. Den är 17 × 17 + 16 × 16 punkter (cirka 28 KB) mot 37 120 punkter (cirka 1,1 MB), och texturen är tilens minimap-bild.
+**Far terrain (WDL).** Beyond the preload radius a coarse tile from `cache/wdl/` is drawn instead of the fine terrain. It has 17 × 17 + 16 × 16 points (about 28 KB) against 37 120 points (about 1.1 MB), and its texture is the tile's minimap image.
 
-| Zon | Fin terräng | WDL-tile |
+| Zone | Fine terrain | WDL tile |
 | --- | --- | --- |
-| Ritbufferten | Ritas | Ritas inte |
-| Förladdningsringen | Laddad, ritas inte | Kan finnas kvar från tidigare och tas bort |
-| Bortom förladdningsradien | Ritas inte | Ritas inom ritavståndet för WDL (eget, större värde) |
+| The draw buffer | Drawn | Not drawn |
+| The preload ring | Loaded, not drawn | May remain from before and is removed |
+| Beyond the preload radius | Not drawn | Drawn within the WDL draw distance (its own, larger value) |
 
-- **Övergång:** när en fin tile är laddad ersätter den WDL-tilen på samma plats. Kjolarna längs WDL-tilens kanter (djup per tile, minst 10 yards) döljer sprickan mot den fina grannen.
-- **Minne och laddning:** WDL-tiles är så små att alla tiles inom WDL-avståndet kan hållas laddade. Hela Azeroth är cirka 685 · 28 KB ≈ 19 MB okomprimerat.
-- **Inställningar:** WDL:s ritavstånd blir en live-inställning i steg 3.
+- **Transition:** once a fine tile is loaded it replaces the WDL tile in the same place. The skirts along the WDL tile's edges (depth per tile, at least 10 yards) hide the crack against the fine neighbour.
+- **Memory and loading:** WDL tiles are so small that every tile within the WDL distance can be kept loaded. All of Azeroth is about 685 · 28 KB ≈ 19 MB uncompressed.
+- **Settings:** the WDL draw distance is a live setting.
 
-Laddkön sorteras efter avstånd viktat med vinkeln mot kamerans riktning: nära och framför först, nära och bakom sedan, långt bort sist. Kön räknas om när kameran flyttats eller vridits mer än en tröskel, inte varje bildruta. Antalet samtidiga hämtningar är begränsat.
+The load queue is sorted by distance weighted by the angle to the camera's direction: near and in front first, near and behind next, far away last. The queue is recomputed when the camera has moved or turned more than a threshold, not every frame. The number of simultaneous fetches is limited.
 
-Radier, trösklar och antal samtidiga hämtningar är inställningar i databasen och kan ändras live.
+Radii, thresholds and the number of simultaneous fetches are settings in the database and can be changed live. The streamers share one time budget per frame for adding loaded objects (`streaming.attach_budget_ms`, step 3.6), and when the page opens the area around the camera is loaded behind a progress bar (`streaming.start_preload`).
 
-### Standardinställningar från Dashboard-exemplet
+### Default settings from the Dashboard example
 
-Följande värden hämtas från Dashboard-exemplet i PyPandariaEmu och blir startvärden i inställningsdatabasen. Alla kan ändras live.
+The following values come from the Dashboard example in PyPandariaEmu and became the starting values in the settings database. All can be changed live.
 
-- Kamerans hastighet
-- LOD-nivåer och avstånd
-- Dimmans avstånd
-- Spawnavstånd: hur långt bort saker laddas in
-- Visningssätt för spawns: markör eller modell med textur
-- Vad som laddas: GO, NPC och doodads, var för sig eller samtidigt
+- The camera's speed
+- LOD levels and distances
+- The fog's distance
+- Spawn distances: how far away things are loaded
+- How spawns are shown: a marker or a textured model
+- What is loaded: GOs, NPCs and doodads, each on its own or together
 
 ## Minimap
 
-Minimappen är till för orientering och byggs som en tilepyramid, likt Google Maps.
+The minimap is for orientation and is built as a tile pyramid, like Google Maps.
 
-Nivåerna numreras som Leaflets zoom:
+The levels are numbered as Leaflet's zoom:
 
-- **Zoom 6:** originaltiles, en per ADT-tile (256 px för 533,33 yards), sparade som PNG.
-- **Zoom 5 till 0:** fyra tiles slås ihop och halveras till en (2×2-medelvärde), tills zoom 0 rymmer hela kartan på 64×64 tiles i en enda tile. Där en del saknas är tilen genomskinlig.
-- **Sökväg:** `cache/minimap/v1/<karta>/<z>/<x>_<y>.png`, där x är kolumnen (österut) och y raden (söderut). `maps.json` anger koordinatöversättningen och varje kartas tiles.
-- **Visning:** Leaflet 1.9.4 med `CRS.Simple`, så inget eget kartsystem behöver skrivas. Tilesen hämtas och avkodas av samma Web Workers som terrängen och ritas på canvas (ett eget `GridLayer`); bara tiles som minimap-steget skrivit begärs, så inga 404.
-- **Koordinater:** samma världskoordinater som 3D-vyn, så att ett klick på kartan kan flytta 3D-kameran (eller tvärtom) när UI:t bestäms.
+- **Zoom 6:** the original tiles, one per ADT tile (256 px for 533.33 yards), stored as PNG.
+- **Zoom 5 to 0:** four tiles are merged and halved into one (a 2×2 mean), until zoom 0 holds the whole map of 64×64 tiles in a single tile. Where a part is missing the tile is transparent.
+- **Path:** `cache/minimap/v1/<map>/<z>/<x>_<y>.png`, where x is the column (east) and y the row (south). `maps.json` gives the coordinate translation and every map's tiles.
+- **Display:** Leaflet 1.9.4 with `CRS.Simple`, so no map system of our own had to be written. The tiles are fetched and decoded by the same Web Workers as the terrain and drawn on a canvas (a `GridLayer` of our own); only tiles the minimap step wrote are requested, so there are no 404s.
+- **Coordinates:** the same world coordinates as the 3D view, so a click on the map can move the 3D camera (or the other way round) once the UI is decided.
 
-Samma tiles kan återanvändas som marktextur för avlägsen terräng i 3D-vyn, vilket ger en billig LOD.
+The same tiles are reused as the ground texture of far terrain in the 3D view, which gives a cheap LOD.
 
-Minimap-tilesen i 0.5.3-klienten måste extraheras och sättas ihop till en sammanhängande karta innan pyramiden byggs. Det görs i extractorns minimap-steg (`extractor/steps/minimap.py`). Där läser `libs/minimap/translate.py` `md5translate.txt`. Pyramiden byggs för de 8 kartor som har minimap-tiles och terräng. Instansernas WMO-minimaps (`dir: wmo\...`) är inte med än.
+The minimap tiles in the 0.5.3 client must be extracted and put together into one map before the pyramid is built. That is done in the extractor's minimap step (`extractor/steps/minimap.py`), where `libs/minimap/translate.py` reads `md5translate.txt`. The pyramid is built for the 8 maps that have minimap tiles and terrain. The instances' WMO minimaps (`dir: wmo\...`) are not included yet.
 
-### Placering i gränssnittet
+### Placement in the interface
 
-- **Normalläge:** en liten kvadratisk minimap i övre högra hörnet, minimalistisk, likt spelets men kvadratisk. Den följer kameran och visar kamerans position och riktning.
+- **Normal mode:** a small square minimap in the upper right corner, minimalist, like the game's but square. It follows the camera and shows the camera's position and direction.
 - **Full screen:** `m` switches between the small minimap and the full-screen map; `m` again (or `Esc`) goes back. `M` (Shift+m) hides and shows the small minimap; the full-screen map still opens while it is hidden. The keys are compared case-sensitively.
-- Båda lägena använder samma tilepyramid; den lilla kartan visar en närmare zoomnivå, fullbild tillåter fri zoom och panorering.
-- Storlek, zoomnivå och snabbtangent är inställningar i databasen (`minimap.size_px`, `minimap.zoom`, `minimap.toggle_key`, `minimap.hide_key`), liksom fullbildens startzoom (`minimap.full_zoom`). Alla är live.
-- Kartor utan minimap-tiles (instanserna) visar ingen minimap.
+- Both modes use the same tile pyramid; the small map shows a closer zoom level, full screen allows free zoom and panning.
+- Size, zoom level and keys are settings in the database (`minimap.size_px`, `minimap.zoom`, `minimap.toggle_key`, `minimap.hide_key`), as is the full screen's starting zoom (`minimap.full_zoom`). All are live.
+- Maps without minimap tiles (the instances) show no minimap.
 
-## Databaser, inställningar och uppstart
+## Databases, settings and start-up
 
-### Databaser
+### Databases
 
-| Databas | Ägare | Editorns åtkomst |
+| Database | Owner | The editor's access |
 | --- | --- | --- |
-| alpha-cores världsdatabas | alpha-core | Läs; skriv endast via spawn-ägarna |
-| alpha-cores DBC-databas (om den finns) | alpha-core | Endast läs |
-| AlphaMapsEdit-inställningar | AlphaMapsEdit | Läs och skriv via `settings/` |
+| alpha-core's world database | alpha-core | Read; write only through the spawn owners |
+| alpha-core's DBC database (if present) | alpha-core | Read only |
+| AlphaMapsEdit settings | AlphaMapsEdit | Read and write through `settings/` |
 
-### Inställningar
+### Settings
 
-- `.env` innehåller bara det som måste finnas innan databasen nås: DB-värd, port, användare, lösenord, databasnamn och sökväg till speldatan.
-- Allt annat ligger i inställningsdatabasen. Varje inställning har en kolumn som anger om den kan ändras live eller kräver omstart.
-- När en live-inställning ändras skickar Flask en händelse via Server-Sent Events (”settings changed, version N”). Klienten hämtar om och tillämpar utan sidomladdning.
+- `.env` holds only what must exist before the database is reached: DB host, port, user, password, database name and the path to the game data.
+- Everything else lies in the settings database. Every setting has a column that says whether it can change live or needs a restart.
+- When a live setting changes, Flask sends an event over Server-Sent Events ("settings changed, version N"). The client fetches again and applies the change without reloading the page.
 
-### Uppstart
+### Start-up
 
-1. Läs `.env`.
-2. Kontrollera anslutning till MariaDB.
-3. Saknas inställningsdatabasen: skapa den och kör SQL-filerna i `sql/settings/` i nummerordning.
-4. Finns den: kör bara de filer som är nyare än versionen i `schema_version`.
-5. Kontrollera alpha-cores databaser. Saknas de startar editorn ändå, i läget ”väntar på alpha-core” med tydlig status, och kopplar upp sig när de finns. Editorn skapar inte alpha-cores databaser.
-6. Kontrollera att `cache/` är färdigextraherad; annars visas status och `make extract` föreslås.
+1. Read `.env`.
+2. Check the connection to MariaDB.
+3. If the settings database is missing: create it and run the SQL files in `sql/settings/` in number order.
+4. If it exists: run only the files newer than the version in `schema_version`.
+5. Check alpha-core's databases. If they are missing the editor starts anyway, in the mode "waiting for alpha-core" with a clear status, and connects once they exist. The editor does not create alpha-core's databases.
+6. Check that `cache/` is fully extracted; otherwise the status says so and suggests `make extract`.
+7. With `cache.warm_on_start` on, read `cache/` once in the background so it is in the OS page cache (step 3.6).
 
-### Ändringslogg
+### Change log
 
-Varje ändring som en spawn-ägare gör loggas även i editorns egen databas. Loggen kan exporteras som en SQL-patch. Det skyddar arbetet om alpha-cores egna DB-uppdateringar skriver över tabellerna, och gör ändringar delbara. alpha-core läser spawns vid uppstart, så ändringar syns i spelet först efter omstart eller omladdning av emulatorn.
+Every change a spawn owner makes is also logged in the editor's own database. The log can be exported as an SQL patch. That protects the work if alpha-core's own database updates overwrite the tables, and makes changes shareable. alpha-core reads spawns at start-up, so changes show in the game only after a restart or a reload of the emulator.
 
-## Faser
+## Phases
 
-Varje delsteg ska ge något som går att köra och se.
+Every substep must give something that can be run and seen.
 
-1. **Steg 1 – Miljön**
-   1. Katalogstruktur, Makefile, docker-compose (nginx, app, extractor) efter mönster från `pandaria_548_docker`.
-   2. `database/`-modul, uppstartskontroller och migreringar för inställningsdatabasen.
-   3. Inställningsägaren med SSE och en tom sida som visar status för databaser och cache.
-2. **Steg 2 – Format och extractor**
-   1. Undersök 0.5.3-klientens filer och alpha-cores databaser (finns `alpha_dbc`?).
-   2. `libs/mpq` och `libs/dbc`, med tester mot riktiga filer.
-   3. `libs/blp` och extractorsteget för texturer till PNG.
-   4. `libs/wdt` och terrängsteget till binära buffrar och höjdkartor (klart).
-   5. Minimap-pyramiden (klart).
-   5b. Vätska (`MCLQ` i varje MCNK): först platta ytor per typ (hav, flod, magma), inga effekter (klart).
-   6. Modeller, i fyra delar med stopp efter varje:
-      - 6a. `libs/gltf`: GLB-skrivare, validerad med glTF-Validator (`make validate-gltf`) (klart).
-      - 6b. `libs/wmo` (v14): geometri, material, grupper och doodad-set (`MODD`/`MODS`) (klart).
-      - 6c. `libs/mdx`: statisk geometri i viloposen (`GEOS`, `MTLS`, `TEXS`). Alla chunkar läses generiskt så att `BONE`, `SEQS` och `PIVT` kan tolkas senare utan omskrivning (klart).
-      - 6d. WMO-minimaps från klientens tiles för alla 181 WMO som har några: RazorfenDowns och byggnaderna i världen (klart). De tio instanser som saknar tiles: se Framtida steg.
-      - 6e. WMO-vätska (`MLIQ`, 135 grupper, t.ex. Stormwinds kanaler) med samma enkla platta ytor och typer som 2.5b (klart).
+1. **Step 1: the environment**
+   1. Directory structure, Makefile, docker-compose (nginx, app, extractor) after the pattern of `pandaria_548_docker`.
+   2. The `database/` module, start-up checks and migrations of the settings database.
+   3. The settings owner with SSE and an empty page that shows the status of the databases and the cache.
+2. **Step 2: formats and the extractor**
+   1. Survey the 0.5.3 client's files and alpha-core's databases (does `alpha_dbc` exist?).
+   2. `libs/mpq` and `libs/dbc`, with tests against real files.
+   3. `libs/blp` and the extractor step for textures to PNG.
+   4. `libs/wdt` and the terrain step to binary buffers and height maps (done).
+   5. The minimap pyramid (done).
+   5b. Liquid (`MCLQ` in every MCNK): first flat surfaces per kind (ocean, river, magma), no effects (done).
+   6. Models, in four parts with a stop after each:
+      - 6a. `libs/gltf`: the GLB writer, validated with glTF-Validator (`make validate-gltf`) (done).
+      - 6b. `libs/wmo` (v14): geometry, materials, groups and doodad sets (`MODD`/`MODS`) (done).
+      - 6c. `libs/mdx`: static geometry in the rest pose (`GEOS`, `MTLS`, `TEXS`). Every chunk is read generically so that `BONE`, `SEQS` and `PIVT` could be read later without a rewrite (done).
+      - 6d. WMO minimaps from the client's tiles for all 181 WMOs that have some: RazorfenDowns and the buildings in the world (done). The ten instances without tiles: see Future steps.
+      - 6e. WMO liquid (`MLIQ`, 135 groups, e.g. Stormwind's canals) with the same simple flat surfaces and kinds as 2.5b (done).
 
-      En GLB per modell, inte per display. Texturbyten per display (`CreatureDisplayInfo` och bakade NPC-texturer) görs i klienten i steg 3 med hjälp av uppslagsdatan (displayId → modell och texturer).
-   7. `libs/wdl` och terräng på långt håll från WDL (`MAOF`/`MARE`) (klart).
-   8. `lights.lit` per karta till dimma och ljus (0.5.3 har ingen `Light.dbc`) (klart).
+      One GLB per model, not per display. Texture swaps per display (`CreatureDisplayInfo` and baked NPC textures) are done in the client in step 3 with the lookup data (display id → model and textures).
+   7. `libs/wdl` and far terrain from the WDL (`MAOF`/`MARE`) (done).
+   8. `lights.lit` per map to fog and light (0.5.3 has no `Light.dbc`) (done).
 
-   Hela steg 2 blir klart innan steg 3 påbörjas.
-3. **Steg 3 – 3D-världen**
-   1. Terräng (fin och WDL), vätska, kamera och streaming med buffringsringarna i Goldshire; terrängshader med lager, alfakartor och skugga; ljus och dimma från `lights.lit` (klart).
-   2. Liten kvadratisk minimap uppe till höger; `M` växlar till fullbild, `Esc` tillbaka (klart).
+   All of step 2 is done before step 3 starts.
+3. **Step 3: the 3D world** (complete, 2026-11-14)
+   1. Terrain (fine and WDL), liquid, camera and streaming with the buffer rings in Goldshire; the terrain shader with layers, alpha maps and shadow; light and fog from `lights.lit` (done).
+   2. A small square minimap in the upper right; `M` switches to full screen, `Esc` back (done).
    3. WMO buildings with liquid, light maps for interiors (as the client) and the work light (done).
    4. MDX doodads (trees, fences, rocks, WMO furniture), instanced per model, duplicates removed via `unique_id` (done).
    5. NPCs and GOs from the database as a model or a marker (done). Humanoid NPCs are drawn as their race and sex base model with their baked texture, hair and geosets; helmets, shoulder pads and the weapons the server gives them are item models at the model's attachment points, in the bind pose. Animations come later.
@@ -376,7 +370,7 @@ Varje delsteg ska ge något som går att köra och se.
         - alpha-core's own `.tel` differs: it takes only the first word, matches it anywhere in a name and picks the closest of those.
       - **`.time`** (added during 3.7), the behaviour of PyPandariaEmu's `.set time HH:MM | noon | midnight | sunrise | sunset` (its command, not its code) as a command of its own: `.time 20:30`, `.time 6` (a whole hour) and PPE's four presets (12:00, 00:00, 06:00, 18:00); hours 0-23, minutes 00-59, otherwise the usage line. `.time` alone says the current time and whether it is the default. `.time reset` (or `.time default`) goes back to `render.time_of_day`; PPE has no such command (its override lasts until the server restarts). It changes this page's view only (`WorldView.timeOverride`), never the stored setting, and light, fog, sky and water colours follow in the next frame. Unlike PPE's server clock the time then stands still: all motion waits for the play key. `web/commands/time_commands.js`.
       - **Teleport** (`WorldView.teleport`): the camera goes `camera.teleport_height` (2) yards above the place. Another map: the old map's tiles, buildings, doodads, spawns, markers and minimap are released (each streamer's `dispose()`), the new map is built and loaded, the minimap switched; the renderer, texture pool, loaders and RAM tier, model and terrain textures and warmed programs stay. Instances work, including those that are only a global WMO (Wailing Caverns, the Stormwind Jail). The page address is updated after every teleport (`web/camera/address.js`).
- Goal: flight p99 under 16.6 ms and worst frame under 33 ms, measured in Chromium and Waterfox.
+   6. Performance pass (done). Goal: flight p99 under 16.6 ms and worst frame under 33 ms, measured in Chromium and Waterfox.
       - A RAM tier between the GPU and the network (done): decoded worker results (terrain and far tiles, model buffers, texture mip chains) stay in the tab's memory after first use, least recently used first out, within `streaming.ram_budget_mb` (0 = automatic: 32 GB in Firefox-based browsers, 8 GB in Chromium); identical requests in flight share one answer (`web/workers/ram_tier.js`, in the loader pool). Measured per-tab limits, one tab allocating 256 MB buffers until it failed: Chromium 157 about 16 GB (the renderer's limit), Waterfox 6.6 more than the 48 GB tried; the default is half of Chromium's. Flying the benchmark route to Stormwind and back with a 700 MB GPU budget (so that much was released): every request on the way back came from RAM (921 MB held), p99 6.7 → 3.9 ms in Chromium and 21.3 → 14.3 ms in Waterfox, worst frame 28.7 → 17.7 ms in Chromium.
       - GPU-ready DXT textures (done): a new extractor step, `gpu_textures`, writes a KTX2 file beside every texture PNG (`cache/gpu_textures/v1/<path>.ktx2`, `libs/ktx2`, `libs/blp/levels.py`). DXT textures keep the BLP's own blocks and mip levels (8 412 BC1, 1 118 BC1A with 1-bit alpha, 2 645 BC2; 0.5.3 has no DXT5); palette textures (9 367) become RGBA8 from the BLP's own levels. The worker hands the levels over as they are (no image decode, no mip generation), and the texture pool writes them with `compressedTexSubImage3D` into pages per format, width x height (half of the textures are not square), level count and wrap; a class's first page holds a quarter of a page's layers and the second half. Model textures use it whenever the browser has `WEBGL_compressed_texture_s3tc`, otherwise (or when a KTX2 file is missing) the PNG path. The models step's GLBs are unchanged: the PNG URL maps to the KTX2 URL. PNG stays for the minimap, debugging and terrain textures (the terrain texture array is still RGBA; a later step). Firefox-based browsers write at most `streaming.texture_upload_mb_firefox` (1) MB of texture data per frame, Chromium `streaming.texture_upload_mb` (4). Goldshire and Stormwind: the pool allocates 729 MB, of which 379 MB in use (was 986 MB allocated with the PNG path); GPU memory in use at the start 566 MB (was 728). Waterfox, 3 flights: median 3.4-3.5 ms, p99 19.2-20.6 ms, worst 30-33.5 ms (before: 3.8, 21-22, 31-39 ms); the frames over 16 ms are now nearly all deep in Stormwind, where the draw calls are the limit.
       - Order of the rest (decided 2026-11-14): 1 binary animation tracks, 2 merging per material, 3 preload with a progress bar, 4 optional page-cache warming; goal in Waterfox with animations off, and Stormwind measured with play on; a report after each.
@@ -422,7 +416,7 @@ Varje delsteg ska ge något som går att köra och se.
          - Duskwood spider web, `#x=-10275.6&y=519.3&z=42.5&facing=4.46&pitch=0.06`: fixed before 3.6. The web (geoset 2 of `duskwoodtreecanopy02`, alpha blend, double-sided) drew as a solid sheet in Firefox-based browsers because the worker's decode lost the texture's alpha there (see Supported browsers); the lantern-glow rectangles had the same cause. Lock-axis billboards were not involved.
 
    **Defaults for look and motion (decided after 3.5).** The look is always as in the game by default: the client's real liquid textures, fire and smoke as particles, everything drawn. Motion is off by default: "animation" means all motion (NPC and GO animations, NPC movement, liquid texture animation and scrolling, texture animations, particle motion), and a still frame is shown until the play key starts it. Playing a single object comes with the selection and editing step.
-   Uppgifter när steg 3 är klart:
+   Tasks when step 3 is done:
    - The stats box (`render.stats_box`) defaults to off (done early, after 3.5, migration 011); `render.stats_toggle_key` (I) shows and hides it on the page, and it shows the camera position as a link fragment (`#x=...&pitch=...`).
 
    8. NPC movement (step 3.8, decided 2026-11-14 after the movement report; before the rest of 3.6):
@@ -442,20 +436,20 @@ Fast and without stalls always comes before low memory use:
 - New objects reach the GPU a slice per frame before they are shown (`web/renderer/gpu_uploader.js`), and decoding, merging and mip chains are made in the Web Workers.
 - Measure frame time and the longest frame while moving, not only standing still (the flight in `bench.sh`).
 
-### Prestanda i steg 3
+### Performance in step 3
 
-Samma mätning efter varje delsteg, så att det syns vad byggnader, doodads och NPC kostar. Headless Chromium på värddatorn (AMD RX 580 via ANGLE/Vulkan), 1600 × 900, `render.fps_cap = 0`, utan vsync och bildtak, efter 15 sekunder när laddkön är tom. Bildtid är tiden mellan bildrutor, CPU är tiden i frame-loopen, GPU är `EXT_disjoint_timer_query_webgl2` runt renderingen. Vyerna: *start* är `world.start_*` i Goldshire, *mark* är `/#x=-9520&y=60&z=90&facing=0.6&pitch=-0.18`; var och en med dimma och i arbetsläge (utan dimma, WDL ut till 3 000 yards).
+The same measurement after every substep, so it shows what buildings, doodads and NPCs cost. Headless Chromium on the host (AMD RX 580 through ANGLE/Vulkan), 1600 × 900, `render.fps_cap = 0`, without vsync and frame cap, after 15 seconds when the load queue is empty. Frame time is the time between frames, CPU the time in the frame loop, GPU `EXT_disjoint_timer_query_webgl2` around the rendering. The views: *start* is `world.start_*` in Goldshire, *mark* is `/#x=-9520&y=60&z=90&facing=0.6&pitch=-0.18`; each with fog and in work mode (without fog, WDL out to 3 000 yards).
 
-| Delsteg | Vy | Bildtid | CPU | GPU | Ritanrop | Trianglar | GPU-minne |
+| Substep | View | Frame time | CPU | GPU | Draw calls | Triangles | GPU memory |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 3.1 | start, dimma | 0,72 ms (1 391 fps) | 0,62 ms | 0,51 ms | 12 | 278 766 | 109 MB |
-| 3.1 | start, arbetsläge | 0,87 ms (1 147 fps) | 0,80 ms | 0,64 ms | 43 | 314 478 | 109 MB |
-| 3.1 | mark, dimma | 0,87 ms (1 150 fps) | 0,73 ms | 0,64 ms | 14 | 408 024 | 108 MB |
-| 3.1 | mark, arbetsläge | 1,05 ms (956 fps) | 0,95 ms | 0,80 ms | 48 | 447 152 | 108 MB |
-| 3.2 | start, dimma | 0,71 ms (1 404 fps) | 0,56 ms | 0,50 ms | 12 | 278 766 | 109 MB |
-| 3.2 | start, arbetsläge | 0,83 ms (1 202 fps) | 0,75 ms | 0,61 ms | 43 | 314 478 | 109 MB |
-| 3.2 | mark, dimma | 0,87 ms (1 153 fps) | 0,71 ms | 0,64 ms | 14 | 408 024 | 108 MB |
-| 3.2 | mark, arbetsläge | 1,06 ms (944 fps) | 0,95 ms | 0,81 ms | 48 | 447 152 | 108 MB |
+| 3.1 | start, fog | 0.72 ms (1 391 fps) | 0.62 ms | 0.51 ms | 12 | 278 766 | 109 MB |
+| 3.1 | start, work mode | 0.87 ms (1 147 fps) | 0.80 ms | 0.64 ms | 43 | 314 478 | 109 MB |
+| 3.1 | mark, fog | 0.87 ms (1 150 fps) | 0.73 ms | 0.64 ms | 14 | 408 024 | 108 MB |
+| 3.1 | mark, work mode | 1.05 ms (956 fps) | 0.95 ms | 0.80 ms | 48 | 447 152 | 108 MB |
+| 3.2 | start, fog | 0.71 ms (1 404 fps) | 0.56 ms | 0.50 ms | 12 | 278 766 | 109 MB |
+| 3.2 | start, work mode | 0.83 ms (1 202 fps) | 0.75 ms | 0.61 ms | 43 | 314 478 | 109 MB |
+| 3.2 | mark, fog | 0.87 ms (1 153 fps) | 0.71 ms | 0.64 ms | 14 | 408 024 | 108 MB |
+| 3.2 | mark, work mode | 1.06 ms (944 fps) | 0.95 ms | 0.81 ms | 48 | 447 152 | 108 MB |
 | 3.3 | start, fog | 0.76 ms (1 312 fps) | 0.69 ms | 0.54 ms | 96 | 298 439 | 518 MB |
 | 3.3 | start, work mode | 1.21 ms (823 fps) | 1.12 ms | 0.84 ms | 458 | 387 158 | 518 MB |
 | 3.3 | ground, fog | 0.94 ms (1 071 fps) | 0.85 ms | 0.70 ms | 147 | 428 185 | 523 MB |
@@ -520,7 +514,7 @@ From 3.3 on, a flight is measured too (`bench.sh`): the camera flies 2.1 km in a
 
 The GPU memory column now includes model textures (300 MB with Stormwind) and the terrain texture array allocated once for every terrain texture (128 MB).
 
-Minimappen (3.2) ritas av webbläsaren utanför WebGL och syns därför inte i GPU-tiden; bildtiden visar att den inte kostar något mätbart.
+The minimap (3.2) is drawn by the browser outside WebGL and so does not show in the GPU time; the frame time shows it costs nothing measurable.
 
 ## Deviations from the client
 
@@ -551,24 +545,24 @@ Every rule the editor uses that the 0.5.3 client does not have, and why. Plain g
 
 Approximations of the client's rules (not rules of our own) are noted where they are made: doodad light (`web/mdx/mdx_material.js`), units lit by the sun indoors (`web/streaming/spawn_streamer.js`), weapons in the bind pose until 3.7b.
 
-## Kända risker
+## Known risks
 
 - **Several users at once (known item for multi-user use).** AlphaMapsEdit may be used by more than one person at a time. Clients need not be kept in step with each other, except when something is saved (step 4 and later: a save must reach, or at least warn, the others). Today the live settings are global: a change made in one browser reaches every open client through SSE (`app/settings`, `web/settings`), so one person's change of, say, fog or the time of day changes everyone's view; `.time` is per view (it overrides the time of day for that page only). Before several people use it, decide which settings are per user or per page and which stay shared.
 
 - **Large WMOs (measured in 3.3).** Stormwind's GLB is 48 MB with 336 nodes. Loading it no longer stalls: the worker merges its batches per material and sends one buffer (receiving it took 26-28 ms as one object per primitive, now under 3 ms), the template and each instance are built in slices within `streaming.attach_budget_ms`, and every shader variant is compiled and used once at start-up (a first use mid-flight cost 39 ms). Splitting it per group was not needed.
-- **Drawing Stormwind costs CPU.** Inside the gate: 1 381 draw calls and 3.3 ms of CPU in three.js per frame (GPU 0.9 ms). Groups outside the view, beyond `lod.wmo_render_radius` or beyond the fog are culled whole. Further options if needed: merge exterior batches per material across groups, or use the client's portals for interiors.
-- **One remaining stall.** In about half of the flights, one first draw of a new WMO mesh stalls 30-70 ms on the GPU side (no shader compile, no texture-array write at that moment). Not yet explained.
+- **Drawing Stormwind costs CPU.** Measured in 3.3 inside the gate: 1 381 draw calls and 3.3 ms of CPU in three.js per frame (GPU 0.9 ms). Since done: portal culling (3.7) and merging groups per material (3.6 item 2: 1 179 -> 682 calls inside the gate).
+- **One remaining spike.** In every Waterfox flight one frame at about 250 yards takes about 30 ms (29-37 ms): an incremental major garbage collection in Firefox between frames (see 3.6). Producing less garbage while streaming would remove it.
 
-## Framtida steg
+## Future steps
 
-Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avstängt som standard via inställningar: AlphaMapsEdit är ett verktyg, inte en spelklient.
+Not built now, but nothing is done that closes the door on them. Everything is off by default through settings: AlphaMapsEdit is a tool, not a game client.
 
-- **Animerade terränglager** (lava och liknande: lagerflaggan 0x40 med riktning och hastighet, och 0x80 utan ljus) som klientens `MapChunkRender.cpp`.
-- **Sol och moln på himlen:** klientens solsida och mörkare motsida på himmelsvalvet (`DNSky`), sol, måne och molnlager (molnbanden 9–13).
-- **Ljus under vattenytan:** vattenvarianterna i `lights.lit` och klientens mörkning efter djup när kameran är under ytan.
-- **Vattnets djupfärg:** färgen från nära till djup (banden 14–17) efter vattendjupet, som klientens vattentextur.
+- **Animated terrain layers** (lava and the like: the layer flag 0x40 with direction and speed, and 0x80 unlit) as the client's `MapChunkRender.cpp`.
+- **Sun and clouds in the sky:** the client's sun side and darker far side of the sky dome (`DNSky`), sun, moon and cloud layers (cloud bands 9-13).
+- **Light under the water's surface:** the water variants in `lights.lit` and the client's darkening by depth when the camera is under the surface.
+- **The water's depth colour:** the colour from shallow to deep (bands 14-17) by the water's depth, as the client's water texture.
 
-- **Animationer** för MDX-modeller (motion is off by default and starts with the play key, see 3.7). `libs/mdx` läser alla chunkar generiskt (`BONE`, `SEQS`, `PIVT` finns kvar oavkodade), och `libs/gltf` kan ta skelett och animationer i samma GLB (publik `add_accessor`, `extra_attributes` för `JOINTS_0`/`WEIGHTS_0`).
+- **Less garbage while streaming:** fewer objects made per frame when tiles, models and spawns arrive, so Firefox's major collections stay short (the last flight spike, see 3.6).
 - **Shiny water:** the client's optional specular water shader (`Shaders\Pixel\Ocean0.bls`, `CMap::EnableSpecularWater`), as a setting whose default is the client's.
 - **River colour under water:** the client colours a river by its depth when the camera is in the liquid, and by the distance from the camera otherwise (`CChunkLiquid::RenderRiver0V`); only the second is done.
 - **Playing a single object** (its animation, particles or movement) with the selection and editing step; until then the play key (3.7) starts all motion at once.
@@ -576,36 +570,36 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 - **Swimming:** walkers in liquid swim (the model's swim sequence, the body at the client's swim depth) instead of walking on the surface (3.8b floor check, see Deviations from the client).
 - **Data issues report (step 4):** a list, and later a view, of data problems the renderer finds: route points far from any floor (Stormwind's c79792 walks through a house whose floor is 19 yards above its route), spawns below the ground, missing models, broken displays. Collected since 3.8c in `web/issues/data_issues.js` (in memory per page, each case once; `window.alphaMapsIssues()`): `route_without_floor` and `model_failed` from the renderer, and from the extractor's `issues` step (`cache/issues/v1/issues.json`, read once per page) `wmo_never_placed` (78 of the client's 492 WMOs, among them Blackrock.wmo with the Molten Span, 76 groups; OilPlatform.wmo is unreadable) and `terrain_hole_without_building` (29 chunks: hole blocks no placed WMO's box covers within 2 yards, such as the Blackrock Mountain doorway in tile 45_34).
 - **Viewer for unplaced WMOs and models:** a simple view of one model at a time, on its own (no map), for the WMOs no map places and the models no spawn or placement uses; every WMO already has a GLB in the cache.
-- **Egenrenderade minimaps för instanser utan minimap i klienten.** Tio av elva instans-WMO (bland annat Blackfathom, Gnomeregan, Scarlet Monastery, Uldaman, Wailing Caverns och Sunken Temple) saknar minimap-tiles. De kan renderas ovanifrån från WMO-geometrin och texturerna, per grupp, i samma format som klientens WMO-minimaps (128 yards per 256 px).
+- **Minimaps rendered by us for instances without one in the client.** Ten of eleven instance WMOs (among them Blackfathom, Gnomeregan, Scarlet Monastery, Uldaman, Wailing Caverns and Sunken Temple) have no minimap tiles. They can be rendered from above from the WMO geometry and textures, per group, in the same format as the client's WMO minimaps (128 yards per 256 px).
 
-## Beslut och öppna frågor
+## Decisions and open questions
 
-### Beslut
+### Decisions
 
-| Fråga | Beslut |
+| Question | Decision |
 | --- | --- |
-| UI för minimap och 3D | 3D-vyn fyller sidan; liten kvadratisk minimap uppe till höger, `m` växlar till fullbild, `M` döljer den lilla (se Minimap). Kameran: W/A/S/D, Q (eller Space) upp, E (eller C) ned (`camera.up_key`, `camera.down_key`) |
-| Editeringsverktyg | Sparas tills gränssnittet är på plats |
-| alpha-cores DBC-databas | 62 av klientens 109 DBC-filer finns, med exakt samma radantal. Det som saknas och behövs (främst `CreatureModelData`) bakas av extractorn till JSON. En ägare i appen döljer varifrån uppslag kommer |
-| Minimap-tiles i 0.5.3 | Måste extraheras och sättas ihop innan de renderas |
-| Återanvändning från Dashboard-exemplet | Kamerahastighet, LOD, dimavstånd, spawnavstånd, markör eller textur, och vad som laddas (GO, NPC, doodads) blir standardinställningar (se Streaming) |
-| Mönster från `pandaria_548_docker` | Katalogstrukturen och framför allt Makefile tas över |
-| Omladdning av spawns | alpha-core saknar stöd; editorn ska själv ladda om så mycket som möjligt utan omstart. Ändringar i spelet kräver fortfarande omstart av alpha-core |
-| Wheels för Python 3.15 | Finns för Flask, gunicorn, PyMySQL, numpy, Pillow, brotli, pytest, ruff och mypy (kontrollerat i steg 1) |
-| Terrängens storlek på disk | `.mesh` behåller positionerna, och originalen ligger kvar bredvid `.gz` och `.br` (4,2 GB för terrängen). Diskutrymme är inget problem, och three.js klickträff mot terrängen ska fungera direkt |
-| Vätska | Eget delsteg 2.5b direkt efter minimap-pyramiden: platta ytor per typ först. 0.5.3 har bara flod och hav. From 3.7: the client's textures and rules; water and ocean are opaque, as the 0.5.3 client draws them (see-through water came in later clients; decided 2026-11-13) |
-| Index för spawns | alpha-cores spawn-tabeller har bara index på karta. Editorn frågar per karta och filtrerar x/y utan index; alpha-cores schema ändras inte och ingen speglad tabell skapas. Blir det för långsamt föreslås ett rutnät per karta i minnet hos spawn-ägaren, först när mätningarna visat behovet. Uppmätt mot den riktiga servern (MariaDB 13.0, över nätverket): 24 ms per tile, 26 ms för 3×3 tiles, 100–120 ms för en hel kontinent, 64 tiles på 0,3 s med 8 parallella frågor. Inget rutnät behövs |
-| Texturformat | 0.5.3 använder BLP2, inte BLP1. Cacheformat nu: PNG. DXT direkt till GPU:n är en möjlig senare optimering |
-| Ignorerade spawns (`ignored = 1`) | Innehåll som inte finns i 0.5.3. Dolda som standard; en live-inställning visar dem, och då ritas de nedtonade så att de syns som särskilda |
-| Spawns på kartor som saknas i 0.5.3 | Till exempel karta 289. Loggas och hoppas över |
-| Humanoida NPC | Ritas i steg 3 med sin bakade textur från `textures\BakedNpcTextures\` på basmodellen för ras och kön, inte som markör: alla använda humanoida displayer har en sådan textur. De fyra displayerna 1644, 1759, 1760 och 2962 saknar sin `CreatureDisplayInfoExtra`-rad och rapporteras som varning |
-| 3D-vyns färgrum | Klientens: ljus, blandning och dimma räknas i gamma-rummet som `lights.lit`-färgerna är gjorda för. three.js färghantering är avstängd |
-| Terrängens ljus (steg 3.1) | Som klientens `MapChunkRender.cpp`: textur × min(ambient + direkt · N·L, 1), sedan skuggkartan mot skuggfärgen (ambient/3) med ljusets skuggopacitet, sedan linjär dimma. Texturerna upprepas 8 gånger per chunk. Alfa- och skuggkartan läses från texel 0 till 62,5 per chunk som klientens texturmatris; rad och kolumn 63 används aldrig |
-| Dimma och ritavstånd | Dimman slutar vid ljusets dimslut eller `render.view_distance`, det som är närmast, och börjar vid start-skalan gånger det; färgen är himmelsband 5. Med dimma klipps allt vid dimslutet, som klientens farclip. `render.fog_enabled = false` är arbetsläget: WDL ritas då ut till `render.wdl_distance`. Kartor utan `lights.lit` får vitt ljus och dimma från `render.fog_color` |
-| Tid på dygnet | `render.time_of_day` i timmar, standard 12. Ljusets riktning följer klientens tabell (`SetDirection`) |
-| Terrängens texturer i GPU:n | En delad texturarray (256², börjar med 64 lager, dubblas vid behov). Alfakartorna (RGB) och skuggkartan (A) slås ihop till en RGBA-atlas per tile i workern |
-| Inställningar som kräver omstart | Inga i nuläget; alla är live. Kolumnen `is_live` och markeringen ”väntar på omstart” finns för när det behövs |
+| UI for the minimap and 3D | The 3D view fills the page; a small square minimap in the upper right, `m` switches to full screen, `M` hides the small one (see Minimap). The camera: W/A/S/D, Q (or Space) up, E (or C) down (`camera.up_key`, `camera.down_key`) |
+| Editing tools | Saved until the interface is in place |
+| alpha-core's DBC database | 62 of the client's 109 DBC files exist, with exactly the same row counts. What is missing and needed (mainly `CreatureModelData`) is baked by the extractor into JSON. One owner in the app hides where lookups come from |
+| Minimap tiles in 0.5.3 | Must be extracted and put together before they are rendered |
+| Reuse from the Dashboard example | Camera speed, LOD, fog distance, spawn distances, marker or texture, and what is loaded (GOs, NPCs, doodads) became default settings (see Streaming) |
+| Patterns from `pandaria_548_docker` | The directory structure and above all the Makefile are taken over |
+| Reloading spawns | alpha-core has no support; the editor itself reloads as much as possible without a restart. Changes in the game still need a restart of alpha-core |
+| Wheels for Python 3.15 | Exist for Flask, gunicorn, PyMySQL, numpy, Pillow, brotli, pytest, ruff and mypy (checked in step 1) |
+| The terrain's size on disk | `.mesh` keeps the positions, and the originals stay beside `.gz` and `.br` (4.2 GB for the terrain). Disk space is no problem, and three.js raycasting against the terrain must work directly |
+| Liquid | A substep of its own, 2.5b, right after the minimap pyramid: flat surfaces per kind first. 0.5.3 terrain has only river and ocean. From 3.7: the client's textures and rules; water and ocean are opaque, as the 0.5.3 client draws them (see-through water came in later clients; decided 2026-11-13) |
+| Indexes for spawns | alpha-core's spawn tables have an index only on the map. The editor queries per map and filters x/y without an index; alpha-core's schema is not changed and no mirror table is created. If it becomes too slow, an in-memory grid per map in the spawn owner is proposed, only once measurements show the need. Measured against the real server (MariaDB 13.0, over the network): 24 ms per tile, 26 ms for 3×3 tiles, 100-120 ms for a whole continent, 64 tiles in 0.3 s with 8 parallel queries. No grid is needed |
+| Texture format | 0.5.3 uses BLP2, not BLP1. Cache formats: PNG, and since 3.6 KTX2 with the DXT blocks as they are, straight to the GPU |
+| Ignored spawns (`ignored = 1`) | Content that does not exist in 0.5.3. Hidden by default; a live setting shows them, drawn dimmed so they stand out as special |
+| Spawns on maps missing from 0.5.3 | For example map 289. Logged and skipped |
+| Humanoid NPCs | Drawn in step 3 with their baked texture from `textures\BakedNpcTextures\` on the base model for race and sex, not as markers: every humanoid display in use has such a texture. The four displays 1644, 1759, 1760 and 2962 lack their `CreatureDisplayInfoExtra` row and are reported as warnings |
+| The 3D view's colour space | The client's: light, blending and fog are computed in the gamma space the `lights.lit` colours are made for. three.js colour management is off |
+| The terrain's light (step 3.1) | As the client's `MapChunkRender.cpp`: texture × min(ambient + direct · N·L, 1), then the shadow map towards the shadow colour (ambient/3) with the light's shadow opacity, then linear fog. The textures repeat 8 times per chunk. The alpha and shadow maps are read from texel 0 to 62.5 per chunk, as the client's texture matrix; row and column 63 are never used |
+| Fog and draw distance | The fog ends at the light's fog end or `render.view_distance`, whichever is nearer, and starts at the start scale times that; its colour is sky band 5. With fog everything is clipped at the fog's end, as the client's far clip. `render.fog_enabled = false` is the work mode: WDL is then drawn out to `render.wdl_distance`. Maps without `lights.lit` get white light and fog from `render.fog_color` |
+| Time of day | `render.time_of_day` in hours, default 12. The light's direction follows the client's table (`SetDirection`) |
+| The terrain's textures on the GPU | One shared texture array (256², starting with 64 layers, doubled when needed). The alpha maps (RGB) and the shadow map (A) are merged into one RGBA atlas per tile in the worker |
+| Settings that need a restart | None at present; all are live. The `is_live` column and the "waiting for restart" mark exist for when it is needed |
 
-### Kvar att besvara
+### Still to answer
 
-- [x] Finns wheels för Python 3.15 för alla beroenden? Ja, se Beslut.
+- [x] Are there wheels for Python 3.15 for every dependency? Yes, see Decisions.

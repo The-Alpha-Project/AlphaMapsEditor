@@ -1,7 +1,7 @@
 # tests/
 
-pytest, körs med `make test`. Strukturen speglar `libs/`, `extractor/` och `app/`.
+pytest, run with `make test`. The layout mirrors `libs/`, `extractor/` and `app/`.
 
-Testerna för filformat (steg 2) körs mot riktiga 0.5.3-filer.
+The file-format tests (step 2) run against real 0.5.3 files.
 
-**Bor inte här:** testdata som kommer från spelet; den läses från `WOW_DATA_PATH`.
+**Does not live here:** test data that comes from the game; it is read from `WOW_DATA_PATH`.

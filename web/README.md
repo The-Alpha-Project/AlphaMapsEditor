@@ -1,45 +1,46 @@
 # web/
 
-Klientens HTML, CSS och JavaScript (ES-moduler, inget byggsteg). Serveras av nginx.
-three.js och Leaflet är låsta i `tools/web-vendor/package-lock.json` och kopieras till `web/vendor/`
-av `make vendor` (körs av `make up`); `index.html` hittar det via en importmap. Ingen CDN.
+The client's HTML, CSS and JavaScript (ES modules, no build step). Served by nginx.
+three.js and Leaflet are pinned in `tools/web-vendor/package-lock.json` and copied to `web/vendor/`
+by `make vendor` (run by `make up`); `index.html` finds them through an import map. No CDN.
 
-Läs uppifrån och ned från `main.js`. Varje ansvar har en ägare:
+Read top-down from `main.js`. Every responsibility has one owner:
 
-| Katalog/fil | Ansvar |
+| Directory/file | Responsibility |
 | --- | --- |
-| `main.js` | Entrypoint: bygger delarna, kopplar händelser, startar 3D-vyn när inställningarna finns. Adressen kan ange kamerans start: `/#map=0&x=…&y=…&z=…&facing=…&pitch=…` |
-| `events/` | En `EventSource` för hela sidan; skickar vidare per ämne (settings, status). |
-| `settings/` | `LiveSettings` (klientens kopia av inställningarna) och inställningstabellen. |
-| `status/` | Statuspanelen. |
-| `renderer/world_view.js` | 3D-vyn: renderare, scen och frame-loop (kamera → minimap → ljus → uniforms → streaming → himmel → rendering → statistik). |
-| `renderer/coordinates.js` | Världsaxlar ↔ three.js-axlar, tiles och avstånd (samma tal som `libs/wdt/geometry.py`). |
-| `renderer/map_catalog.js` | Vad cachen har: manifestets sökvägar, kartornas tiles och ljus. |
-| `renderer/scene_uniforms.js` | Ljus- och dimvärden som alla material delar, och dimmans GLSL. |
-| `camera/` | Flygkameran och dess tangenter. |
-| `lights/` | `lights.lit` utvärderat vid kameran och tiden (klientens regler) och himmelsvalvet. |
-| `streaming/` | Buffringsringarna, prioriteringen och laddköerna; `wmo_streamer.js` (WMO placements, models, instances, group culling) , `residency.js` (the GPU memory budget: nothing is released before it is reached, then farthest and least recently used first) and `load_failures.js` (failed loads with their file, shown in the stats box). |
-| `terrain/` | Fin tile, WDL-tile, terrängshadern och den delade texturarrayen. |
-| `liquid/` | Vätskans material. |
-| `workers/` | Web Workers som hämtar och avkodar; huvudtråden laddar bara upp till GPU:n. Model GLBs are merged per material in the worker and sent as one buffer; texture mip chains are made there too. |
-| `renderer/gpu_uploader.js` | Draws every shader program variant once at start-up (new meshes are not pre-drawn: that stalled, see the file). |
-| `models/` | Model textures shared by all models (`model_textures.js`, layers of the texture pool), the merged-mesh table layout and packed geometry (`mesh_table.js`, `packed_geometry.js`), the texture size classes (`texture_sizes.js`). |
-| `mdx/` | MDX models (doodads, NPCs, GOs, worn items) and their instanced material; a model variant carries a display's replaceable textures and geosets. |
-| `spawns/spawn_markers.js` | Markers for spawns drawn without a model. |
+| `main.js` | Entry point: builds the parts, wires events, starts the 3D view once the settings are there. The address can give the camera's start: `/#map=0&x=…&y=…&z=…&facing=…&pitch=…` |
+| `events/` | One `EventSource` for the whole page; passes events on by topic (settings, status). |
+| `settings/` | `LiveSettings` (the client's copy of the settings) and the settings table. |
+| `status/` | The status panel. |
+| `renderer/world_view.js` | The 3D view: renderer, scene and frame loop (camera → minimap → light → uniforms → streaming → sky → rendering → stats). |
+| `renderer/coordinates.js` | World axes ↔ three.js axes, tiles and distances (the same numbers as `libs/wdt/geometry.py`). |
+| `renderer/map_catalog.js` | What the cache has: the manifest's paths, the maps' tiles and lights. |
+| `renderer/scene_uniforms.js` | Light and fog values every material shares, and the fog's GLSL. |
+| `renderer/start_preload.js` | The start-up preload: the area around the camera is loaded and drawn once behind a progress bar. |
 | `renderer/texture_pool.js` | Textures as layers of texture-array pages (creating a texture costs 3-60 ms under ANGLE/Vulkan). |
 | `renderer/first_draw_budget.js` | How much new geometry may reach the GPU per frame. |
-| `streaming/placement_store.js`, `streaming/doodad_streamer.js` | Tile placements (WMOs and doodads, once by `unique_id`); the doodads fed to a `ModelStreamer`. |
-| `streaming/model_streamer.js` | Instanced model variants for doodads and spawns: one InstancedMesh per part, planned on a grid a slice per frame, released by the Residency. |
-| `streaming/spawn_store.js`, `streaming/spawn_streamer.js` | NPC and GO spawns per tile from the app; models (with worn items at attachment points) through a `ModelStreamer`, markers where no model is drawn. |
-| `wmo/` | WMO models (template and instances, built in slices) and their material: exterior lit by the sun, interior texture x light map, work light. |
-| `workers/ram_tier.js` | The RAM tier: decoded tiles, models and textures kept in the tab's memory (`streaming.ram_budget_mb`), least recently used out first. |
-| `commands/` | The command box (Enter, lower left), the command owner (`.help`) and `.tel` (teleport by name, search, coords, jump; across maps). |
-| `camera/address.js` | The camera position in the page address: read at start, written after a teleport. |
-| `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), GPU-tiden (`EXT_disjoint_timer_query_webgl2`) och GPU-minnesräkningen. |
-| `minimap/` | Minimappen: liten kvadrat uppe till höger som följer kameran, `m` full screen, `Esc` back, `M` hides the small one. Tiles via loader-workern. |
+| `renderer/gpu_uploader.js` | Draws every shader program variant once at start-up (new meshes are not pre-drawn: that stalled, see the file). |
+| `camera/` | The fly camera and its keys; `address.js`: the camera position in the page address (read at start, written after a teleport). |
+| `lights/` | `lights.lit` evaluated at the camera and the time of day (the client's rules), and the sky dome. |
+| `terrain/` | Fine tile, WDL tile, the terrain shader and the shared texture array. |
+| `liquid/` | Liquid materials, and the camera's liquid (the under-water look; surfaces for walkers). |
+| `streaming/` | Load queues and the streamers: `terrain_streamer.js`; `wmo_streamer.js` (WMO placements, models, instances, group culling); `placement_store.js` and `doodad_streamer.js` (tile placements, once by `unique_id`; doodads fed to a `ModelStreamer`); `model_streamer.js` (instanced model variants for doodads and spawns: one InstancedMesh per part, planned on a grid a slice per frame); `spawn_store.js` and `spawn_streamer.js` (NPC and GO spawns per tile from the app; models with worn items at attachment points, markers where no model is drawn); `streaming_budget.js` (one streaming budget per frame shared by all streamers); `residency.js` (the GPU memory budget: nothing is released before it is reached, then farthest and least recently used first); `load_failures.js` (failed loads with their file, shown in the stats box). |
+| `workers/` | Web Workers that fetch and decode; the main thread only uploads to the GPU. Model GLBs are merged per material in the worker and sent as one buffer; MDX models are posed there; texture mip chains are made there too. `ram_tier.js`: decoded tiles, models and textures kept in the tab's memory (`streaming.ram_budget_mb`), least recently used out first. |
+| `models/` | Model textures shared by all models (`model_textures.js`, layers of the texture pool), the merged-mesh table layout and packed geometry (`mesh_table.js`, `packed_geometry.js`), the texture size classes (`texture_sizes.js`). |
+| `wmo/` | WMO models (template and instances, built in slices; groups merged per material into batches) and their material (exterior lit by the sun, interior texture x light map, work light); `wmo_portals.js`: portal culling and floors. |
+| `mdx/` | MDX models (doodads, NPCs, GOs, worn items) and their instanced material; posing (`mdx_pose.js`) and animation tracks, sequences, Stand variations and stand or emote states (`mdx_tracks.js`); a model variant carries a display's replaceable textures and geosets. |
+| `particles/` | Particle emitters: simulation and material. |
+| `animation/play_clock.js` | The one clock for all motion (the play key). |
+| `movement/` | NPC movement while playing: the movement data per tile, routes (waypoints, wandering, formations) and the walkers. |
+| `paths/path_view.js` | NPC paths, wander circles and formation links (O). |
+| `spawns/spawn_markers.js` | Markers for spawns drawn without a model. |
+| `issues/data_issues.js` | The log of data problems the renderer meets, and those the extractor found (`window.alphaMapsIssues()`). |
+| `commands/` | The command box (Enter, lower left), the command owner (`.help`), `.tel` (teleport by name, search, coords, jump; across maps) and `.time`. |
+| `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), the GPU time (`EXT_disjoint_timer_query_webgl2`) and the GPU memory count. |
+| `minimap/` | The minimap: a small square in the upper right that follows the camera, `m` full screen, `Esc` back, `M` hides the small one. Tiles through the loader worker. |
 
-Färg: klienten ljussätter och blandar i sitt eget (gamma-)färgrum och
-`lights.lit` är gjord för det, så three.js färghantering är avstängd och
-inget konverteras på vägen ut.
+Colour: the client lights and blends in its own (gamma) colour space and
+`lights.lit` is made for that, so three.js colour management is off and
+nothing is converted on the way out.
 
-**Bor inte här:** extraherad data (ligger i `cache/` och serveras under `/cache/`).
+**Does not live here:** extracted data (in `cache/`, served under `/cache/`).

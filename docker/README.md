@@ -1,17 +1,17 @@
 # docker/
 
-En katalog per tjänst med dess Dockerfile, plus tjänstens egna konfigurationsfiler.
+One directory per service with its Dockerfile, plus the service's own configuration files.
 
-| Katalog | Tjänst | Innehåll |
+| Directory | Service | Contents |
 | --- | --- | --- |
-| `app/` | app | Python 3.15 + Flask/gunicorn. Startar `app.main:create_app()`. |
-| `extractor/` | extractor | Verktygsimage: extractorn, pytest, ruff och mypy. Körs bara på begäran (`make extract/test/lint/shell`). |
-| `nginx/` | nginx | Alpine-nginx med brotli, och `nginx.conf`. |
+| `app/` | app | Python 3.15 + Flask/gunicorn. Starts `app.main:create_app()`. |
+| `extractor/` | extractor | Tools image: the extractor, pytest, ruff and mypy. Runs only on demand (`make extract/test/lint/shell`). |
+| `nginx/` | nginx | Alpine nginx with brotli, and `nginx.conf`. |
 
-Imagerna innehåller bara Python/nginx och beroenden. Källkoden monteras från värden
-i `docker-compose.yml`, så kodändringar kräver `make restart`, inte `make build`.
+The images hold only Python/nginx and the dependencies. The source is mounted from the host
+in `docker-compose.yml`, so a code change needs `make restart`, not `make build`.
 
-**Bor inte här:** applikationskod, SQL, speldata.
+**Does not live here:** application code, SQL, game data.
 
 ## Logs and one-off runs
 
