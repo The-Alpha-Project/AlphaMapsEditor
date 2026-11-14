@@ -47,7 +47,7 @@ from libs.wdt.chunks import WdtError
 from libs.wmo.wmo import read_wmo
 
 STEP = "models"
-VERSION = 17  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
+VERSION = 18  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light as the client, light maps;
 # 5: WMO batch indices from their range's vertex start; 6: WMO doodads say how they are lit (MODR),
 # MDX geosets on billboarded bones say so; 7: billboard pivots per vertex (_PIVOT);
 # 8: WMO liquid texture sets and coordinates; 9: MDX particle emitters (PRE2) in the scene extras;
@@ -58,7 +58,8 @@ VERSION = 17  # 2: GEOA in the 0.5.3 order; 3: WMO liquid (MLIQ); 4: WMO light a
 # 14: geoset alpha and colour tracks (GEOA), static colour, bones' geosets;
 # 15: WMO magma and slime texture coordinates mended where the data jumps (libs/wmo/liquid.py);
 # 16: MDX sequence flags (NonLooping), for the client's game object sequences;
-# 17: MDX sequence move speeds, for walking NPCs (Walk and Run scaled to the speed)
+# 17: MDX sequence move speeds, for walking NPCs (Walk and Run scaled to the speed);
+# 18: MDX sequence frequencies and replay ranges, for the client's Stand variations
 BATCH = 4
 INDEX = "index.json"
 

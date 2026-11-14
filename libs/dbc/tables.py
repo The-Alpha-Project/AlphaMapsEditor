@@ -10,6 +10,8 @@
     read_char_hair_geosets / read_character_facial_hair_styles / read_item_display_info /
     read_helmet_geoset_vis_data / read_char_texture_variations / read_chr_race_flags
                                                     what humanoid geosets and hair depend on
+    read_emotes(dbc) -> list[EmoteRow], read_emote_anims(dbc) -> list[EmoteAnimRow]
+                                                    an emote state's animation (Unit_C.cpp GetEmoteAnimation)
 
 Field orders for the character tables follow the 0.5.3 client's own
 record definitions (DB/DBClient/AutoCode in its source), checked against
@@ -287,6 +289,32 @@ def read_creature_model_data(dbc: DbcFile) -> list[CreatureModelDataRow]:
         )
         for row in range(dbc.record_count)
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class EmoteRow:
+    id: int
+    anim_id: int  # EmoteAnims id, 0: none
+    flags: int  # EmoteFlags; 0x2: the client never plays it as an emote state (Unit_C.cpp PlayEmoteAnimation)
+
+
+@dataclass(frozen=True, slots=True)
+class EmoteAnimRow:
+    id: int
+    name: str  # the animation's name (Object_C.cpp g_animationNames), matched to the model's sequences
+
+
+def read_emotes(dbc: DbcFile) -> list[EmoteRow]:
+    require_shape(dbc, "Emotes", field_count=5, record_size=20)
+    return [
+        EmoteRow(id=dbc.uint32(row, 0), anim_id=dbc.uint32(row, 1), flags=dbc.uint32(row, 2))
+        for row in range(dbc.record_count)
+    ]
+
+
+def read_emote_anims(dbc: DbcFile) -> list[EmoteAnimRow]:
+    require_shape(dbc, "EmoteAnims", field_count=3, record_size=12)
+    return [EmoteAnimRow(id=dbc.uint32(row, 0), name=dbc.string(row, 2)) for row in range(dbc.record_count)]
 
 
 def require_shape(dbc: DbcFile, table: str, field_count: int, record_size: int) -> None:

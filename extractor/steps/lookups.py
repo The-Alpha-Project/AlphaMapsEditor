@@ -19,6 +19,8 @@ Output under cache/lookups/v<VERSION>/:
     item_displays.json         ItemDisplayInfo id -> weapon or shield models and textures,
                                for the weapons the server gives NPCs
     creature_model_data.json   CreatureModelData, the one table alpha_dbc lacks
+    emotes.json                Emotes id -> {animation: EmoteAnims name or null, flags}: what an NPC's emote
+                               state plays (Unit_C.cpp GetEmoteAnimation, PlayEmoteAnimation)
     warnings.json              what was missing, so unchanged runs report it too
 
 Paths are relative: models under "models_dir", textures under
@@ -61,6 +63,8 @@ from libs.dbc.tables import (
     read_creature_display_info,
     read_creature_display_info_extra,
     read_creature_model_data,
+    read_emote_anims,
+    read_emotes,
     read_gameobject_display_info,
 )
 from libs.gltf.axes import to_gltf
@@ -69,8 +73,8 @@ from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 
 STEP = "lookups"
-VERSION = 4  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays;
-# 4: effect-only game object models
+VERSION = 5  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays;
+# 4: effect-only game object models; 5: emotes
 DBC = "DBFilesClient\\{}.dbc"
 BAKED_DIR = "textures\\BakedNpcTextures\\"
 OUTPUTS = (
@@ -78,6 +82,7 @@ OUTPUTS = (
     "gameobject_displays.json",
     "creature_model_data.json",
     "item_displays.json",
+    "emotes.json",
     "warnings.json",
 )
 SOURCES = (
@@ -87,6 +92,8 @@ SOURCES = (
     "GameObjectDisplayInfo",
     "ItemDisplayInfo",
     "ChrRaces",
+    "Emotes",
+    "EmoteAnims",
 )
 
 
@@ -151,8 +158,18 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
         "gameobject_displays.json": {**dirs, "displays": gameobjects},
         "creature_model_data.json": {"rows": model_rows},
         "item_displays.json": {**dirs, "displays": item_displays(items)},
+        "emotes.json": {"emotes": emotes(table("Emotes"), table("EmoteAnims"))},
     }
     return documents, _summarise(warnings)
+
+
+def emotes(emote_table: DbcFile, anim_table: DbcFile) -> dict[str, dict[str, object]]:
+    """Emotes id -> the animation its emote state plays (null: none) and its flags."""
+    names = {row.id: row.name for row in read_emote_anims(anim_table)}
+    return {
+        str(row.id): {"animation": names.get(row.anim_id) or None, "flags": row.flags}
+        for row in read_emotes(emote_table)
+    }
 
 
 def creature_display(

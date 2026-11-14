@@ -21,7 +21,7 @@ from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.creatures.owner import _spawn as creature_from_row
 from app.spawns.gameobjects.owner import _spawn as gameobject_from_row
 from app.spawns.gameobjects.owner import sent_rotation
-from app.spawns.routes import effective_scale, tile_document
+from app.spawns.routes import effective_scale, emote_document, tile_document
 from app.spawns.tiles import tile_bounds
 from libs.wdt.geometry import tile_of
 
@@ -72,6 +72,8 @@ def _creature_row(**overrides: object) -> dict[str, object]:
         "addon_display": None,
         "addon_equipment": None,
         "sheath_state": None,
+        "stand_state": None,
+        "emote_state": None,
     }
     row.update(overrides)
     return row
@@ -138,6 +140,12 @@ def _write_lookups(cache: Path) -> None:
     )
     (lookups / "item_displays.json").write_text(json.dumps({**dirs, "displays": items}))
     (lookups / "gameobject_displays.json").write_text(json.dumps({**dirs, "displays": gameobjects}))
+    emotes = {
+        "28": {"animation": "EmoteWork", "flags": 16388},
+        "13": {"animation": None, "flags": 25090},
+        "50": {"animation": None, "flags": 0},
+    }
+    (lookups / "emotes.json").write_text(json.dumps({"emotes": emotes}))
     manifest = {"complete": True, "generated_at": "t1", "steps": {"lookups": {"path": "lookups/v2"}}}
     (cache / "manifest.json").write_text(json.dumps(manifest))
 
@@ -273,3 +281,21 @@ def test_display_zero_is_invisible(tmp_path: Path) -> None:
         "effect_only": False,
         "invisible": True,
     }
+
+
+def test_stand_and_emote_states_come_from_the_addon() -> None:
+    spawn = creature_from_row(_creature_row(addon=7, sheath_state=1, stand_state=1, emote_state=28))
+    assert (spawn.stand_state, spawn.emote_state) == (1, 28)
+    plain = creature_from_row(_creature_row())
+    assert (plain.stand_state, plain.emote_state) == (0, 0)
+
+
+def test_emote_states_as_the_client_plays_them(tmp_path: Path) -> None:
+    _write_lookups(tmp_path)
+    lookups = LookupOwner(tmp_path)
+    assert emote_document(0, lookups) is None
+    assert emote_document(28, lookups) == {"state": 28, "animation": "EmoteWork", "problem": None}
+    assert emote_document(13, lookups) == {"state": 13, "animation": None, "problem": "never_as_state"}
+    assert emote_document(50, lookups) == {"state": 50, "animation": None, "problem": "no_animation"}
+    # 233 (alpha-core's most used emote state) is not in 0.5.3's Emotes.dbc: the client ignores it.
+    assert emote_document(233, lookups) == {"state": 233, "animation": None, "problem": "not_in_emotes"}

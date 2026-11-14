@@ -7,13 +7,20 @@ GET /api/spawns/<map>/<row>_<col>
     {"map", "row", "col",
      "creatures":   [{id, entry, entries, name, subname, position, orientation,
                       display, displays, scale, ignored, movement_type, wander_distance,
-                      weapons: [{attachment, model, texture}]}],
+                      weapons: [{attachment, model, texture}], stand_state,
+                      emote: null | {state, animation, problem}}],
      "gameobjects": [{id, entry, exists, name, type, position, rotation, display, scale,
                       state, ignored}],
      "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
                                   equipment: [{attachment, model, texture}],
                                   attachments: {id: [x, y, z]}}},
      "gameobject_displays": {id: {model, wmo, effect_only, invisible}}}
+
+stand_state and emote come from creature_addon (app/spawns/creatures/owner.py). emote is null without an
+emote state; otherwise animation is what the 0.5.3 client plays for it (Unit_C.cpp PlayEmoteAnimation,
+GetEmoteAnimation) and problem says why it plays nothing: "not_in_emotes" (no Emotes.dbc row: the client
+ignores it), "never_as_state" (EmoteFlags 0x2) or "no_animation" (no EmoteAnims row: the client stands).
+The page applies the client's last rule itself: a sleeping unit plays no emote.
 
 Positions and rotations are in world axes (x north, y west, z up); paths are
 relative to /cache/. Ignored spawns are included with ignored = true: the page
@@ -43,6 +50,8 @@ from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.gameobjects.owner import GameObjectSpawn
 from app.spawns.services import SpawnServices
+
+EMOTE_NEVER_AS_STATE = 0x2  # EmoteFlags: Unit_C.cpp PlayEmoteAnimation returns without playing it
 
 
 def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
@@ -141,7 +150,10 @@ def tile_document(
         "col": col,
         "creatures": [
             _creature(
-                spawn, creature_displays.get(spawn.display_id or -1), weapons(spawn, slots or {}, lookups)
+                spawn,
+                creature_displays.get(spawn.display_id or -1),
+                weapons(spawn, slots or {}, lookups),
+                emote_document(spawn.emote_state, lookups),
             )
             for spawn in creatures
         ],
@@ -182,7 +194,25 @@ def _worn(models: list[WornModel] | tuple[WornModel, ...]) -> list[dict[str, Any
     return [{"attachment": m.attachment, "model": m.model, "texture": m.texture} for m in models]
 
 
-def _creature(spawn: CreatureSpawn, display: CreatureDisplay | None, worn: list[WornModel]) -> dict[str, Any]:
+def emote_document(emote_state: int, lookups: LookupOwner) -> dict[str, Any] | None:
+    """An NPC's emote state as the client plays it, or None without one."""
+    if emote_state == 0:
+        return None
+    emote = lookups.emote(emote_state)
+    problem = None
+    if emote is None:
+        problem = "not_in_emotes"
+    elif emote.flags & EMOTE_NEVER_AS_STATE:
+        problem = "never_as_state"
+    elif emote.animation is None:
+        problem = "no_animation"
+    animation = emote.animation if emote is not None and problem is None else None
+    return {"state": emote_state, "animation": animation, "problem": problem}
+
+
+def _creature(
+    spawn: CreatureSpawn, display: CreatureDisplay | None, worn: list[WornModel], emote: dict[str, Any] | None
+) -> dict[str, Any]:
     return {
         "id": spawn.spawn_id,
         "entry": spawn.entry,
@@ -198,6 +228,8 @@ def _creature(spawn: CreatureSpawn, display: CreatureDisplay | None, worn: list[
         "movement_type": spawn.movement_type,
         "wander_distance": spawn.wander_distance,
         "weapons": _worn(worn),
+        "stand_state": spawn.stand_state,
+        "emote": emote,
     }
 
 

@@ -6,6 +6,7 @@
     owner.creature_display(display_id) -> CreatureDisplay | None
     owner.gameobject_display(display_id) -> GameObjectDisplay | None
     owner.item_model(display_id) -> ItemModel | None      (a weapon or shield, the first model)
+    owner.emote(emote_id) -> Emote | None                 (Emotes.dbc: its animation and flags)
 
 Callers never learn where an answer comes from. Today every answer comes from
 the extractor's lookup files (cache/lookups/v<n>/, extractor/steps/lookups.py),
@@ -73,6 +74,13 @@ class GameObjectDisplay:
     effect_only: bool = False  # the model has no geometry (particle emitters, ribbons)
 
 
+@dataclass(frozen=True)
+class Emote:
+    emote_id: int
+    animation: str | None  # the EmoteAnims name (a model sequence's first word), None when it has none
+    flags: int  # EmoteFlags
+
+
 @dataclass
 class _Tables:
     stamp: str
@@ -80,6 +88,7 @@ class _Tables:
     gameobjects: dict[str, Any]
     items: dict[str, Any]
     attachments: dict[str, Any]
+    emotes: dict[str, Any]
     models_dir: str
     textures_dir: str
 
@@ -119,6 +128,15 @@ class LookupOwner:
             texture=f"{tables.textures_dir}/{texture}" if texture else None,
         )
 
+    def emote(self, emote_id: int) -> Emote | None:
+        tables = self._current()
+        row = tables.emotes.get(str(emote_id)) if tables else None
+        if row is None:
+            return None
+        return Emote(
+            emote_id=emote_id, animation=row.get("animation") or None, flags=int(row.get("flags") or 0)
+        )
+
     def _current(self) -> _Tables | None:
         """The lookup tables of the current cache, re-read when the manifest changed."""
         manifest_path = self._cache_dir / MANIFEST
@@ -142,6 +160,10 @@ class LookupOwner:
         creatures = json.loads((directory / "creature_displays.json").read_text(encoding="utf-8"))
         gameobjects = json.loads((directory / "gameobject_displays.json").read_text(encoding="utf-8"))
         items = json.loads((directory / "item_displays.json").read_text(encoding="utf-8"))
+        emotes_path = directory / "emotes.json"
+        emotes = (
+            json.loads(emotes_path.read_text(encoding="utf-8")) if emotes_path.exists() else {"emotes": {}}
+        )
         log.info("lookups loaded from %s", directory)
         return _Tables(
             stamp=stamp,
@@ -149,6 +171,7 @@ class LookupOwner:
             gameobjects=gameobjects["displays"],
             items=items["displays"],
             attachments=creatures.get("attachments", {}),
+            emotes=emotes["emotes"],
             models_dir=creatures["models_dir"],
             textures_dir=creatures["textures_dir"],
         )

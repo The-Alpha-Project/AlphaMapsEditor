@@ -7,6 +7,7 @@ from pathlib import Path
 
 from extractor.options import ExtractOptions
 from extractor.steps import lookups, models
+from libs.dbc.reader import DbcFile
 from libs.mpq.game_data import GameData
 
 
@@ -33,7 +34,7 @@ def test_displays_and_rerun(game_data: GameData, tmp_path: Path) -> None:
     assert gameobjects["23"]["model"] is None and gameobjects["1"]["model"].endswith("chest02.glb")
 
     second = lookups.run(game_data, tmp_path, options)
-    assert (second.written, second.unchanged, second.warnings) == (0, 5, first.warnings)
+    assert (second.written, second.unchanged, second.warnings) == (0, len(lookups.OUTPUTS), first.warnings)
 
 
 def test_humanoid_geosets_follow_the_client(game_data: GameData) -> None:
@@ -67,3 +68,16 @@ def test_worn_items_and_attachment_points(game_data: GameData) -> None:
     assert {"0", "1", "2", "5", "6", "11", "26", "27", "28", "30", "31", "32", "33"} <= set(points)
     weapons = documents["item_displays.json"]["displays"]  # type: ignore[index]
     assert weapons["453"]["models"][0] == "item/objectcomponents/weapon/axe_1h_flint_a_01.glb"
+
+
+def test_emotes(game_data: GameData) -> None:
+    """Emotes.dbc joined with EmoteAnims: what an emote state plays in 0.5.3."""
+
+    def table(name: str) -> DbcFile:
+        return DbcFile.parse(game_data.read(f"DBFilesClient\\{name}.dbc"))
+
+    found = lookups.emotes(table("Emotes"), table("EmoteAnims"))
+    assert found["28"]["animation"] == "EmoteWork"
+    assert found["69"]["animation"] == "UseStandingLoop"
+    assert found["13"]["flags"] == 25090  # 0x2 among them: never played as an emote state
+    assert "233" not in found

@@ -32,6 +32,7 @@ from enum import IntEnum
 from libs.mdx.model import MdxError, MdxModel
 
 _SEQUENCE_SIZE = 140
+_FREQUENCY_AT = 124  # name[80], start, end, move speed, flags, bounds radius, min[3], max[3]
 _TRACK = struct.Struct("<IIi")
 MAX_KEYS = 1 << 16
 
@@ -56,6 +57,11 @@ class Sequence:
     end: int
     flags: int = 0  # 1: NonLooping (MDLFile/Sequences.cpp)
     move_speed: float = 0.0  # yards a second the animation covers (the client scales Walk and Run by it)
+    frequency: float = 0.0  # share of picks among the animation's variations (0: an equal share of the rest)
+    replay: tuple[int, int] = (
+        0,
+        0,
+    )  # extra loops before the next pick: drawn from [low, high] when it starts
 
 
 @dataclass(frozen=True)
@@ -85,7 +91,18 @@ def sequences(model: MdxModel) -> list[Sequence]:
         offset = 4 + index * _SEQUENCE_SIZE
         name = raw[offset : offset + 80].split(b"\0", 1)[0].decode("latin-1")
         start, end, speed, flags = struct.unpack_from("<iifI", raw, offset + 80)
-        found.append(Sequence(name, int(start), int(end), int(flags), float(speed)))
+        frequency, replay_low, replay_high = struct.unpack_from("<fII", raw, offset + _FREQUENCY_AT)
+        found.append(
+            Sequence(
+                name,
+                int(start),
+                int(end),
+                int(flags),
+                float(speed),
+                float(frequency),
+                (replay_low, replay_high),
+            )
+        )
     return found
 
 
