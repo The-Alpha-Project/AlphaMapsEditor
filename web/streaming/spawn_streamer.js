@@ -146,7 +146,8 @@ export class SpawnStreamer {
       const [qx, qy, qz, qw] = spawn.rotation;
       const rotation = new Quaternion(-qy, qz, -qx, qw).normalize();
       const matrix = new Matrix4().compose(position, rotation, new Vector3().setScalar(spawn.scale));
-      instance = this.addInstance(`g${id}`, this.modelVariant(display.model), 'gameobject', spawn, matrix);
+      instance = this.addInstance(`g${id}`, this.modelVariant(display.model, goRule(spawn)), 'gameobject', spawn,
+        matrix);
       if (instance !== undefined) instance.goType = spawn.type;   // gameobject_template.type
     }
     this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect,
@@ -240,12 +241,13 @@ export class SpawnStreamer {
     return variant;
   }
 
-  // A game object's model as it is (the client fills no replaceable textures for game objects).
-  modelVariant(model) {
-    const key = `m${model}`;
+  // A game object's model as it is (the client fills no replaceable textures for game objects), posed and played
+  // on the sequence the client picks for its type and state (rule: goRule).
+  modelVariant(model, rule) {
+    const key = `m${model}|${rule}`;
     let variant = this.variants.get(key);
     if (variant === undefined) {
-      variant = { key, url: cacheUrl(model), textures: null, geosets: null, gameobject: true };
+      variant = { key, url: cacheUrl(model), textures: null, geosets: null, rule };
       this.variants.set(key, variant);
     }
     return variant;
@@ -349,7 +351,19 @@ function cellKey(x, z) {
   return `${x},${z}`;
 }
 
-// render.play_still_go_types: gameobject_template types, comma-separated ('0,1,3,6,9').
+// The game object types the client drives by state (GameObject_C.cpp CGGameObject_C::PostInit: the
+// CGGameObject_C_TypeAnimated types): door, button, quest giver, chest, trap, spell focus, text, goober,
+// transport, area damage, fishing node, ritual. The others stay on Stand.
+const STATE_DRIVEN_TYPES = new Set([0, 1, 2, 3, 6, 8, 9, 10, 11, 12, 17, 18]);
+
+// The client's sequence choice for a spawn (mdx/mdx_tracks.js goSequence): its type and state (spawn_state;
+// 0 active, 1 ready; 2, destroyed, has no spawns and counts as ready here).
+function goRule(spawn) {
+  if (!STATE_DRIVEN_TYPES.has(spawn.type)) return 'stand';
+  return spawn.state === 0 ? 'opened' : 'closed';
+}
+
+// render.play_still_go_types: gameobject_template types, comma-separated (a manual override, default none).
 function goTypes(text) {
   return new Set(String(text || '').split(',').map((part) => part.trim()).filter((part) => part !== '')
     .map(Number).filter(Number.isInteger));

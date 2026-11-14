@@ -26,7 +26,7 @@ Layout of the GLB:
     object per emitter with its values at the still pose, its pivot in
     the model's own axes (the client's emitter space is the pivot turned
     a quarter turn about z) and its texture's URI (clamped, as the client
-    loads it); its sequences ([name, start, end]) and global sequence lengths; and its texture
+    loads it); its sequences ([name, start, end, flags]) and global sequence lengths; and its texture
     animations (libs/mdx/texture_animations.py) as tracks of keys [time, value..., tangents...],
     named by the materials' extras.texture_animation (-1: none). Spline
     emitters, emitters that throw models or emitters, replaceable textures
@@ -216,7 +216,9 @@ def _animation_extras(model: MdxModel, warnings: list[str]) -> dict[str, object]
         extras["nodes"] = [_node_extras(node) for node in model_nodes]
     try:
         animations = read_texture_animations(model)
-        extras["sequences"] = [[sequence.name, sequence.start, sequence.end] for sequence in sequences(model)]
+        extras["sequences"] = [
+            [sequence.name, sequence.start, sequence.end, sequence.flags] for sequence in sequences(model)
+        ]
         extras["global_sequences"] = global_sequences(model)
     except MdxError as error:
         warnings.append(f"texture animations: {error}")

@@ -40,9 +40,8 @@ export class MdxModel {
     Object.assign(this, { path, data, textures, shared, wmoLight, memory, particles, category, clocks });
     this.replaceable = (variant && variant.textures) || {};
     this.geosets = (variant && variant.geosets) || null;
-    // A game object loops only its Stand sequence (and global sequences) while playing: its other sequences
-    // (Open, Close, Opened, ...) are triggered in the game (mdx/mdx_tracks.js playClock).
-    this.standOnly = Boolean(variant && variant.gameobject);
+    // A game object plays the sequence the client picks for its type and state (mdx/mdx_tracks.js goSequence).
+    this.rule = (variant && variant.rule) || null;
     const { rows, meta } = unpackModel(data);
     this.meta = meta;
     this.pending = rows;
@@ -102,7 +101,7 @@ export class MdxModel {
   // seconds and written again. Shared by every instance of the model (one material, one geometry).
   animate(seconds, step) {
     if (this.textureAnimated.length > 0) {
-      const clock = playClock(this.meta, seconds, 0, this.standOnly);
+      const clock = playClock(this.meta, seconds, 0, this.rule);
       for (const { material, animation } of this.textureAnimated) {
         const m = textureMatrix(animation, clock);
         material.uniforms.uUvRow0.value.set(m[0], m[1], m[2]);
@@ -135,7 +134,7 @@ export class MdxModel {
     const product = new Array(16);
     for (let clock = 0; clock < this.clocks; clock += 1) {
       if (clocks !== null && clocks !== undefined && !clocks.has(clock)) continue;
-      const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks, this.standOnly));
+      const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks, this.rule));
       this.playAttachments[clock] = attachmentMatrices(animation.nodes, pose);   // worn items follow these
       const groups = groupMatrices(pose, animation.groups);
       groups.forEach((g, index) => {
@@ -213,7 +212,7 @@ export class MdxModel {
     if (map !== null) this.acquired.push(map);
     // A texture animation (TXAN): its transform at the still pose, the start of the Stand sequence.
     const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
-    const uv = animation ? textureMatrix(animation, stillClock(this.meta)) : undefined;
+    const uv = animation ? textureMatrix(animation, stillClock(this.meta, this.rule)) : undefined;
     material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint,
       skinned ? this.bones : null);
     if (animation) this.textureAnimated.push({ material, animation });

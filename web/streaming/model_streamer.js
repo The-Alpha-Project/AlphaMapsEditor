@@ -380,7 +380,7 @@ export class ModelStreamer {
 
   async load(record) {
     record.state = 'loading';
-    const data = await this.loader.request('model', { url: record.variant.url }).catch((error) => {
+    const data = await this.loader.request('model', { url: record.variant.url, rule: record.variant.rule || null }).catch((error) => {
       record.state = 'failed';
       throw error;
     });

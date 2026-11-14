@@ -9,7 +9,7 @@
 
 Layouts (Engine/Source/MDLFile: Sequences.cpp, BinHandlers.cpp; Tempest/c4quaternioncompressed.h):
 
-    SEQS   count (u32), 140 bytes per sequence: name[80], start, end (i32), move speed, flags,
+    SEQS   count (u32), 140 bytes per sequence: name[80], start, end (i32), move speed, flags (1: NonLooping),
            bounds radius, min and max (floats), frequency, replay start and end, blend time
     GLBS   one u32 length per global sequence
     track  key count (u32), interpolation (u32: 0 none, 1 linear, 2 hermite, 3 bezier), global
@@ -54,6 +54,7 @@ class Sequence:
     name: str
     start: int
     end: int
+    flags: int = 0  # 1: NonLooping (MDLFile/Sequences.cpp)
 
 
 @dataclass(frozen=True)
@@ -82,8 +83,8 @@ def sequences(model: MdxModel) -> list[Sequence]:
     for index in range(count):
         offset = 4 + index * _SEQUENCE_SIZE
         name = raw[offset : offset + 80].split(b"\0", 1)[0].decode("latin-1")
-        start, end = struct.unpack_from("<ii", raw, offset + 80)
-        found.append(Sequence(name, int(start), int(end)))
+        start, end, _speed, flags = struct.unpack_from("<iifI", raw, offset + 80)
+        found.append(Sequence(name, int(start), int(end), int(flags)))
     return found
 
 

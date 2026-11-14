@@ -157,7 +157,7 @@ const ATTRIBUTE_NAMES = { POSITION: 'position', NORMAL: 'normal', TEXCOORD_0: 'u
 // objects instead of tens of thousands (Stormwind took 26-28 ms to receive as
 // one object per primitive). The scene's doodad list is left out until the
 // doodads need it (step 3.4).
-async function loadModel({ url }) {
+async function loadModel({ url, rule = null }) {
   const buffer = await (await fetchOk(url)).arrayBuffer();
   const { json, binary } = splitGlb(buffer);
   const base = new URL(url, self.location.href);
@@ -169,7 +169,8 @@ async function loadModel({ url }) {
   // the tracks never reach the page: each geoset's alpha and colour at that moment (alpha 0 hides it and its
   // bones), the merged arrays posed before packing, attachment points and emitter positions in the meta.
   const mdxNodes = sceneExtras.nodes || [];
-  const clock = stillClock({ sequences: sceneExtras.sequences, globalSequences: sceneExtras.global_sequences });
+  // rule: a game object's sequence choice (mdx/mdx_tracks.js goSequence), else null.
+  const clock = stillClock({ sequences: sceneExtras.sequences, globalSequences: sceneExtras.global_sequences }, rule);
   const hiddenGeosets = new Set();
   for (const node of json.nodes || []) {
     const extras = node.extras;

@@ -126,26 +126,51 @@ function withWidth(track, width) {
   return track;
 }
 
-export function hasStand(meta) {
-  return (meta.sequences || []).some(([name]) => name.toLowerCase().startsWith('stand'));
-}
-
-// The still clock: the start of the first Stand sequence (else the first), global sequences at 0.
-export function stillClock(meta) {
+// The still clock: the start of the first Stand sequence (else the first), global sequences at 0. rule: a game
+// object's sequence (goSequence) at its start, or at its end when it is held there.
+export function stillClock(meta, rule = null) {
   const list = meta.sequences || [];
-  const stand = list.find(([name]) => name.toLowerCase().startsWith('stand')) || list[0];
-  const sequence = stand ? { start: stand[1], end: stand[2] } : { start: 0, end: 0 };
-  return { sequence, time: sequence.start, globalLengths: meta.globalSequences || [], globalTime: 0 };
+  let chosen = list.find(([name]) => name.toLowerCase().startsWith('stand')) || list[0];
+  let atEnd = false;
+  if (rule !== null) {
+    const go = goSequence(meta, rule);
+    if (go.sequence !== null) { chosen = go.sequence; atEnd = go.mode === 'end'; }
+  }
+  const sequence = chosen ? { start: chosen[1], end: chosen[2] } : { start: 0, end: 0 };
+  return { sequence, time: atEnd ? sequence.end : sequence.start, globalLengths: meta.globalSequences || [],
+    globalTime: 0 };
 }
 
 // The clock while playing: the still sequence (Stand, else the first) looping from its start, `phase` (0..1) of a
-// loop ahead, global sequences at the elapsed time (they loop by their own lengths). standOnly (game objects):
-// only a Stand sequence loops; without one the sequence stays at its still time and only global sequences run.
-export function playClock(meta, seconds, phase = 0, standOnly = false) {
-  const still = stillClock(meta);
-  const loops = !standOnly || hasStand(meta);
+// loop ahead, global sequences at the elapsed time (they loop by their own lengths). rule: a game object's
+// (goSequence); a held sequence stays at its still time while global sequences run.
+export function playClock(meta, seconds, phase = 0, rule = null) {
+  const still = stillClock(meta, rule);
+  const loops = rule === null || goSequence(meta, rule).mode === 'loop';
   const length = loops ? still.sequence.end - still.sequence.start : 0;
   const ms = seconds * 1000 + phase * Math.max(length, 0);
-  const time = length > 0 ? still.sequence.start + (ms % length) : still.sequence.start;
+  const time = length > 0 ? still.sequence.start + (ms % length) : still.time;
   return { sequence: still.sequence, time, globalLengths: still.globalLengths, globalTime: ms };
+}
+
+// A game object's sequence as the 0.5.3 client picks it (WoW Object_C.cpp: every object starts on "Stand";
+// GameObject_C.cpp CGGameObject_C_TypeAnimated: SetSequence, UpdateState, HandleAnimFinished, s_stateAnimInfo).
+// Sequences are found by name (the first word: Stand, Closed, Open, Opened, ...). rule:
+//   'stand'   types the client never switches (generic, binder, chair, camera, map objects): Stand, looping, or
+//             played once and held at its end when it is NonLooping
+//   'closed'  a state-driven type in the ready state (1): Closed, restarted whenever it ends; without it the
+//             client plays Open backwards once and holds its start; without both, Stand restarted
+//   'opened'  a state-driven type in the active state (0): Opened, restarted; else Open held at its end; else Stand
+// -> {sequence: [name, start, end, flags] | null, mode: 'loop' | 'start' | 'end'}; no sequence: the still pose
+// stays (stillClock's default) and only global sequences run.
+export function goSequence(meta, rule) {
+  const list = meta.sequences || [];
+  const named = (name) => list.find(([full]) => full.trim().split(/\s+/)[0].toLowerCase() === name) || null;
+  const stand = named('stand');
+  if (rule === 'stand') return { sequence: stand, mode: stand && (stand[3] || 0) & 1 ? 'end' : 'loop' };
+  const own = named(rule === 'opened' ? 'opened' : 'closed');
+  if (own !== null) return { sequence: own, mode: 'loop' };
+  const open = named('open');
+  if (open !== null) return { sequence: open, mode: rule === 'opened' ? 'end' : 'start' };
+  return { sequence: stand, mode: 'loop' };
 }
