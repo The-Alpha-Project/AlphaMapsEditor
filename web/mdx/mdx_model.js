@@ -168,13 +168,15 @@ export class MdxModel {
     simulation.run(Math.min(emitter.life, MAX_WARM_UP_SECONDS) + 1);
     const snapshot = simulation.snapshot();
     if (snapshot.length === 0) return;
-    const part = this.particles.part(emitter, snapshot, simulation.capacity);
+    // While playing, the particles follow the emitter's node: its row in the bones texture (loader worker).
+    const skinned = this.bones !== null && emitter.group >= 0;
+    const part = this.particles.part(emitter, snapshot, simulation.capacity, skinned ? this.bones : null);
     part.simulation = simulation;
     part.emitter = emitter;
     this.particleParts.push(part);
     this.acquired.push(part.entry);
     this.bytes += geometryBytes(part.geometry);
-    this.parts.push({ geometry: part.geometry, material: part.material, renderOrder: PARTICLE_RENDER_ORDER });
+    this.parts.push({ geometry: part.geometry, material: part.material, renderOrder: PARTICLE_RENDER_ORDER, skinned });
   }
 
   // Whether the variant shows the geoset of this GLB node.

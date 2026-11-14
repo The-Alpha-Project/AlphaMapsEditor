@@ -47,6 +47,13 @@ uniform vec3 uInteriorDirection;
 uniform float uWorkLight;
 uniform float uInheritScale;
 uniform float uXYQuads;
+#ifdef SKINNED
+// The play key: the emitter node's matrix now times the inverse of its still matrix (mdx/mdx_model.js
+// animateSkeleton), its row in the model's bones texture, on the instance's phase clock.
+in float instancePhase;
+uniform highp sampler2D uBones;
+uniform float uBoneGroup;
+#endif
 out vec2 vUv;
 out vec4 vColor;
 out vec3 vLight;
@@ -59,11 +66,23 @@ void main() {
   mat4 placed = modelMatrix;
 #endif
   mat4 toView = viewMatrix * placed;
-  vec4 center = toView * vec4(position, 1.0);
+  vec3 pos = position;
+  vec3 vel = velocity;
+#ifdef SKINNED
+  int column = int(uBoneGroup) * 3;
+  int row = int(instancePhase);
+  vec4 r0 = texelFetch(uBones, ivec2(column, row), 0);
+  vec4 r1 = texelFetch(uBones, ivec2(column + 1, row), 0);
+  vec4 r2 = texelFetch(uBones, ivec2(column + 2, row), 0);
+  mat4 skin = mat4(r0.x, r1.x, r2.x, 0.0, r0.y, r1.y, r2.y, 0.0, r0.z, r1.z, r2.z, 0.0, r0.w, r1.w, r2.w, 1.0);
+  pos = (skin * vec4(pos, 1.0)).xyz;
+  vel = mat3(skin) * vel;
+#endif
+  vec4 center = toView * vec4(pos, 1.0);
   float scale = shape.x * mix(1.0, length(placed[0].xyz), uInheritScale);
   vec3 viewPosition;
   if (shape.z > 0.0) {
-    vec3 back = (toView * vec4(-velocity, 0.0)).xyz * shape.z;
+    vec3 back = (toView * vec4(-vel, 0.0)).xyz * shape.z;
     float speed2 = dot(back.xy, back.xy);
     if (speed2 >= ${MIN_TAIL_SPEED}) {
       vec2 side = back.xy * (scale / sqrt(speed2));
@@ -135,9 +154,11 @@ export class ParticleMaterials {
   // A model part for one emitter: its geometry (the snapshot's particles) and a new material on the
   // emitter's texture. The caller keeps `entry` (the texture) and gives both back with release().
   // capacity: the most particles the emitter can have alive (room for play to rewrite them in place).
-  part(emitter, snapshot, capacity = snapshot.length) {
+  // bones: the model's bones texture uniform when the particles follow the emitter's node while playing
+  // (emitter.group: its row), else null.
+  part(emitter, snapshot, capacity = snapshot.length, bones = null) {
     const entry = this.textures.acquire(emitter.texture, CLAMP, CLAMP);
-    const material = this.create(BLENDS[emitter.blend] || 'alpha', entry, emitter.flags);
+    const material = this.create(BLENDS[emitter.blend] || 'alpha', entry, emitter.flags, bones, emitter.group);
     return { geometry: particleGeometry(emitter, snapshot, capacity), material, entry };
   }
 
@@ -148,8 +169,9 @@ export class ParticleMaterials {
     this.textures.release(part.entry);
   }
 
-  create(blend, entry, flags) {
+  create(blend, entry, flags, bones = null, boneGroup = -1) {
     const defines = {};
+    if (bones !== null) defines.SKINNED = '';
     if (blend === 'alphakey') defines.ALPHA_TEST = '';
     if (blend === 'add') defines.ADDITIVE = '';
     if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
@@ -175,6 +197,8 @@ export class ParticleMaterials {
         uFogged: { value: flags & FLAG.UNFOGGED ? 0 : 1 },
         uInheritScale: { value: flags & FLAG.INHERIT_SCALE ? 1 : 0 },
         uXYQuads: { value: flags & FLAG.XY_QUADS ? 1 : 0 },
+        uBones: bones !== null ? bones : { value: null },
+        uBoneGroup: { value: boneGroup },
       },
     });
     applyBlend(material, blend);
@@ -193,15 +217,20 @@ export class ParticleMaterials {
     const geometry = particleGeometry({ style: STYLE.head }, [{ position: [0, 0, 0], velocity: [0, 0, 0],
       color: [1, 1, 1, 1], scale: 1, head: [0, 0], tail: [0, 0], cellSize: [1, 1], spin: 0, tailLength: 0 }]);
     geometry.setAttribute('instanceLight', new InstancedBufferAttribute(new Float32Array(4), 4));
+    const skinnedGeometry = geometry.clone();   // the attributes are part of the program key
+    skinnedGeometry.setAttribute('instancePhase', new InstancedBufferAttribute(new Float32Array(1), 1));
     const entry = { map: { value: null }, layer: { value: 0 } };
     const group = new Group();
-    const materials = BLENDS.map((blend) => {
-      const material = this.create(blend, entry, 0);
-      this.materials.delete(material);   // warm-up materials are not switched by setEnabled
-      material.visible = true;
-      group.add(new InstancedMesh(geometry, material, 1));
-      return material;
-    });
+    const materials = [];
+    for (const skinned of [false, true]) {
+      for (const blend of BLENDS) {
+        const material = this.create(blend, entry, 0, skinned ? { value: null } : null, 0);
+        this.materials.delete(material);   // warm-up materials are not switched by setEnabled
+        material.visible = true;
+        group.add(new InstancedMesh(skinned ? skinnedGeometry : geometry, material, 1));
+        materials.push(material);
+      }
+    }
     return { group, materials };
   }
 }

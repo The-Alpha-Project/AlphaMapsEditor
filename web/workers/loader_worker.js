@@ -214,7 +214,15 @@ async function loadModel({ url }) {
       groupCount += matrixGroups.length;
     });
   }
+  // Each particle emitter also gets a group of its own node, after the matrix groups, so its particles follow
+  // the node while playing (particles/particle_material.js SKINNED).
+  const emitterGroups = skinned ? (sceneExtras.emitters || []).map(() => { groupCount += 1; return groupCount - 1; }) : [];
   const stillInverse = new Float32Array(groupCount * 16);
+  (sceneExtras.emitters || []).forEach((emitter, index) => {
+    if (emitterGroups[index] === undefined) return;
+    const matrix = pose.get(emitter.id);
+    stillInverse.set(matrix ? invert(matrix) : IDENTITY_16, emitterGroups[index] * 16);
+  });
   const poser = skinned ? (node, arrays) => {
     const matrixGroups = ((json.nodes[node] || {}).extras || {}).matrix_groups;
     if (!matrixGroups || matrixGroups.length === 0 || !arrays._GROUP) return false;
@@ -252,9 +260,9 @@ async function loadModel({ url }) {
     globalSequences: sceneExtras.global_sequences || [],
     textureAnimations: sceneExtras.texture_animations || [],
     // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
-    emitters: (sceneExtras.emitters || []).map((emitter) => ({ ...emitter,
+    emitters: (sceneExtras.emitters || []).map((emitter, index) => ({ ...emitter,
       position: pose !== null && poser !== null ? posedPivot(pose, emitter.id, emitter.position) : emitter.position,
-      texture: new URL(emitter.texture, base).href })),
+      texture: new URL(emitter.texture, base).href, group: emitterGroups[index] ?? -1 })),
     attachments: pose !== null ? attachmentMatrices(mdxNodes, pose) : {},   // MDX: attachment id -> 16 numbers
     groupCount,   // MDX: matrix groups across the model (0: nothing to skin)
   };
@@ -278,9 +286,12 @@ async function loadAnimation({ url }) {
     const matrixGroups = (node.extras || {}).matrix_groups;
     if (matrixGroups && matrixGroups.length > 0) groups.push(...matrixGroups);
   }
+  for (const emitter of sceneExtras.emitters || []) groups.push([emitter.id]);   // as loadModel numbers them
   return { result: { nodes: sceneExtras.nodes || [], sequences: sceneExtras.sequences || [],
     globalSequences: sceneExtras.global_sequences || [], groups } };
 }
+
+const IDENTITY_16 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 // DOODAD_FLOATS per doodad (models/mesh_table.js). A doodad no group references (lit null) is not
 // drawn, as in the client: its model index is -1.
