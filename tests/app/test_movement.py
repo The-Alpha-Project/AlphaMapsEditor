@@ -24,6 +24,8 @@ def _spawn(spawn_id: int, entry: int, movement_type: int) -> dict[str, Any]:
         "position_y": 2.0,
         "position_z": 3.0,
         "ignored": 0,
+        "orientation": 0.5,
+        "flags_extra": 0x02000000 if spawn_id == 2 else 0,
     }
 
 
@@ -43,6 +45,7 @@ def test_path_lookup_order() -> None:
     assert 4 not in found  # type 2 without any path: stands still
     assert found[5].script_only and found[5].source == "guid"  # a wanderer's own path: only scripts walk it
     assert not found[1].script_only
+    assert found[2].always_run and not found[1].always_run and found[1].orientation == 0.5
 
 
 def test_movement_document() -> None:
@@ -56,6 +59,6 @@ def test_movement_document() -> None:
     document = movement_document(0, 49, 31, tile)
     assert document["paths"][0]["points"] == [[1, 4.0, 5.0, 6.0, 100.0, 30000]]
     assert document["wanderers"] == [
-        {"spawn": 2, "position": [7.0, 8.0, 9.0], "radius": 5.0, "ignored": True}
+        {"spawn": 2, "position": [7.0, 8.0, 9.0], "radius": 5.0, "ignored": True, "orientation": 0.0}
     ]
     assert document["formations"][0]["leader"] == 4

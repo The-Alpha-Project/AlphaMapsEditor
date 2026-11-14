@@ -13,6 +13,8 @@
 //   portalView.locateAt(position, instances, terrain)  -> {wmo, groups: [group]} or null: the interior WMO
 //                                                         group a unit stands in (its floor straight below
 //                                                         before the terrain), for culling units like doodads
+//   portalView.floorAt(position, instances, terrain, reach)  -> the floor height under a walking unit (a WMO
+//                                                         floor or the terrain, the higher), or null
 //
 // What each building shows (its reached groups, each with the screen rectangles it is seen through):
 //   outside   (ExtRender) every outdoor group in the view frustum, seen whole, and from each the
@@ -142,6 +144,25 @@ export class PortalView {
     const floor = this.nearestHit(candidates, false, within);
     if (floor === null || this.nearestHit(candidates, true, floor.distance) !== null) return null;
     return { wmo: floor.at.instance.placement.unique_id, groups: [floor.at.group] };
+  }
+
+  // The floor under a walking unit (movement/npc_walkers.js): the nearest surface below a point LINK_HEIGHT
+  // above `position` (three.js world), a WMO group's floor (indoor or outdoor: bridges, buildings) or the
+  // terrain, whichever is higher, within `reach` yards. -> the floor's height (three.js y), or null.
+  floorAt(position, instances, terrain, reach) {
+    const origin = this.point3 || (this.point3 = new Vector3());
+    origin.set(position.x, position.y + LINK_HEIGHT, position.z);
+    this.raycaster.set(origin, DOWN);
+    this.raycaster.far = reach + LINK_HEIGHT;
+    const ground = terrain.groundBelow(this.raycaster);
+    let nearest = ground === undefined ? Infinity : ground.distance;
+    const candidates = this.candidates(origin, instances);
+    for (const outdoor of [false, true]) {
+      const hit = this.nearestHit(candidates, outdoor, Math.min(nearest, this.raycaster.far));
+      if (hit !== null) nearest = hit.distance;
+    }
+    this.raycaster.far = DOWN_YARDS;
+    return Number.isFinite(nearest) ? origin.y - nearest : null;
   }
 
   groupShown(uniqueId, group) {

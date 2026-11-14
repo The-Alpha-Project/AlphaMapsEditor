@@ -29,14 +29,18 @@ from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
 from app.spawns.tiles import tile_bounds
 
 IDLE, WANDER, WAYPOINTS = 0, 1, 2
+ALWAYS_RUN = 0x02000000  # creature_template.flags_extra (CREATURE_FLAG_EXTRA_ALWAYS_RUN): runs its waypoints
 
 _SPAWNS = """
-SELECT s.spawn_id, s.position_x, s.position_y, s.position_z, s.movement_type, s.wander_distance, s.ignored,
-       CASE WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
-            WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2
-            WHEN s.spawn_entry3 <> 0 THEN s.spawn_entry3
-            ELSE s.spawn_entry4 END AS entry
-FROM {db}.spawns_creatures AS s
+SELECT s.spawn_id, s.position_x, s.position_y, s.position_z, s.orientation, s.movement_type,
+       s.wander_distance, s.ignored, x.entry, t.flags_extra
+FROM (SELECT s.*, CASE WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
+                       WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2
+                       WHEN s.spawn_entry3 <> 0 THEN s.spawn_entry3
+                       ELSE s.spawn_entry4 END AS entry
+      FROM {db}.spawns_creatures AS s) AS x
+JOIN {db}.spawns_creatures AS s ON s.spawn_id = x.spawn_id
+LEFT JOIN {db}.creature_template AS t ON t.entry = x.entry
 WHERE s.map = %s
   AND s.position_x > %s AND s.position_x <= %s
   AND s.position_y > %s AND s.position_y <= %s
@@ -72,6 +76,8 @@ class Path:
     script_only: bool  # a path of a spawn that does not walk waypoints by itself
     ignored: bool
     points: tuple[Waypoint, ...]
+    orientation: float = 0.0  # the spawn's facing
+    always_run: bool = False  # walks its waypoints at run speed (creature_template.flags_extra)
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,7 @@ class Wanderer:
     position: tuple[float, float, float]
     radius: float
     ignored: bool
+    orientation: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -124,7 +131,13 @@ class CreatureMovement:
         return MovementTile(
             paths=tuple(_paths(spawns, by_guid, by_entry, by_special)),
             wanderers=tuple(
-                Wanderer(int(s["spawn_id"]), _position(s), float(s["wander_distance"]), bool(s["ignored"]))
+                Wanderer(
+                    int(s["spawn_id"]),
+                    _position(s),
+                    float(s["wander_distance"]),
+                    bool(s["ignored"]),
+                    float(s["orientation"]),
+                )
                 for s in spawns
                 if int(s["movement_type"]) == WANDER and float(s["wander_distance"]) > 0
             ),
@@ -195,7 +208,19 @@ def _paths(
             source, points = "special", by_special[entry]
         else:
             continue
-        paths.append(Path(spawn_id, _position(spawn), source, not walks, bool(spawn["ignored"]), points))
+        always_run = bool(int(spawn["flags_extra"] or 0) & ALWAYS_RUN)
+        paths.append(
+            Path(
+                spawn_id,
+                _position(spawn),
+                source,
+                not walks,
+                bool(spawn["ignored"]),
+                points,
+                float(spawn["orientation"]),
+                always_run,
+            )
+        )
     return paths
 
 

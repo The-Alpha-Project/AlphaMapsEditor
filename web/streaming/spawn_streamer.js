@@ -33,7 +33,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 import { SpawnMarkers } from '../spawns/spawn_markers.js';
-import { ModelStreamer, phaseOf } from './model_streamer.js';
+import { ModelStreamer, rowOf } from './model_streamer.js';
 
 const GRID_CELL = 64;            // yards, for the marker plan
 const MARKER_REPLAN_MS = 150;    // at most this often while models come and go
@@ -166,24 +166,31 @@ export class SpawnStreamer {
       const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
       const key = `c${id}:${index}`;
       this.addInstance(key, this.itemVariant(item), 'creature', spawn, matrix);
-      const worn = { key, hostKey, hostInstance: `c${id}`, hostMatrix, attachment: item.attachment, applied: -1 };
+      const worn = { key, hostKey, hostInstance: `c${id}`, hostMatrix, attachment: item.attachment, applied: -1,
+        hostApplied: null };
       this.worn.push(worn);
       this.wornAll.push(worn);
     });
   }
 
-  // While playing: each worn item follows its creature's attachment point on the creature's phase clock, whenever
-  // that skeleton was posed again (mdx/mdx_model.js playAttachments).
+  // While playing: each worn item follows its creature's attachment point on the creature's row of its bones
+  // texture (streaming/model_streamer.js rowOf: its motion and phase clock), whenever that skeleton was posed
+  // again or the creature moved (a walker, movement/npc_walkers.js). A row not posed (a walker beyond the play
+  // radius) uses the frozen pose's points.
   followWorn() {
     this.wornAll = this.wornAll.filter((worn) => this.models.instances.has(worn.key));
     for (const worn of this.wornAll) {
       const model = this.models.modelOf(worn.hostKey);
-      if (model === null || model.poseVersion === worn.applied || model.playAttachments.length === 0) continue;
-      const points = model.playAttachments[phaseOf(worn.hostInstance, model.clocks)];
-      const point = points && points[worn.attachment];
+      const host = this.models.instances.get(worn.hostInstance);
+      if (model === null || host === undefined) continue;
+      if (model.poseVersion === worn.applied && host.matrix === worn.hostApplied) continue;
+      const points = model.playAttachments[rowOf(host, model, this.models.stillOf(host))];
+      let point = points && points[worn.attachment] && new Matrix4().fromArray(points[worn.attachment]);
+      if (!point) point = model.attachments().get(worn.attachment);
       if (point === undefined) continue;
       worn.applied = model.poseVersion;
-      this.models.moveInstance(worn.key, new Matrix4().multiplyMatrices(worn.hostMatrix, new Matrix4().fromArray(point)));
+      worn.hostApplied = host.matrix;
+      this.models.moveInstance(worn.key, new Matrix4().multiplyMatrices(host.matrix, point));
     }
   }
 

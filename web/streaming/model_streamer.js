@@ -16,6 +16,8 @@
 //   streamer.modelOf(variantKey)         the variant's MdxModel once it is ready, else null
 //   streamer.readyVersion                grows whenever a variant becomes ready
 //   streamer.moveInstance(key, matrix)   a new world matrix for one instance, written in place if drawn
+//   streamer.setMotion(key, motion)      'walk', 'run' or null: the instance's rows in its bones texture (rowOf)
+//   streamer.refreshBounds()             once per frame after moves: the instanced meshes' bounds again
 //   streamer.link(locate, version)       once per frame: links drawn 'link' instances, LINK_BUDGET_MS a frame,
 //                                        again whenever version (the placed buildings) changed
 //   streamer.cull(isShown)               once per frame, isShown(cull, position, radius): hides or shows drawn instances that have `cull`
@@ -44,7 +46,7 @@
 
 import { Box3, InstancedBufferAttribute, InstancedMesh, Matrix4, Sphere, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
-import { MdxModel } from '../mdx/mdx_model.js';
+import { MdxModel, MOTIONS } from '../mdx/mdx_model.js';
 import { geometryBytes } from '../stats/gpu_memory.js';
 import { LoadQueue } from './load_queue.js';
 
@@ -60,6 +62,7 @@ export class ModelStreamer {
     Object.assign(this, { scene, loader, settings, shared, wmoLight, memory, residency, textures, particles,
       firstDraws, config });
     this.held = new Set();          // instanced meshes with instances, not yet allowed their first draw
+    this.moved = new Set();         // records whose drawn instances moved this frame (refreshBounds)
     this.queue = new LoadQueue(config.name, 1);
     this.instances = new Map();   // key -> {key, variant, kind, matrix, position (three.js axes), scale, light,
     //                                       distance, cell, drawn}
@@ -223,12 +226,10 @@ export class ModelStreamer {
       && this.instances.get(instance.key) === instance);
     this.setDrawn(record, drawn);
     if (drawn.length > record.capacity) this.grow(record, drawn.length);
-    const clocks = record.model.clocks;
-    // An instance that never moves reads the bones texture's last row, the still pose (mdx/mdx_model.js).
-    const still = this.config.still || (() => false);
-    const phaseFor = (instance) => (still(instance) ? clocks : phaseOf(instance.key, clocks));
-    record.model.usedClocks = new Set(drawn.filter((instance) => !still(instance))
-      .map((instance) => phaseOf(instance.key, clocks)));
+    const model = record.model;
+    // Each instance's row of the bones texture (rowOf): its motion and phase clock, or the still pose.
+    const phaseFor = (instance) => rowOf(instance, model, this.stillOf(instance));
+    model.usedClocks = new Set(drawn.map(phaseFor).filter((row) => row !== model.stillRow));
     for (const mesh of record.meshes) {
       const light = mesh.geometry.getAttribute('instanceLight');
       const phase = mesh.geometry.getAttribute('instancePhase');
@@ -267,6 +268,37 @@ export class ModelStreamer {
       mesh.setMatrixAt(instance.slot, instance.hidden ? HIDDEN : matrix);
       mesh.instanceMatrix.needsUpdate = true;
     }
+    this.moved.add(record);
+  }
+
+  // An instance's motion ('walk', 'run' or null: standing), written in place into its row (rowOf).
+  setMotion(key, motion) {
+    const instance = this.instances.get(key);
+    if (instance === undefined || instance.motion === motion) return;
+    instance.motion = motion;
+    const record = this.models.get(instance.variant.key);
+    if (!instance.drawn || record === undefined || record.drawn[instance.slot] !== instance) return;
+    const row = rowOf(instance, record.model, this.stillOf(instance));
+    if (row !== record.model.stillRow && record.model.usedClocks !== null) record.model.usedClocks.add(row);
+    for (const mesh of record.meshes) {
+      const phase = mesh.geometry.getAttribute('instancePhase');
+      if (phase === undefined) continue;
+      phase.setX(instance.slot, row);
+      phase.needsUpdate = true;
+    }
+  }
+
+  // Once per frame after instances moved: the instanced meshes' bounds around their instances again, so a
+  // walker is not culled where its spawn's bounds end.
+  refreshBounds() {
+    for (const record of this.moved) {
+      for (const mesh of record.meshes) mesh.boundingSphere = boundsOf(record.drawn, mesh.geometry);
+    }
+    this.moved.clear();
+  }
+
+  stillOf(instance) {
+    return this.config.still ? this.config.still(instance) : false;
   }
 
   // The play key: every ready variant with something to move and drawn within `radius` yards moves (texture
@@ -321,8 +353,9 @@ export class ModelStreamer {
       if (record.state !== 'ready' || record.drawn.length === 0) continue;
       let changed = false;
       for (const instance of record.drawn) {
-        if (instance.cull === null) continue;
-        const hidden = !isShown(instance.cull, instance.position, record.model.radius * instance.scale);
+        // No group (outside, or a walker that came out of a building): shown, clearing an earlier hide.
+        const hidden = instance.cull === null ? false
+          : !isShown(instance.cull, instance.position, record.model.radius * instance.scale);
         if (hidden === instance.hidden) continue;
         instance.hidden = hidden;
         changed = true;
@@ -482,6 +515,14 @@ function boundsOf(drawn, geometry) {
     low[2] = Math.min(low[2], centre.z - r); high[2] = Math.max(high[2], centre.z + r);
   }
   return new Box3(new Vector3(...low), new Vector3(...high)).getBoundingSphere(new Sphere());
+}
+
+// An instance's row of its model's bones texture (mdx/mdx_model.js): the still row, or its motion's block
+// (standing, walking, running) at its phase clock.
+export function rowOf(instance, model, still = false) {
+  if (still) return model.stillRow;
+  const block = instance.motion ? Math.max(0, MOTIONS.indexOf(instance.motion)) : 0;
+  return block * model.clocks + phaseOf(instance.key, model.clocks);
 }
 
 // An instance's phase clock (0 .. clocks - 1), stable for its key, so a crowd is spread over the clocks.

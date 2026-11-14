@@ -153,6 +153,30 @@ export function playClock(meta, seconds, phase = 0, rule = null) {
   return { sequence: still.sequence, time, globalLengths: still.globalLengths, globalTime: ms };
 }
 
+// The clock of a walking or running unit: its Walk (else Run, else Stand) sequence looping at `rate` (speed / (the
+// sequence's move speed x the model's scale), as the client's DetermineWalkRunTimeScale), `phase` of a loop
+// ahead; global sequences at the elapsed time. The client falls back from a missing sequence the same way
+// (Unit_C.cpp ChooseAnimation).
+export function moveClock(meta, seconds, phase, motion, rate) {
+  const list = meta.sequences || [];
+  const named = (word) => list.find(([full]) => full.trim().split(/\s+/)[0].toLowerCase() === word);
+  const chosen = (motion === 'run' ? named('run') || named('walk') : named('walk') || named('run')) || null;
+  if (chosen === null) return playClock(meta, seconds, phase);
+  const length = chosen[2] - chosen[1];
+  const ms = seconds * 1000;
+  const time = length > 0 ? chosen[1] + ((ms * rate + phase * length) % length) : chosen[1];
+  return { sequence: { start: chosen[1], end: chosen[2] }, time, globalLengths: meta.globalSequences || [],
+    globalTime: ms };
+}
+
+// The move speed of the sequence moveClock plays (yards a second at scale 1), or 0.
+export function moveSpeed(meta, motion) {
+  const list = meta.sequences || [];
+  const named = (word) => list.find(([full]) => full.trim().split(/\s+/)[0].toLowerCase() === word);
+  const chosen = motion === 'run' ? named('run') || named('walk') : named('walk') || named('run');
+  return chosen ? Math.abs(chosen[4] || 0) : 0;
+}
+
 // A game object's sequence as the 0.5.3 client picks it (WoW Object_C.cpp: every object starts on "Stand";
 // GameObject_C.cpp CGGameObject_C_TypeAnimated: SetSequence, UpdateState, HandleAnimFinished, s_stateAnimInfo).
 // Sequences are found by name (the first word: Stand, Closed, Open, Opened, ...). rule:

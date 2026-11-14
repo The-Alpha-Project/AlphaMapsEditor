@@ -1,8 +1,7 @@
 // NPC movement shown in the world (step 3.8a), toggled with render.paths_key (O), off when the page opens.
-// Owner of the movement data on this page: fetched per tile from the app (GET /api/movement/<map>/<row>_<col>,
-// app/spawns/creatures/movement.py) once the view is on, kept once fetched.
+// The data comes from the MovementStore (movement/movement_store.js), asked for while the view is on.
 //
-//   const paths = new PathView({ scene, settings, loader, map, spawns, terrain })
+//   const paths = new PathView({ scene, settings, store, spawns, terrain })
 //   paths.update(eye)      once per frame, after the spawns are culled
 //   paths.dispose()
 //
@@ -23,10 +22,8 @@ import {
   BufferAttribute, BufferGeometry, CanvasTexture, Color, Group, LineBasicMaterial, LineDashedMaterial, LineSegments,
   Points, PointsMaterial, Raycaster, Sprite, SpriteMaterial, Vector3,
 } from 'three';
-import { tileKey, tilesWithin, worldToThree } from '../renderer/coordinates.js';
-import { LoadQueue } from '../streaming/load_queue.js';
+import { worldToThree } from '../renderer/coordinates.js';
 
-const CONCURRENT_FETCHES = 2;
 const LIFT = 0.15;              // yards above the points and the ground, against z-fighting
 const CIRCLE_SEGMENTS = 48;
 const REBUILD_MS = 200;         // how often the shown NPCs are checked
@@ -35,10 +32,9 @@ const LABEL_HEIGHT = 0.032;     // sprite height as a share of the view (size do
 const GOLDEN = 0.6180339887;
 
 export class PathView {
-  constructor({ scene, settings, loader, map, spawns, terrain }) {
-    Object.assign(this, { scene, settings, loader, map, spawns, terrain });
-    this.queue = new LoadQueue('movement', CONCURRENT_FETCHES);
-    this.tiles = new Map();   // tile key -> {state, npcs, object, signature}
+  constructor({ scene, settings, store, spawns, terrain }) {
+    Object.assign(this, { scene, settings, store, spawns, terrain });
+    this.tiles = new Map();   // tile key -> {npcs, object, signature}, built from the store's documents
     this.group = new Group();
     this.group.name = 'npc paths';
     this.group.visible = false;
@@ -72,15 +68,16 @@ export class PathView {
   update(eye) {
     if (!this.shown) return;
     const radius = this.settings.value('render.paths_radius');
-    for (const { row, col } of tilesWithin(eye.x, eye.y, radius)) this.request(tileKey(row, col));
-    this.queue.pump();
+    this.store.request(eye, radius);
+    for (const [key, stored] of this.store.tiles) {
+      if (stored.state === 'loaded' && !this.tiles.has(key)) this.add(key, stored.document);
+    }
     const now = performance.now();
     if (now - this.lastCheck < REBUILD_MS) return;
     this.lastCheck = now;
     const labelRadius = this.settings.value('render.paths_label_radius');
     const wantedLabels = new Set();
     for (const tile of this.tiles.values()) {
-      if (tile.state !== 'loaded') continue;
       const shown = tile.npcs.filter((npc) => this.npcShown(npc, eye, radius));
       const script = this.settings.value('render.paths_show_script') !== false;
       const signature = `${script}|${shown.map((npc) => npc.id).join(',')}`;
@@ -100,19 +97,6 @@ export class PathView {
       }
     }
     for (const [key, sprite] of this.labels) sprite.visible = wantedLabels.has(key);
-  }
-
-  request(key) {
-    if (this.tiles.has(key)) return;
-    this.tiles.set(key, { state: 'loading', npcs: [], object: null, signature: null });
-    const url = `/api/movement/${this.map.id}/${key}`;
-    this.queue.enqueue(key, 0, () => this.loader.request('json', { url }).then(
-      (document) => this.add(key, document),
-      (error) => {
-        this.tiles.get(key).state = 'failed';
-        throw error;
-      },
-    ));
   }
 
   // One entry per NPC with something to draw, in three.js axes.
@@ -136,7 +120,7 @@ export class PathView {
       const npc = npcOf(link.member, link.member_position, false);
       npc.formation.push(toThree(link.member_position, 1), toThree(link.leader_position, 1));
     }
-    this.tiles.set(key, { state: 'loaded', npcs: [...npcs.values()], object: null, signature: null });
+    this.tiles.set(key, { npcs: [...npcs.values()], object: null, signature: null });
   }
 
   npcShown(npc, eye, radius) {

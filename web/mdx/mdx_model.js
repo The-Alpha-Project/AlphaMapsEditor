@@ -29,9 +29,10 @@ import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_m
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { createMdxMaterial } from './mdx_material.js';
 import { attachmentMatrices, groupMatrices, nodePose } from './mdx_pose.js';
-import { playClock, stillClock, textureMatrix } from './mdx_tracks.js';
+import { moveClock, playClock, stillClock, textureMatrix } from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
+export const MOTIONS = ['stand', 'walk', 'run'];   // the bones texture's row blocks (rowOf)
 
 export class MdxModel {
   // clocks: the play key's phase clocks per model (render.play_clocks), rows of the bones texture.
@@ -54,14 +55,19 @@ export class MdxModel {
     // Skinning for the play key (mdx/mdx_material.js SKINNED): a model the loader worker posed keeps each
     // vertex's matrix group; the bones texture holds per group and clock its matrix relative to the still pose
     // (identity until it plays), the tracks come from the worker on the first play (animation).
-    // One row more than the clocks: row `clocks` stays the identity, the still pose, for instances that never
-    // move (game objects of the types in render.play_still_go_types; streaming/model_streamer.js).
-    this.bones = (meta.groupCount || 0) > 0 && data.stillInverse ? { value: bonesTexture(meta.groupCount, clocks + 1) }
-      : null;
+    // Rows of the bones texture: per motion (MOTIONS: standing, walking, running) one row per phase clock, then
+    // one row that stays the identity, the still pose, for instances that never move (game objects of the
+    // types in render.play_still_go_types; streaming/model_streamer.js rowOf).
+    this.stillRow = MOTIONS.length * clocks;
+    this.bones = (meta.groupCount || 0) > 0 && data.stillInverse
+      ? { value: bonesTexture(meta.groupCount, this.stillRow + 1) } : null;
+    // Walking and running animations play at speed / (the sequence's move speed x the model's scale), as the
+    // client's DetermineWalkRunTimeScale; set by the walkers (movement/npc_walkers.js): {walk, run}.
+    this.moveRates = { walk: 1, run: 1 };
     this.animation = null;
     this.lastAnimated = 0;
-    this.usedClocks = null;   // the clocks drawn instances use (streaming/model_streamer.js)
-    this.playAttachments = [];   // per clock, while playing: attachment id -> 16 numbers (model space, glTF axes)
+    this.usedClocks = null;   // the rows drawn instances use (streaming/model_streamer.js rowOf)
+    this.playAttachments = [];   // per row, while playing: attachment id -> 16 numbers (model space, glTF axes)
     this.poseVersion = 0;        // grows with every skeleton update
     this.emitters = [...(meta.emitters || [])];
     this.bytes = 0;
@@ -125,17 +131,22 @@ export class MdxModel {
   // its time, each matrix group's matrix times the inverse of its still matrix, written as the bones texture's
   // rows. All instances on one clock move together; instances are spread over the clocks.
   // clocks: the phase clocks drawn instances use (all when not known).
-  animateSkeleton(seconds, clocks = null) {
+  animateSkeleton(seconds, rows = null) {
     const animation = this.animation;
     const texture = this.bones.value;
     const pixels = texture.image.data;
     const width = texture.image.width;
     const inverse = this.data.stillInverse;
     const product = new Array(16);
-    for (let clock = 0; clock < this.clocks; clock += 1) {
-      if (clocks !== null && clocks !== undefined && !clocks.has(clock)) continue;
-      const pose = nodePose(animation.nodes, playClock(animation, seconds, clock / this.clocks, this.rule));
+    for (let clock = 0; clock < this.stillRow; clock += 1) {
+      if (rows !== null && rows !== undefined && !rows.has(clock)) continue;
+      const motion = MOTIONS[Math.floor(clock / this.clocks)];
+      const phase = (clock % this.clocks) / this.clocks;
+      const at = motion === 'stand' ? playClock(animation, seconds, phase, this.rule)
+        : moveClock(animation, seconds, phase, motion, this.moveRates[motion]);
+      const pose = nodePose(animation.nodes, at);
       this.playAttachments[clock] = attachmentMatrices(animation.nodes, pose);   // worn items follow these
+      texture.addUpdateRange(clock * width * 4, width * 4);   // only the rows posed go to the GPU
       const groups = groupMatrices(pose, animation.groups);
       groups.forEach((g, index) => {
         const s = inverse.subarray(index * 16, index * 16 + 16);

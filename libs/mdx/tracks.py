@@ -55,6 +55,7 @@ class Sequence:
     start: int
     end: int
     flags: int = 0  # 1: NonLooping (MDLFile/Sequences.cpp)
+    move_speed: float = 0.0  # yards a second the animation covers (the client scales Walk and Run by it)
 
 
 @dataclass(frozen=True)
@@ -83,8 +84,8 @@ def sequences(model: MdxModel) -> list[Sequence]:
     for index in range(count):
         offset = 4 + index * _SEQUENCE_SIZE
         name = raw[offset : offset + 80].split(b"\0", 1)[0].decode("latin-1")
-        start, end, _speed, flags = struct.unpack_from("<iifI", raw, offset + 80)
-        found.append(Sequence(name, int(start), int(end), int(flags)))
+        start, end, speed, flags = struct.unpack_from("<iifI", raw, offset + 80)
+        found.append(Sequence(name, int(start), int(end), int(flags), float(speed)))
     return found
 
 

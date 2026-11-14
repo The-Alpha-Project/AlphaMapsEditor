@@ -25,6 +25,8 @@ import { WmoStreamer } from '../streaming/wmo_streamer.js';
 import { DoodadStreamer } from '../streaming/doodad_streamer.js';
 import { PlacementStore } from '../streaming/placement_store.js';
 import { SpawnStore } from '../streaming/spawn_store.js';
+import { MovementStore } from '../movement/movement_store.js';
+import { NpcWalkers } from '../movement/npc_walkers.js';
 import { PathView } from '../paths/path_view.js';
 import { SpawnStreamer } from '../streaming/spawn_streamer.js';
 import { markerProgramVariants } from '../spawns/spawn_markers.js';
@@ -159,10 +161,16 @@ export class WorldView {
     this.wmos.groupShown = (uniqueId, group) => this.portalView.groupShown(uniqueId, group);
     this.spawnStore = new SpawnStore({ loader, map });
     this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
-    // NPC paths (paths/path_view.js), on or off as they were on the previous map.
+    // NPC movement (movement/movement_store.js): the paths view (paths/path_view.js, on or off as it was on the
+    // previous map) and the walkers (movement/npc_walkers.js).
+    this.movementStore = new MovementStore({ loader, map });
     const pathsShown = this.paths !== undefined && this.paths.shown;
-    this.paths = new PathView({ scene: this.scene, settings: this.settings, loader, map, spawns: this.spawns,
-      terrain: this.streamer });
+    this.paths = new PathView({ scene: this.scene, settings: this.settings, store: this.movementStore,
+      spawns: this.spawns, terrain: this.streamer });
+    this.walkers = new NpcWalkers({ settings: this.settings, store: this.movementStore, spawns: this.spawns,
+      floorAt: (position, reach) => this.portalView.floorAt(position, this.wmos.instances.values(), this.streamer,
+        reach),
+      buildings: () => this.wmos.version });
     if (pathsShown) { this.paths.shown = true; this.paths.group.visible = true; }
     this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
       residency: this.residency, textures: this.modelTextures, pool: this.pool });
@@ -291,12 +299,16 @@ export class WorldView {
     const clock = this.playClock;
     clock.update(frameSeconds);
     if (clock.seconds > 0) this.liquidMaterials.animate(clock.seconds);
+    // Walking NPCs (movement/npc_walkers.js) stand where the clock's seconds put them, playing or not, so an
+    // instance that streams in while stopped is placed too; their worn items follow.
+    this.walkers.update(clock, this.camera.world);
+    this.spawns.followWorn();
     if (!clock.playing) return;
     const radius = this.settings.value('render.play_radius');
     const budget = { left: SKELETON_BUDGET_MS };   // posing skeletons, shared by spawns and doodads, nearest kind first
     this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget);
     this.doodads.models.animate(clock.seconds, frameSeconds, radius, budget);
-    this.spawns.followWorn();
+    this.spawns.followWorn();   // again: the skeletons posed this frame
   }
 
   frame(now) {
@@ -343,6 +355,7 @@ export class WorldView {
     this.spawns.update(eye, fogFar);
     this.spawns.cull((position) => this.portalView.locateAt(position, this.wmos.instances.values(), this.streamer),
       (cull, position, radius) => this.portalView.doodadShown(cull, position, radius), this.wmos.version);
+    this.movementStore.update();
     this.paths.update(eye);   // after the spawns' culling: an NPC's path follows its creature
     this.modelTextures.update(this.settings);
     this.residency.enforce();

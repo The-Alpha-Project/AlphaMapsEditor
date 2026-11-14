@@ -1,0 +1,139 @@
+// NPCs walking their routes while playing (step 3.8b). Owner of the walkers: which spawn walks which route,
+// and placing their model instances each frame.
+//
+//   const walkers = new NpcWalkers({ settings, store, spawns, floorAt, buildings })
+//   walkers.update(clock, eye)     once per frame after the play clock, before the models are animated
+//
+// A walker's place is a pure function of the play clock's seconds (movement/npc_routes.js): nothing steps from
+// frame to frame, so an NPC coming into view stands where its route has taken it, and stopping play leaves
+// everyone where they are. Every walker whose model instance exists is placed (cheap); within
+// render.play_radius it also stands on the floor and plays Walk or Run while moving and Stand while waiting:
+//   floor     floorAt (wmo/wmo_portals.js): from 1.5 yards above the route's height down, the nearer of a WMO
+//             floor (bridges, buildings) and the terrain, as the client's collision keeps a unit on what it
+//             walks on; the route's own height where none is found. Looked up per yard and kept
+//             (most walkers repeat their routes), cleared when buildings come or go; new spots at most every
+//             FLOOR_EVERY_FRAMES frames within FLOOR_BUDGET_MS, none for walkers portal culling hides; the
+//             route's height (the server's points, straight between them) until then
+//   motion    streaming/model_streamer.js setMotion: the instance's rows of its bones texture; the animation
+//             plays at speed / (the sequence's move speed x the model's scale), as the client's
+//             DetermineWalkRunTimeScale (one rate per model, from the first walker of it)
+//   portals   the instance is linked again (its WMO group, model_streamer link) after every yard it walked
+// Which spawns walk (app/spawns/creatures/movement.py): type 2 with a path, at the walking speed (the run speed
+// with the template's always-run flag); type 1 wanders within its radius. Paths only scripts walk do not move.
+// NPCs drawn as markers (no model) stay at their spawns.
+
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import { moveSpeed } from '../mdx/mdx_tracks.js';
+import { worldToThree } from '../renderer/coordinates.js';
+import { RUN_SPEED, WALK_SPEED, WanderRoute, waypointRoute } from './npc_routes.js';
+
+const UP = new Vector3(0, 1, 0);
+const FLOOR_BUDGET_MS = 0.5;
+const FLOOR_EVERY_FRAMES = 2;   // a lookup in a big WMO (Stormwind) costs about 0.8 ms: at most one every other frame
+const FLOOR_REACH = 6;          // yards below the route's height a floor is looked for
+const FLOOR_CACHE_LIMIT = 100000;
+const RELINK_YARDS = 1;
+
+export class NpcWalkers {
+  constructor({ settings, store, spawns, floorAt, buildings }) {
+    Object.assign(this, { settings, store, spawns, floorAt, buildings });
+    this.walkers = new Map();     // instance key 'c<spawn id>' -> {route, motion, speed}
+    this.seenVersion = -1;
+    this.addedTiles = new Set();
+    this.floors = new Map();      // spot -> floor height (three.js y)
+    this.floorsFor = -1;          // the buildings' version the floors were found with
+    this.position = new Vector3();
+    this.quaternion = new Quaternion();
+    this.scale = new Vector3();
+    this.stats = { walkers: 0, placed: 0, floorLookups: 0, ms: 0 };
+  }
+
+  update(clock, eye) {
+    if (clock.seconds <= 0) return;   // never played: everyone at their spawns
+    const started = performance.now();
+    this.store.request(eye, this.settings.value('lod.model_render_radius'));
+    if (this.store.version !== this.seenVersion) this.addRoutes();
+    if (this.buildings() !== this.floorsFor || this.floors.size > FLOOR_CACHE_LIMIT) {
+      this.floors.clear();
+      this.floorsFor = this.buildings();
+    }
+    const models = this.spawns.models;
+    const radius = this.settings.value('render.play_radius');
+    this.frame = (this.frame || 0) + 1;
+    const floorDeadline = this.frame % FLOOR_EVERY_FRAMES === 0 ? performance.now() + FLOOR_BUDGET_MS : 0;
+    let placed = 0;
+    let lookups = 0;
+    for (const [key, walker] of this.walkers) {
+      const instance = models.instances.get(key);
+      if (instance === undefined) continue;
+      const at = walker.route.at(clock.seconds);
+      worldToThree(at.x, at.y, at.z, this.position);
+      const near = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z) <= radius;
+      if (near) {
+        const spot = `${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z)}`;
+        let floor = this.floors.get(spot);
+        if (floor === undefined && !instance.hidden && performance.now() < floorDeadline) {
+          floor = this.floorAt(this.position, FLOOR_REACH);
+          lookups += 1;
+          if (floor !== null) this.floors.set(spot, floor);
+        }
+        if (floor !== undefined && floor !== null) this.position.y = floor;
+      }
+      this.place(instance, walker, at.facing);
+      placed += 1;
+      if (clock.playing) {   // stopped: everyone keeps the pose they stopped in
+        const motion = near && at.moving ? walker.motion : null;
+        if (motion !== null) this.rate(instance, walker);
+        models.setMotion(key, motion);
+      }
+    }
+    models.refreshBounds();
+    this.stats = { walkers: this.walkers.size, placed, floorLookups: lookups, ms: performance.now() - started };
+  }
+
+  // The instance at this.position facing `facing`, written only when it changed; linked again after a yard.
+  place(instance, walker, facing) {
+    const last = walker.placed;
+    if (last !== undefined && last.facing === facing && last.position.distanceToSquared(this.position) < 1e-6) return;
+    this.quaternion.setFromAxisAngle(UP, facing);
+    const matrix = new Matrix4().compose(this.position, this.quaternion, this.scale.setScalar(instance.scale));
+    this.spawns.models.moveInstance(instance.key, matrix);
+    walker.placed = { facing, position: this.position.clone() };
+    if (walker.linkedAt === undefined || walker.linkedAt.distanceTo(this.position) > RELINK_YARDS) {
+      walker.linkedAt = this.position.clone();
+      instance.linkVersion = -1;   // model_streamer link() places it in its WMO group again
+    }
+  }
+
+  // The model's walking or running rate, from the first walker of it (the client's DetermineWalkRunTimeScale).
+  rate(instance, walker) {
+    const model = this.spawns.models.modelOf(instance.variant.key);
+    if (model === null || model.rateSet?.[walker.motion]) return;
+    const speed = moveSpeed(model.animation || model.meta, walker.motion);
+    model.moveRates[walker.motion] = speed > 0 ? walker.speed / (speed * instance.scale) : 1;
+    model.rateSet = { ...(model.rateSet || {}), [walker.motion]: true };
+  }
+
+  addRoutes() {
+    this.seenVersion = this.store.version;
+    for (const [key, tile] of this.store.tiles) {
+      if (tile.state !== 'loaded' || this.addedTiles.has(key)) continue;
+      this.addedTiles.add(key);
+      for (const path of tile.document.paths) {
+        if (path.script_only || path.points.length === 0) continue;
+        const speed = path.always_run ? RUN_SPEED : WALK_SPEED;
+        this.walkers.set(`c${path.spawn}`, { route: waypointRoute(path, speed), motion: path.always_run ? 'run' : 'walk',
+          speed });
+      }
+      for (const wanderer of tile.document.wanderers) {
+        this.walkers.set(`c${wanderer.spawn}`, { route: new WanderRoute(wanderer, seedOf(wanderer.spawn)),
+          motion: 'walk', speed: WALK_SPEED });
+      }
+    }
+  }
+}
+
+// A wanderer's seed: its spawn id, mixed (a fixed value per spawn, so every load walks the same).
+function seedOf(spawnId) {
+  return Math.imul(spawnId ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+}

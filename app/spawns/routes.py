@@ -26,9 +26,9 @@ when render.show_invisible_objects is on).
 
 GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
     {"map", "row", "col",
-     "paths":      [{spawn, position, source ("guid" | "entry" | "special"), script_only, ignored,
-                     points: [[point, x, y, z, orientation, wait_ms]]}],
-     "wanderers":  [{spawn, position, radius, ignored}],
+     "paths":      [{spawn, position, orientation, source ("guid" | "entry" | "special"), script_only,
+                     ignored, always_run, points: [[point, x, y, z, orientation, wait_ms]]}],
+     "wanderers":  [{spawn, position, orientation, radius, ignored}],
      "formations": [{member, leader, member_position, leader_position, distance, angle}]}
 for the NPC spawns in the tile.
 """
@@ -85,11 +85,19 @@ def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> d
                 "script_only": path.script_only,
                 "ignored": path.ignored,
                 "points": [[p.point, *p.position, p.orientation, p.wait_ms] for p in path.points],
+                "orientation": path.orientation,
+                "always_run": path.always_run,
             }
             for path in found.paths
         ],
         "wanderers": [
-            {"spawn": w.spawn_id, "position": list(w.position), "radius": w.radius, "ignored": w.ignored}
+            {
+                "spawn": w.spawn_id,
+                "position": list(w.position),
+                "radius": w.radius,
+                "ignored": w.ignored,
+                "orientation": w.orientation,
+            }
             for w in found.wanderers
         ],
         "formations": [
