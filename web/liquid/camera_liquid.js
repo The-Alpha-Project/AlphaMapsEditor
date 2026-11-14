@@ -38,6 +38,35 @@ export class CameraLiquid {
     for (const [x, y] of NEAR_CORNERS) {
       this.point.y = Math.min(this.point.y, this.corner.set(x, y, -1).unproject(camera).y);
     }
+    let nearest = REACH;
+    let hit = null;
+    for (const mesh of this.meshesAt(terrain, wmos)) {
+      const above = this.surfaceAbove(mesh);
+      if (above !== null && above < nearest) { nearest = above; hit = mesh; }
+    }
+    if (hit === null) {
+      this.liquid = CAMERA_LIQUID.none;
+    } else {
+      const kind = hit.userData.liquidKind;
+      this.liquid = typeof kind === 'string' ? WMO_KIND[kind] ?? CAMERA_LIQUID.none : TERRAIN_KIND[kind] ?? CAMERA_LIQUID.none;
+    }
+    return this.liquid;
+  }
+
+  // The nearest liquid surface over `point` (three.js world) within `reach` yards above it -> its height (three.js
+  // y), or null. For walkers (movement/npc_walkers.js): one whose floor lies under a liquid swims at its surface.
+  surfaceOver(point, terrain, wmos, reach) {
+    this.point.copy(point);
+    let nearest = Infinity;
+    for (const mesh of this.meshesAt(terrain, wmos)) {
+      const above = this.surfaceAbove(mesh);
+      if (above !== null && above < nearest) nearest = above;
+    }
+    return nearest <= reach ? point.y + nearest : null;
+  }
+
+  // The liquid meshes around this.point: the fine terrain tile's and those of the buildings whose box holds it.
+  meshesAt(terrain, wmos) {
     const meshes = [];
     const { row, col } = tileOf(-this.point.z, -this.point.x);
     const fine = terrain.fine.get(tileKey(row, col));
@@ -51,19 +80,7 @@ export class CameraLiquid {
       if (world.x < low[0] || world.x > high[0] || world.y < low[1] || world.y > high[1]) continue;
       instance.group.traverse((object) => { if (object.isMesh && object.userData.liquidKind !== undefined) meshes.push(object); });
     }
-    let nearest = REACH;
-    let hit = null;
-    for (const mesh of meshes) {
-      const above = this.surfaceAbove(mesh);
-      if (above !== null && above < nearest) { nearest = above; hit = mesh; }
-    }
-    if (hit === null) {
-      this.liquid = CAMERA_LIQUID.none;
-    } else {
-      const kind = hit.userData.liquidKind;
-      this.liquid = typeof kind === 'string' ? WMO_KIND[kind] ?? CAMERA_LIQUID.none : TERRAIN_KIND[kind] ?? CAMERA_LIQUID.none;
-    }
-    return this.liquid;
+    return meshes;
   }
 
   // How far above the point (world yards) the mesh's surface is, or null when it is not above it.

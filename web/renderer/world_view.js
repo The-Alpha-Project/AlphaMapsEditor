@@ -170,6 +170,7 @@ export class WorldView {
     this.walkers = new NpcWalkers({ settings: this.settings, store: this.movementStore, spawns: this.spawns,
       floorAt: (position, reach) => this.portalView.floorAt(position, this.wmos.instances.values(), this.streamer,
         reach),
+      liquidOver: (position, reach) => this.cameraLiquid.surfaceOver(position, this.streamer, this.wmos, reach),
       buildings: () => this.wmos.version });
     if (pathsShown) { this.paths.shown = true; this.paths.group.visible = true; }
     this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,

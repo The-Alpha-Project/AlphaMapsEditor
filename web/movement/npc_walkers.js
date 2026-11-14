@@ -1,16 +1,19 @@
 // NPCs walking their routes while playing (step 3.8b). Owner of the walkers: which spawn walks which route,
 // and placing their model instances each frame.
 //
-//   const walkers = new NpcWalkers({ settings, store, spawns, floorAt, buildings })
+//   const walkers = new NpcWalkers({ settings, store, spawns, floorAt, liquidOver, buildings })
 //   walkers.update(clock, eye)     once per frame after the play clock, before the models are animated
 //
 // A walker's place is a pure function of the play clock's seconds (movement/npc_routes.js): nothing steps from
 // frame to frame, so an NPC coming into view stands where its route has taken it, and stopping play leaves
 // everyone where they are. Every walker whose model instance exists is placed (cheap); within
 // render.play_radius it also stands on the floor and plays Walk or Run while moving and Stand while waiting:
-//   floor     floorAt (wmo/wmo_portals.js): from 1.5 yards above the route's height down, the nearer of a WMO
-//             floor (bridges, buildings) and the terrain, as the client's collision keeps a unit on what it
-//             walks on; the route's own height where none is found. Looked up per yard and kept
+//   floor     floorAt (wmo/wmo_portals.js): from 1.5 yards above the route's height down (never the terrain over
+//             Undercity or a bridge over the walker), a WMO floor (streets, bridges, buildings) before the
+//             terrain when higher or near the route's height (the Cleft of Shadow), as the client's collision
+//             keeps a unit on what it walks on; a floor under a liquid gives the liquid's surface
+//             (liquidOver, liquid/camera_liquid.js: the NPC swims there; no swim animation yet); the route's
+//             own height where none is found. Looked up per yard and kept
 //             (most walkers repeat their routes), cleared when buildings come or go; new spots at most every
 //             FLOOR_EVERY_FRAMES frames within FLOOR_BUDGET_MS, none for walkers portal culling hides; the
 //             route's height (the server's points, straight between them) until then
@@ -33,10 +36,11 @@ const FLOOR_EVERY_FRAMES = 2;   // a lookup in a big WMO (Stormwind) costs about
 const FLOOR_REACH = 6;          // yards below the route's height a floor is looked for
 const FLOOR_CACHE_LIMIT = 100000;
 const RELINK_YARDS = 1;
+const LINK_HEIGHT = 1.5;        // yards above the route's height the floor lookup starts (wmo/wmo_portals.js)
 
 export class NpcWalkers {
-  constructor({ settings, store, spawns, floorAt, buildings }) {
-    Object.assign(this, { settings, store, spawns, floorAt, buildings });
+  constructor({ settings, store, spawns, floorAt, liquidOver, buildings }) {
+    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings });
     this.walkers = new Map();     // instance key 'c<spawn id>' -> {route, motion, speed}
     this.seenVersion = -1;
     this.addedTiles = new Set();
@@ -73,7 +77,7 @@ export class NpcWalkers {
         const spot = `${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z)}`;
         let floor = this.floors.get(spot);
         if (floor === undefined && !instance.hidden && performance.now() < floorDeadline) {
-          floor = this.floorAt(this.position, FLOOR_REACH);
+          floor = this.standAt(this.position);
           lookups += 1;
           if (floor !== null) this.floors.set(spot, floor);
         }
@@ -89,6 +93,16 @@ export class NpcWalkers {
     }
     models.refreshBounds();
     this.stats = { walkers: this.walkers.size, placed, floorLookups: lookups, ms: performance.now() - started };
+  }
+
+  // Where a walker at `position` (three.js; the route's height) stands: its floor, or the surface of a liquid
+  // over that floor up to LINK_HEIGHT above the route's height. -> three.js y, or null.
+  standAt(position) {
+    const floor = this.floorAt(position, FLOOR_REACH);
+    if (floor === null) return null;
+    const below = this.below || (this.below = new Vector3());
+    const surface = this.liquidOver(below.set(position.x, floor, position.z), position.y + LINK_HEIGHT - floor);
+    return surface === null ? floor : surface;
   }
 
   // The instance at this.position facing `facing`, written only when it changed; linked again after a yard.

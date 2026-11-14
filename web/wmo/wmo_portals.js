@@ -71,6 +71,7 @@ const DOWN = new Vector3(0, -1, 0);
 const UP = new Vector3(0, 1, 0);
 const SUNKEN_FLOOR = 6;   // yards; see locate()
 const LINK_HEIGHT = 1.5;   // yards above a unit where its linking ray starts (CMap::LinkEntity)
+const NEAR_FLOOR = 1.5;   // yards from a walker's route height within which a WMO floor beats higher terrain
 const MAX_STEPS = 20000;   // portal steps per building and frame, against runaway walks in dense cities
 const FULL = Object.freeze({ l: -1, r: 1, t: -1, b: 1 });
 
@@ -146,23 +147,33 @@ export class PortalView {
     return { wmo: floor.at.instance.placement.unique_id, groups: [floor.at.group] };
   }
 
-  // The floor under a walking unit (movement/npc_walkers.js): the nearest surface below a point LINK_HEIGHT
-  // above `position` (three.js world), a WMO group's floor (indoor or outdoor: bridges, buildings) or the
-  // terrain, whichever is higher, within `reach` yards. -> the floor's height (three.js y), or null.
+  // The floor under a walking unit (movement/npc_walkers.js), looked for from LINK_HEIGHT above `position` (three.js
+  // world; the route's own height) down to `reach` yards below it, so walkers below the terrain (Undercity) or
+  // under a bridge never see the surface above them. A WMO group's floor (indoor or outdoor: streets, bridges,
+  // buildings; the higher of them) takes precedence over the terrain when it is higher, or within NEAR_FLOOR
+  // yards of the route's height: in the Cleft of Shadow the terrain runs 1-4 yards above the floor, and a
+  // walker there stays on the floor; a cellar further below a walker on the terrain does not pull it down.
+  // -> the floor's height (three.js y), or null.
   floorAt(position, instances, terrain, reach) {
     const origin = this.point3 || (this.point3 = new Vector3());
     origin.set(position.x, position.y + LINK_HEIGHT, position.z);
     this.raycaster.set(origin, DOWN);
-    this.raycaster.far = reach + LINK_HEIGHT;
+    const far = reach + LINK_HEIGHT;
+    this.raycaster.far = far;
     const ground = terrain.groundBelow(this.raycaster);
-    let nearest = ground === undefined ? Infinity : ground.distance;
     const candidates = this.candidates(origin, instances);
+    let wmo = null;
     for (const outdoor of [false, true]) {
-      const hit = this.nearestHit(candidates, outdoor, Math.min(nearest, this.raycaster.far));
-      if (hit !== null) nearest = hit.distance;
+      const hit = this.nearestHit(candidates, outdoor, wmo === null ? far : wmo.distance);
+      if (hit !== null) wmo = hit;
     }
     this.raycaster.far = DOWN_YARDS;
-    return Number.isFinite(nearest) ? origin.y - nearest : null;
+    const groundY = ground === undefined ? null : origin.y - ground.distance;
+    const wmoY = wmo === null ? null : origin.y - wmo.distance;
+    if (wmoY !== null && (groundY === null || wmoY >= groundY || Math.abs(wmoY - position.y) <= NEAR_FLOOR)) {
+      return wmoY;
+    }
+    return groundY;
   }
 
   groupShown(uniqueId, group) {
