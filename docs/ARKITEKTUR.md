@@ -418,6 +418,11 @@ Varje delsteg ska ge något som går att köra och se.
    Uppgifter när steg 3 är klart:
    - The stats box (`render.stats_box`) defaults to off (done early, after 3.5, migration 011); `render.stats_toggle_key` (I) shows and hides it on the page, and it shows the camera position as a link fragment (`#x=...&pitch=...`).
 
+   8. NPC movement (step 3.8, decided 2026-11-14 after the movement report; before the rest of 3.6):
+      - What alpha-core moves (read only, `app/spawns/creatures/movement.py`): `spawns_creatures.movement_type` 0 idle, 1 wander within `wander_distance` yards of the spawn, 2 waypoints; a type-2 spawn's path is `creature_movement` by spawn id, else `creature_movement_template` by entry, else `creature_movement_special` by entry (`CreatureMovementHolder.get_waypoints_for_creature`), walked in point order from the point nearest the spawn, round and round, waiting `waittime` ms at a point and turning to its orientation when one is set (not 0 or 100) and it waits; walking speed is the server's 2.5 yards a second for every creature (7.0 with the always-run flag; the template's speeds are never read); wanderers walk to random points in their circle, 0-8 moves in a row, then rest 4-10 s; `creature_groups` members follow their leader at a distance and angle. The 0.5.3 client moves a unit along the server's straight path and lets collision keep it on the terrain or a WMO floor (`Movement.cpp`), playing Walk while it moves.
+      - 3.8a Paths shown (done): `render.paths_key` (O) shows and hides, for the NPCs within `render.paths_radius` (150 yards), every waypoint path as a line through its points (closed for type 2, which walks it round and round), a dot per point, the point numbers and waits within `render.paths_label_radius` (60 yards; points on one spot share a label, "5 / 15"), a dashed line from the spawn to the point it starts at, one colour per NPC; a spawn's own path when it does not walk by itself (502 such paths; only server scripts walk them) dimmed, hidden with `render.paths_show_script` off; a wander circle on the ground (sampled from the terrain under it, at the spawn's height where that is far from the ground, inside a building); a thin line from each formation member to its leader. Data per tile from `GET /api/movement/<map>/<row>_<col>` (about 45 ms), fetched only while the view is on. `web/paths/path_view.js` merges each tile's lines and dots into at most six draw calls and rebuilds them only when the shown NPCs change (checked 5 times a second); an NPC's drawing is hidden while portal culling hides its creature, and with it when it is ignored. Labels are sprites (one draw call each, only near the camera). Cost at a Goldshire farm (Waterfox): +30 draw calls, the update at most 0.16 ms.
+      - 3.8b NPCs walk their routes while playing (next), 3.8c formation members follow their leader.
+
 ### Speed before memory (guideline for step 3)
 
 Fast and without stalls always comes before low memory use:
@@ -544,8 +549,7 @@ Byggs inte nu, men ingenting görs som stänger dörren för dem. Allt är avst�
 - **Shiny water:** the client's optional specular water shader (`Shaders\Pixel\Ocean0.bls`, `CMap::EnableSpecularWater`), as a setting whose default is the client's.
 - **River colour under water:** the client colours a river by its depth when the camera is in the liquid, and by the distance from the camera otherwise (`CChunkLiquid::RenderRiver0V`); only the second is done.
 - **Playing a single object** (its animation, particles or movement) with the selection and editing step; until then the play key (3.7) starts all motion at once.
-- **NPC-rörelse** längs waypoints (`creature_movement`).
-- **Waypoint-rutter** visade som linjer i 3D-vyn och på kartan.
+- **Waypoint routes on the map** (the 3D view has them since 3.8a; NPC movement is step 3.8).
 - **Egenrenderade minimaps för instanser utan minimap i klienten.** Tio av elva instans-WMO (bland annat Blackfathom, Gnomeregan, Scarlet Monastery, Uldaman, Wailing Caverns och Sunken Temple) saknar minimap-tiles. De kan renderas ovanifrån från WMO-geometrin och texturerna, per grupp, i samma format som klientens WMO-minimaps (128 yards per 256 px).
 
 ## Beslut och öppna frågor

@@ -25,6 +25,7 @@ import { WmoStreamer } from '../streaming/wmo_streamer.js';
 import { DoodadStreamer } from '../streaming/doodad_streamer.js';
 import { PlacementStore } from '../streaming/placement_store.js';
 import { SpawnStore } from '../streaming/spawn_store.js';
+import { PathView } from '../paths/path_view.js';
 import { SpawnStreamer } from '../streaming/spawn_streamer.js';
 import { markerProgramVariants } from '../spawns/spawn_markers.js';
 import { mdxProgramVariants } from '../mdx/mdx_material.js';
@@ -158,6 +159,11 @@ export class WorldView {
     this.wmos.groupShown = (uniqueId, group) => this.portalView.groupShown(uniqueId, group);
     this.spawnStore = new SpawnStore({ loader, map });
     this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
+    // NPC paths (paths/path_view.js), on or off as they were on the previous map.
+    const pathsShown = this.paths !== undefined && this.paths.shown;
+    this.paths = new PathView({ scene: this.scene, settings: this.settings, loader, map, spawns: this.spawns,
+      terrain: this.streamer });
+    if (pathsShown) { this.paths.shown = true; this.paths.group.visible = true; }
     this.stats.setSources({ terrain: this.streamer, wmo: this.wmos, doodads: this.doodads, spawns: this.spawns,
       residency: this.residency, textures: this.modelTextures, pool: this.pool });
     const hidden = this.minimap === undefined ? false : this.minimap.userHidden;
@@ -171,6 +177,7 @@ export class WorldView {
     this.doodads.dispose();   // first, so the buildings do not remove their doodads one by one
     this.wmos.dispose();
     this.spawns.dispose();
+    this.paths.dispose();
     this.streamer.dispose();
     this.minimap.dispose();
   }
@@ -336,6 +343,7 @@ export class WorldView {
     this.spawns.update(eye, fogFar);
     this.spawns.cull((position) => this.portalView.locateAt(position, this.wmos.instances.values(), this.streamer),
       (cull, position, radius) => this.portalView.doodadShown(cull, position, radius), this.wmos.version);
+    this.paths.update(eye);   // after the spawns' culling: an NPC's path follows its creature
     this.modelTextures.update(this.settings);
     this.residency.enforce();
     // Firefox runs WebGL in another process and each paint waits for it: a smaller budget there.

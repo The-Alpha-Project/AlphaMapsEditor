@@ -85,6 +85,7 @@ function keyHelp(settings) {
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map / hide minimap`,
     `  ${upper('render.stats_toggle_key')} - stats box`,
     `  ${upper('render.play_key')} - play / stop all motion (${key('render.play_mode')} mode)`,
+    `  ${upper('render.paths_key')} - show / hide NPC paths, wander circles and formations`,
     '  Enter - command box',
   ];
 }

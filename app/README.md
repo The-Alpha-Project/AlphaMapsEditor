@@ -14,7 +14,7 @@ Läs `main.py` uppifrån och ned: `create_app()` → `load_config()` → `bootst
 | `events/` | SSE: händelsenavet och `/api/events`. |
 | `settings/` | `SettingsOwner` – enda ägaren av inställningstabellerna – och `/api/settings`. |
 | `world/` | Tile-manifest och höjdfrågor (steg 3). |
-| `spawns/` | Spawns per map tile, `GET /api/spawns/<map>/<row>_<col>` (`routes.py`). `creatures/owner.py` owns NPC spawns (with `creature_addon`), `creatures/equipment.py` their weapons and where they hang, `gameobjects/owner.py` GO spawns. All read only. |
+| `spawns/` | Spawns per map tile, `GET /api/spawns/<map>/<row>_<col>` (`routes.py`). `creatures/owner.py` owns NPC spawns (with `creature_addon`), `creatures/equipment.py` their weapons and where they hang, `gameobjects/owner.py` GO spawns, `creatures/movement.py` waypoint paths, wanderers and formations (`GET /api/movement/<map>/<row>_<col>`). All read only. |
 | `locations/` | `LocationOwner`: alpha-core's worldports for `.tel` (exact, prefix, fuzzy) and `.tel search`, `GET /api/locations/find` and `/search`. Read only. |
 | `lookups/` | `LookupOwner`, the one owner of display lookups: display id → model, textures, geosets, worn items and attachment points (from the extractor's lookup files). |
 

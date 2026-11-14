@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from app.lookups.owner import LookupOwner
 from app.spawns.creatures.equipment import CreatureEquipment
+from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
 from app.spawns.gameobjects.owner import GameObjectSpawns
 
@@ -16,3 +17,4 @@ class SpawnServices:
     equipment: CreatureEquipment
     gameobjects: GameObjectSpawns
     lookups: LookupOwner
+    movement: CreatureMovement

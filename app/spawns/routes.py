@@ -23,6 +23,14 @@ client draws nothing for: effect_only, a model of particle emitters and ribbons
 only (marked when render.show_effect_markers is on), and invisible, display 0:
 a real object with no model at all, such as a trap or trigger (marked, faint,
 when render.show_invisible_objects is on).
+
+GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
+    {"map", "row", "col",
+     "paths":      [{spawn, position, source ("guid" | "entry" | "special"), script_only, ignored,
+                     points: [[point, x, y, z, orientation, wait_ms]]}],
+     "wanderers":  [{spawn, position, radius, ignored}],
+     "formations": [{member, leader, member_position, leader_position, distance, angle}]}
+for the NPC spawns in the tile.
 """
 
 from typing import Any
@@ -31,6 +39,7 @@ from flask import Blueprint, Response, jsonify
 
 from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
+from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.gameobjects.owner import GameObjectSpawn
 from app.spawns.services import SpawnServices
@@ -49,8 +58,52 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         document = tile_document(map_id, row, col, creatures, gameobjects, services.lookups, slots)
         return jsonify(document), 200
 
+    def movement(map_id: int, row: int, col: int) -> tuple[Response, int]:
+        try:
+            found = services.movement.in_tile(map_id, row, col)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        return jsonify(movement_document(map_id, row, col, found)), 200
+
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
+    blueprint.add_url_rule(
+        "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
+    )
     return blueprint
+
+
+def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> dict[str, Any]:
+    return {
+        "map": map_id,
+        "row": row,
+        "col": col,
+        "paths": [
+            {
+                "spawn": path.spawn_id,
+                "position": list(path.position),
+                "source": path.source,
+                "script_only": path.script_only,
+                "ignored": path.ignored,
+                "points": [[p.point, *p.position, p.orientation, p.wait_ms] for p in path.points],
+            }
+            for path in found.paths
+        ],
+        "wanderers": [
+            {"spawn": w.spawn_id, "position": list(w.position), "radius": w.radius, "ignored": w.ignored}
+            for w in found.wanderers
+        ],
+        "formations": [
+            {
+                "member": f.member_id,
+                "leader": f.leader_id,
+                "member_position": list(f.member_position),
+                "leader_position": list(f.leader_position),
+                "distance": f.distance,
+                "angle": f.angle,
+            }
+            for f in found.formations
+        ],
+    }
 
 
 def tile_document(

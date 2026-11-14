@@ -25,6 +25,7 @@ from app.lookups.owner import LookupOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
 from app.spawns.creatures.equipment import CreatureEquipment
+from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
 from app.spawns.gameobjects.owner import GameObjectSpawns
 from app.spawns.services import SpawnServices
@@ -67,6 +68,7 @@ def bootstrap(config: AppConfig) -> Services:
         equipment=CreatureEquipment(alpha_pool, settings),
         gameobjects=GameObjectSpawns(alpha_pool, settings),
         lookups=LookupOwner(config.cache_dir),
+        movement=CreatureMovement(alpha_pool, settings),
     )
     locations = LocationOwner(alpha_pool, settings)
 
