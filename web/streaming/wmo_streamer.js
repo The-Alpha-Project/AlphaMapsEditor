@@ -18,6 +18,7 @@
 // or beyond the fog's end are hidden, so three.js never walks the thousands
 // of meshes of a far city.
 
+import { streamingBudget } from './streaming_budget.js';
 import { Frustum, Matrix4 } from 'three';
 import { WmoModel } from '../wmo/wmo_model.js';
 import { LoadQueue } from './load_queue.js';
@@ -52,7 +53,9 @@ export class WmoStreamer {
     if (this.placements.version !== this.seenVersion) this.addPlacements();
     if (this.needsPlan(eye)) this.plan(eye);
     this.modelQueue.pump();
-    this.build(this.settings.value('streaming.attach_budget_ms'));
+    const started = performance.now();
+    this.build(streamingBudget.grant());   // the frame's shared streaming budget (streaming_budget.js)
+    streamingBudget.spend(performance.now() - started);
     this.showAndHide(eye, camera, fogFar);
   }
 

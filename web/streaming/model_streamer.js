@@ -48,6 +48,7 @@
 // 6-12 ms in one frame). Loaded variants stay; the Residency releases them past
 // the memory budget.
 
+import { streamingBudget } from './streaming_budget.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { Box3, InstancedBufferAttribute, InstancedMesh, Matrix4, Sphere, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
@@ -90,13 +91,16 @@ export class ModelStreamer {
 
   update(eye, fogFar) {
     this.queue.setConcurrency(this.config.concurrency());
-    const budget = this.settings.value('streaming.attach_budget_ms');
+    // The frame's shared streaming budget (streaming_budget.js): planning or writing first, building with the rest.
+    const budget = streamingBudget.grant();
+    const started = performance.now();
     if (this.planning === null && this.needsPlan(eye, fogFar)) this.plan(eye, fogFar);
     if (this.planning !== null) this.continuePlan(budget / 2);
-    else this.drawSome(budget);
+    else this.drawSome(budget / 2);
     this.releaseHeld();
     this.queue.pump();
-    this.build(budget);
+    this.build(Math.max(budget - (performance.now() - started), 0));
+    streamingBudget.spend(performance.now() - started);
   }
 
   needsPlan(eye, fogFar) {

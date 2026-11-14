@@ -8,6 +8,7 @@
 // lights.lit colours are meant for that, so three.js colour management is
 // off and nothing is converted on output.
 
+import { streamingBudget } from '../streaming/streaming_budget.js';
 import { ColorManagement, LinearSRGBColorSpace, Scene, Vector2, WebGLRenderer } from 'three';
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
@@ -339,6 +340,7 @@ export class WorldView {
     const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };
     const fogFar = this.shared.fog.enabled ? this.shared.fog.far : Infinity;
     this.firstDraws.startFrame();
+    streamingBudget.startFrame(this.settings);
     this.pool.startFrame();
     this.streamer.update(eye);
     // The portal walk (wmo/wmo_portals.js) before the buildings and doodads use it.

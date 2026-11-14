@@ -21,6 +21,7 @@
 // map (createTerrainShared): a map switch builds a new streamer on the same
 // ones, and dispose() releases this map's tiles.
 
+import { streamingBudget } from './streaming_budget.js';
 import { TERRAIN_LAYER } from '../wmo/wmo_portals.js';
 import { BufferAttribute } from 'three';
 import { distanceToTile, tileCentre, tileKey, tileOf, tilesWithin } from '../renderer/coordinates.js';
@@ -126,7 +127,9 @@ export class TerrainStreamer {
     this.fineQueue.pump();
     this.farQueue.pump();
     this.textureQueue.pump();
-    this.attach(this.settings.value('streaming.attach_budget_ms'));
+    const started = performance.now();
+    this.attach(streamingBudget.grant());   // the frame's shared streaming budget (streaming_budget.js)
+    streamingBudget.spend(performance.now() - started);
     this.showAndHide(eye);
   }
 
