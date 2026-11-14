@@ -2,8 +2,8 @@
 // built and drawn once behind a progress bar, so the first frames the user sees do not stream. While it runs
 // the frame's streaming budget is streaming.preload_budget_ms (streaming/streaming_budget.js) and the
 // first-draw budget streaming.preload_first_draw_mb (renderer/first_draw_budget.js), since the frame rate
-// behind the bar does not matter, and the camera turns round in TURN_STEPS steps (each once the work in view is
-// done), so the buildings, doodads and NPCs on every side are uploaded too; then it faces where it started.
+// behind the bar does not matter, and the camera turns round in TURN_STEPS steps (each once nothing has been
+// outstanding for SETTLE_MS), so the buildings, doodads and NPCs on every side are uploaded too; then it faces where it started.
 // Settings: streaming.start_preload (off: the view opens at once, as before), streaming.preload_max_seconds
 // (the bar goes whatever is left then). Keys and the mouse do not move the camera meanwhile.
 //
@@ -12,7 +12,9 @@
 //   preload.active, preload.finished (a promise; window.alphaMapsView.preload.finished for scripts)
 
 const TURN_STEPS = 8;
-const SETTLE_FRAMES = 5;      // frames with nothing outstanding before the next step
+const SETTLE_MS = 300;        // nothing outstanding this long (and SETTLE_FRAMES frames) before the next step:
+                              // a fetch that is slow to start (a cold disk) leaves short gaps with nothing in flight
+const SETTLE_FRAMES = 5;
 const FIRST_STEP_SHARE = 0.5; // of the bar: the first view loads most
 
 export class StartPreload {
@@ -43,10 +45,13 @@ export class StartPreload {
     const left = this.outstanding();
     this.peak = Math.max(this.peak, left);
     this.quiet = left === 0 ? this.quiet + 1 : 0;
+    if (left > 0 || this.quietSince === undefined) this.quietSince = left > 0 ? undefined : performance.now();
+    const settled = this.quiet >= SETTLE_FRAMES && performance.now() - this.quietSince >= SETTLE_MS;
     const timedOut = performance.now() - this.started > this.settings.value('streaming.preload_max_seconds') * 1000;
-    if (this.quiet >= SETTLE_FRAMES || timedOut) {
+    if (settled || timedOut) {
       this.step += 1;
       this.quiet = 0;
+      this.quietSince = undefined;
       this.peak = 0;
       if (this.step >= TURN_STEPS || timedOut) {
         this.finish();

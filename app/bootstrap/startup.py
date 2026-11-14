@@ -9,6 +9,7 @@ Startup order (docs/AlphaMapsEdit_PROMPT.md, section 5):
   5. Check alpha-core's databases. If missing, keep running in
      "waiting for alpha-core" mode; the monitor re-checks on a timer.
   6. Check that cache/ is extracted.
+  7. Warm the OS page cache with cache/ in the background when cache.warm_on_start is on.
 
 Nothing here fails the start if the database is down: the app comes up,
 shows the problem on the status page and keeps retrying.
@@ -17,6 +18,7 @@ shows the problem on the status page and keeps retrying.
 import logging
 from dataclasses import dataclass
 
+from app.cache.warmer import CacheWarmer
 from app.config import AppConfig
 from app.database.pool import ConnectionPool
 from app.events.hub import EventHub
@@ -80,6 +82,7 @@ def bootstrap(config: AppConfig) -> Services:
 
     status_monitor.start()
     settings_watcher.start()
+    CacheWarmer(config.cache_dir, settings).start()
 
     return Services(
         config=config,
