@@ -175,3 +175,13 @@ tr.invalid input { border-color: var(--error); }
   outline: none;
 }
 .command-input:focus { border-color: #5a7fae; }
+
+/* The start-up preload (renderer/start_preload.js): the view is hidden until the area around it is loaded. */
+.preload {
+  position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: .75rem; background: var(--bg); color: var(--text);
+}
+.preload p { margin: 0; font-variant-numeric: tabular-nums; }
+.preload-track { width: min(28rem, calc(100% - 2rem)); height: .5rem; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.preload-bar { width: 0; height: 100%; background: var(--ok); transition: width .2s; }

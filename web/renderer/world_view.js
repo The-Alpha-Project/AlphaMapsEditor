@@ -9,6 +9,7 @@
 // off and nothing is converted on output.
 
 import { streamingBudget } from '../streaming/streaming_budget.js';
+import { StartPreload } from './start_preload.js';
 import { ColorManagement, LinearSRGBColorSpace, Scene, Vector2, WebGLRenderer } from 'three';
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
@@ -255,6 +256,8 @@ export class WorldView {
   }
 
   run() {
+    this.preload = new StartPreload({ view: this, settings: this.settings });
+    this.preload.start();
     const loop = (now) => {
       requestAnimationFrame(loop);
       this.frame(now);
@@ -323,7 +326,9 @@ export class WorldView {
     this.lastFrame = now;
     const started = performance.now();
 
-    this.camera.update(Math.min(interval / 1000, MAX_FRAME_SECONDS));
+    // The start-up preload (renderer/start_preload.js) holds the camera while it loads the area behind its bar.
+    const preloading = this.preload.update();
+    if (!preloading) this.camera.update(Math.min(interval / 1000, MAX_FRAME_SECONDS));
     if (this.switching) return;
     const world = this.camera.world;
     this.minimap.follow(world, this.camera.facing);
@@ -339,8 +344,8 @@ export class WorldView {
     this.renderer.setClearColor(this.shared.fog.color);
     const eye = { x: world.x, y: world.y, z: world.z, forward: this.camera.forward() };
     const fogFar = this.shared.fog.enabled ? this.shared.fog.far : Infinity;
-    this.firstDraws.startFrame();
-    streamingBudget.startFrame(this.settings);
+    this.firstDraws.startFrame(preloading);
+    streamingBudget.startFrame(this.settings, preloading);
     this.pool.startFrame();
     this.streamer.update(eye);
     // The portal walk (wmo/wmo_portals.js) before the buildings and doodads use it.

@@ -5,7 +5,7 @@
 // least MIN_MS, so none stands still while another is busy.
 //
 //   import { streamingBudget } from './streaming_budget.js'
-//   streamingBudget.startFrame(settings)   once per frame, before the streamers (renderer/world_view.js)
+//   streamingBudget.startFrame(settings, preloading)   once per frame, before the streamers (renderer/world_view.js)
 //   const ms = streamingBudget.grant()      the time this streamer may spend now
 //   streamingBudget.spend(ms)               what it spent
 //   streamingBudget.spent                   this frame's total (stats)
@@ -18,8 +18,9 @@ class StreamingBudget {
     this.spent = 0;
   }
 
-  startFrame(settings) {
-    this.left = settings.value('streaming.attach_budget_ms');
+  // preloading: the start-up preload runs (renderer/start_preload.js): streaming.preload_budget_ms instead.
+  startFrame(settings, preloading = false) {
+    this.left = settings.value(preloading ? 'streaming.preload_budget_ms' : 'streaming.attach_budget_ms');
     this.spent = 0;
   }
 

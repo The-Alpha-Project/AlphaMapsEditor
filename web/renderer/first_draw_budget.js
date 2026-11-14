@@ -6,7 +6,7 @@
 // (streaming.first_draw_mb, live) lasts; the rest show a frame or two later.
 // At least one object goes each frame, however large.
 //
-//   budget.startFrame()          once per frame, before the streamers decide what is visible
+//   budget.startFrame(preloading)  once per frame, before the streamers decide what is visible
 //   budget.allow(object, bytes)  -> true if the object may be drawn this frame
 
 const MB = 1024 * 1024;
@@ -20,7 +20,9 @@ export class FirstDrawBudget {
     this.drawn = new WeakSet();
   }
 
-  startFrame() {
+  // preloading: the start-up preload runs (renderer/start_preload.js): streaming.preload_first_draw_mb instead.
+  startFrame(preloading = false) {
+    this.preloading = preloading;
     this.spent = 0;
     this.granted = 0;
     this.waiting = 0;
@@ -28,7 +30,7 @@ export class FirstDrawBudget {
 
   allow(object, bytes) {
     if (this.drawn.has(object)) return true;
-    const budget = this.settings.value('streaming.first_draw_mb') * MB;
+    const budget = this.settings.value(this.preloading ? 'streaming.preload_first_draw_mb' : 'streaming.first_draw_mb') * MB;
     if (this.granted > 0 && this.spent + bytes > budget) {
       this.waiting += 1;
       return false;
