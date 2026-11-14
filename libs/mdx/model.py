@@ -226,7 +226,11 @@ def _geosets(raw: bytes) -> list[MdxGeoset]:
     offset = 4
     geosets = []
     for _ in range(_bounded(count)):
+        if offset + 4 > len(raw):
+            raise MdxError(f"GEOS record at {offset} runs past the end")
         size = struct.unpack_from("<I", raw, offset)[0]
+        if size < 4 or offset + size > len(raw):  # a size of 0 would read the same record again
+            raise MdxError(f"GEOS record at {offset} has size {size}")
         geosets.append(_geoset(raw, offset + 4, offset + size))
         offset += size
     if offset != len(raw):

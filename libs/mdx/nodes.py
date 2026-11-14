@@ -71,19 +71,33 @@ def read_nodes(model: MdxModel) -> list[Node]:
     raw = model.chunks.get("ATCH", b"")
     offset = 8
     for _ in range(_count(raw)):
-        record = struct.unpack_from("<I", raw, offset)[0]
+        record = _record(raw, offset, "ATCH")
         node, size = _node(raw, offset + 4, "attachment", pivots)
+        if record < 4 + size + 4:
+            raise MdxError(f"ATCH record at {offset} has size {record}, its node {size}")
         attachment_id = struct.unpack_from("<I", raw, offset + 4 + size)[0]
         nodes.append(replace(node, attachment_id=int(attachment_id)))
         offset += record
     raw = model.chunks.get("PRE2", b"")
     offset = 4
     for _ in range(_count(raw)):
-        record = struct.unpack_from("<I", raw, offset)[0]
-        node, _size = _node(raw, offset + 4, "emitter", pivots)
+        record = _record(raw, offset, "PRE2")
+        node, size = _node(raw, offset + 4, "emitter", pivots)
+        if record < 4 + size:
+            raise MdxError(f"PRE2 record at {offset} has size {record}, its node {size}")
         nodes.append(node)
         offset += record
     return nodes
+
+
+def _record(raw: bytes, offset: int, tag: str) -> int:
+    """A record's size, which must hold at least a node header and stay inside the chunk (never 0)."""
+    if offset + 4 > len(raw):
+        raise MdxError(f"{tag} record at {offset} runs past the end")
+    record = int(struct.unpack_from("<I", raw, offset)[0])
+    if record < 4 + _NODE.size or offset + record > len(raw):
+        raise MdxError(f"{tag} record at {offset} has size {record}")
+    return record
 
 
 def _count(raw: bytes) -> int:

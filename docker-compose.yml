@@ -2,6 +2,13 @@
 # Source is mounted read-only; images hold only Python/nginx and dependencies.
 name: alphamapsedit
 
+# Every container's log is capped (json-file, 3 x 10 MB): a one-off run that loops cannot fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   nginx:
     build:
@@ -16,6 +23,7 @@ services:
     depends_on:
       - app
     restart: unless-stopped
+    logging: *logging
 
   app:
     build:
@@ -36,6 +44,7 @@ services:
       - ./sql:/srv/sql:ro
       - ./cache:/srv/cache:ro
     restart: unless-stopped
+    logging: *logging
 
   # Runs on demand only: make extract / test / lint / shell.
   extractor:
@@ -58,3 +67,4 @@ services:
       - .:/srv
       - ${WOW_DATA_PATH}:/data/wow:ro
     restart: "no"
+    logging: *logging
