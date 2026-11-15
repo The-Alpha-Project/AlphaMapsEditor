@@ -11,7 +11,7 @@ Two views with different roles:
 - **Minimap (2D):** mainly for orientation: where am I, where is something, jump there.
 - **3D world:** mainly for editing: place, move and review spawns in their surroundings.
 
-At this stage there is no interface beyond drawing the world. The 3D view fills the page, with a small minimap in the upper right that switches to full screen with M; the editing tools are decided once the interface is in place. The architecture is therefore kept free of UI assumptions: the minimap and the 3D view build on the same data and the same coordinate system, so they can be combined in any way later.
+At this stage there is no interface beyond drawing the world. The 3D view fills the page, with a small minimap in the upper right that switches to full screen with M; the editing tools are decided once the interface is in place. The editor's focus is placing NPCs and game objects, their paths, their animations and states, and linking quests to NPCs and game objects (decided 2026-11-15); doodads, map files and model viewing are left to another tool. The architecture is kept free of UI assumptions: the minimap and the 3D view build on the same data and the same coordinate system, so they can be combined in any way later.
 
 ## Guidelines
 
@@ -444,6 +444,12 @@ Every substep must give something that can be run and seen.
       - What moves by itself moves only on the play key: the clouds step their noise every 0.4 s of the play clock (frozen: step 0), the glare eases at one per second only while playing. Settings, live, on by default: `render.sky_sun`, `render.sky_moons`, `render.sky_stars`, `render.sky_clouds`, `render.sky_glare`, `render.sky_day` (0). Under water the client draws no sky; the glare stays.
       - Not done, as in 0.5.3: weather (no rain or snow in 0.5.3) and the storm variant of `lights.lit`: the client reads it but never uses it (area lights pass a storm share of 0, and the global light's `stormPercentage` is never written).
       - Cost (Waterfox): the sky's per-frame work 0.04 ms (median); a cloud relight 0.3 ms when the light changes; the line of sight 0.4-2 ms every 16 frames (the terrain is stepped only where the ray is below its tile's highest point). Flight (three runs): p99 15.8-16.3 ms, worst 26-29 ms. Shots at 06, 12, 18 and 00: `build/bench/skyshots.sh`.
+      - The sun had a visible rim (after 3.9): the bodies' size factor billbRescale used our camera's near clip (1 yard) instead of the client's 0.111, so the sun, the moons and the glare were 26 % too large, and their textures had generated mipmaps where the client samples level 0 with bilinear filtering (`GxTex_Linear`). Both now as the client. The thin yellow edge that remains is in `sunCenter.blp` itself (yellow where its alpha fades, white inside).
+   10. The rest of step 3 (decided 2026-11-15), in this order; after these step 3 is finished:
+      1. NPCs and game objects lit by the interior light inside buildings (today the sun lights them everywhere).
+      2. Game object displays that are WMOs (ships, a moonwell; markers today), mounts, and display transparency.
+      3. NPCs drawn as markers walk too, and walkers in liquid swim (the swim sequence at the client's swim depth).
+      4. Geoset alpha and colour animation while playing (frozen at the still pose today).
 
 ### Speed before memory (guideline for step 3)
 
@@ -579,22 +585,27 @@ Approximations of the client's rules (not rules of our own) are noted where they
 
 ## Future steps
 
-Not built now, but nothing is done that closes the door on them. Everything is off by default through settings: AlphaMapsEdit is a tool, not a game client.
+Not planned now; nothing is done that closes the door on them. AlphaMapsEdit's focus (decided 2026-11-15) is placing NPCs and game objects, their paths, their animations and states, and linking quests to NPCs and game objects. Doodads, map files and model viewing are covered by another tool and are not goals here (the viewer for unplaced models is dropped).
 
-- **Animated terrain layers** (lava and the like: the layer flag 0x40 with direction and speed, and 0x80 unlit) as the client's `MapChunkRender.cpp`.
-- **Sun and clouds in the sky:** the client's sun side and darker far side of the sky dome (`DNSky`), sun, moon and cloud layers (cloud bands 9-13).
-- **Light under the water's surface:** the water variants in `lights.lit` and the client's darkening by depth when the camera is under the surface.
-- **The water's depth colour:** the colour from shallow to deep (bands 14-17) by the water's depth, as the client's water texture.
+For the editing steps:
 
-- **Less garbage while streaming:** fewer objects made per frame when tiles, models and spawns arrive, so Firefox's major collections stay short (the last flight spike, see 3.6).
-- **Shiny water:** the client's optional specular water shader (`Shaders\Pixel\Ocean0.bls`, `CMap::EnableSpecularWater`), as a setting whose default is the client's.
-- **River colour under water:** the client colours a river by its depth when the camera is in the liquid, and by the distance from the camera otherwise (`CChunkLiquid::RenderRiver0V`); only the second is done.
+- **Data issues report (step 4):** a list, and later a view, of data problems the renderer finds: route points far from any floor (Stormwind's c79792 walks through a house whose floor is 19 yards above its route), spawns below the ground, missing models, broken displays. Collected since 3.8c in `web/issues/data_issues.js` (in memory per page, each case once; `window.alphaMapsIssues()`): `route_without_floor` and `model_failed` from the renderer, and from the extractor's `issues` step (`cache/issues/v1/issues.json`, read once per page) `wmo_never_placed` (78 of the client's 492 WMOs, among them Blackrock.wmo with the Molten Span, 76 groups; OilPlatform.wmo is unreadable) and `terrain_hole_without_building` (29 chunks: hole blocks no placed WMO's box covers within 2 yards, such as the Blackrock Mountain doorway in tile 45_34).
 - **Playing a single object** (its animation, particles or movement) with the selection and editing step; until then the play key (3.7) starts all motion at once.
 - **Waypoint routes on the map** (the 3D view has them since 3.8a; NPC movement is step 3.8).
-- **Swimming:** walkers in liquid swim (the model's swim sequence, the body at the client's swim depth) instead of walking on the surface (3.8b floor check, see Deviations from the client).
-- **Data issues report (step 4):** a list, and later a view, of data problems the renderer finds: route points far from any floor (Stormwind's c79792 walks through a house whose floor is 19 yards above its route), spawns below the ground, missing models, broken displays. Collected since 3.8c in `web/issues/data_issues.js` (in memory per page, each case once; `window.alphaMapsIssues()`): `route_without_floor` and `model_failed` from the renderer, and from the extractor's `issues` step (`cache/issues/v1/issues.json`, read once per page) `wmo_never_placed` (78 of the client's 492 WMOs, among them Blackrock.wmo with the Molten Span, 76 groups; OilPlatform.wmo is unreadable) and `terrain_hole_without_building` (29 chunks: hole blocks no placed WMO's box covers within 2 yards, such as the Blackrock Mountain doorway in tile 45_34).
-- **Viewer for unplaced WMOs and models:** a simple view of one model at a time, on its own (no map), for the WMOs no map places and the models no spawn or placement uses; every WMO already has a GLB in the cache.
+
+Rendering, moved out of step 3 (2026-11-15):
+
+- **Ground clutter:** the client's detail doodads within 100 yards (`WorldClient/DetailDoodad.cpp`; 3 747 `GroundEffectTexture` rows, 407 `GroundEffectDoodad` models such as Elwynn's flowers and grass).
+- **Animated terrain layers** (lava and the like: the layer flag 0x40 with direction and speed, and 0x80 unlit) as the client's `MapChunkRender.cpp`.
+- **Other particle kinds:** spline emitters (30), particles that are models or emitters (32), ribbons (`RIBB`, 95 models) and sorting by depth (flag 0x10000).
+- **Axis-locked billboards** (bone flags 0x10, 0x20, 0x40; `Box67` in Elwynn's `LampPost` has 0x40) and billboards under billboarded parents.
+- **Shiny water:** the client's optional specular water shader (`Shaders\Pixel\Ocean0.bls`, `CMap::EnableSpecularWater`), as a setting whose default is the client's.
+- **River colour under water:** the client colours a river by its depth when the camera is in the liquid, and by the distance from the camera otherwise (`CChunkLiquid::RenderRiver0V`); only the second is done.
+- **The water's depth colour:** the colour from shallow to deep (bands 14-17) by the water's depth, as the client's water texture.
 - **Minimaps rendered by us for instances without one in the client.** Ten of eleven instance WMOs (among them Blackfathom, Gnomeregan, Scarlet Monastery, Uldaman, Wailing Caverns and Sunken Temple) have no minimap tiles. They can be rendered from above from the WMO geometry and textures, per group, in the same format as the client's WMO minimaps (128 yards per 256 px).
+- **Sequence transitions and blending:** sitting down and standing up (SitGroundDown, KneelStart, ...) and the client's blend between sequences (150 ms by default).
+- **Less garbage while streaming:** fewer objects made per frame when tiles, models and spawns arrive, so Firefox's major collections stay short (the last flight spike, see 3.6).
+- **DXT terrain textures:** the terrain texture array is still RGBA.
 
 ## Decisions and open questions
 
