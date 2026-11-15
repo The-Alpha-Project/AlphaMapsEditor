@@ -353,9 +353,19 @@ Every substep must give something that can be run and seen.
    8. `lights.lit` per map to fog and light (0.5.3 has no `Light.dbc`) (done).
 
    All of step 2 is done before step 3 starts.
-3. **Step 3: the 3D world** (complete, 2026-11-14)
+3. **Step 3: the 3D world** (complete, 2026-11-14; final 2026-11-15 after 3.9, the sky, and item 10, the rest of step 3: tag `step3-final`)
 
-   **Summary at completion.** Terrain, far terrain, liquids, light and fog, the minimap, WMOs with portal culling, doodads, NPCs and game objects with their displays, worn items, the frozen Stand pose and, on the play key, skeletal animation, particles, texture animations, NPC movement along alpha-core's routes and formations, stand and emote states and Stand variations; a command box with `.tel` and `.time`; a data issues log. Final numbers (fps cap off, 1600 × 900, AMD RX 580):
+   **Final state (2026-11-15).** After the first completion came 3.9 (the client's sky: stars, sun, two moons, clouds, glare) and item 10: NPCs and game objects lit by the interior light, display transparency, mounts, game objects whose display is a WMO, walking markers, swimming, and geoset alpha and colour while playing. Final measurements (the same flight and views as below):
+
+   | Measurement | Waterfox | Chromium |
+   | --- | --- | --- |
+   | Flight 2.1 km, animations off: median / p99 / worst | 3.6-4.0 / 17.1-17.7 / 28-42 ms (four runs; the worst at 261 yards is the Firefox GC slice) | 0.4 / 6.0 / 21.5 ms |
+   | Frames over 16 ms in the flight | 35-44 | 1 |
+   | Goldshire start, fog: frame / CPU | 3.5 / 2.6 ms | 1.1 / 1.0 ms (GPU 0.95 ms) |
+
+   This machine ran about 1 ms slower at p99 this day than at the first completion: the same build as the end of item 2 flew p99 16.36 and 17.12 ms in the same session (A/B from a git worktree, `build/bench/ab_base.sh`), and item 3 alone 16.92 ms, so items 3 and 4 cost nothing measurable against that spread. The Waterfox p99 goal (under 16.6 ms) is not met on this day's runs, nor by the earlier build in the same session; the worst frame is under 33 ms in two of four runs (the GC slice; see Future steps). The mounted NPC in Stormwind looks the same in both browsers.
+
+   **Summary at the first completion (2026-11-14).** Terrain, far terrain, liquids, light and fog, the minimap, WMOs with portal culling, doodads, NPCs and game objects with their displays, worn items, the frozen Stand pose and, on the play key, skeletal animation, particles, texture animations, NPC movement along alpha-core's routes and formations, stand and emote states and Stand variations; a command box with `.tel` and `.time`; a data issues log. Final numbers (fps cap off, 1600 × 900, AMD RX 580):
 
    | Measurement | Waterfox | Chromium |
    | --- | --- | --- |
@@ -445,7 +455,7 @@ Every substep must give something that can be run and seen.
       - Not done, as in 0.5.3: weather (no rain or snow in 0.5.3) and the storm variant of `lights.lit`: the client reads it but never uses it (area lights pass a storm share of 0, and the global light's `stormPercentage` is never written).
       - Cost (Waterfox): the sky's per-frame work 0.04 ms (median); a cloud relight 0.3 ms when the light changes; the line of sight 0.4-2 ms every 16 frames (the terrain is stepped only where the ray is below its tile's highest point). Flight (three runs): p99 15.8-16.3 ms, worst 26-29 ms. Shots at 06, 12, 18 and 00: `build/bench/skyshots.sh`.
       - The sun had a visible rim (after 3.9): the bodies' size factor billbRescale used our camera's near clip (1 yard) instead of the client's 0.111, so the sun, the moons and the glare were 26 % too large, and their textures had generated mipmaps where the client samples level 0 with bilinear filtering (`GxTex_Linear`). Both now as the client. The thin yellow edge that remains is in `sunCenter.blp` itself (yellow where its alpha fades, white inside).
-   10. The rest of step 3 (decided 2026-11-15), in this order; after these step 3 is finished:
+   10. The rest of step 3 (decided 2026-11-15), in this order; after these step 3 is finished (done, 2026-11-15):
       1. NPCs and game objects lit by the interior light inside buildings (done): as the client lights a unit or game object linked into the map (`MapEntity.cpp` LinkEntityToMapObj, CMapEntity::QueryLightmap; `MapObjGroup.cpp` QueryLightmap; `MapDoodadDef.cpp` AdjustLightmap and CMapStaticEntity::SelectLights). The link it already had for portal culling (the floor below it, before the terrain; a group with 0x08 or 0x40 lights as outside) now also gives the floor triangle's light-map coordinates (TEXCOORD_1, MOLV) and its light map; `web/lights/entity_light.js` reads the texel there as the client does (snapped to 1/256, blended in RGB 5:6:5 with the next texel right and down by the client's own weights, which run from the next texel to the snapped one; each channel at least 24) and adjusts it (direct colour brightened until its largest channel is 168, ambient darkened until it is 96). Lit as ambient + direct x N.L from the fixed interior direction, no sun; the work light shows the plain texture as for doodads. `instanceLight.a` = 2 carries both colours (direct + 256 x ambient per channel), shared by models and particles (`INSTANCE_LIGHT_GLSL`). Worn items take their creature's light, as the client lights the attached models with their host. Light maps are fetched per WMO group when a unit first stands on them (48 kept). Goldshire inn: 54 of 138 drawn spawn instances lit inside; the NPCs went from the pale noon sun to the room's warm light (`build/bench/innshots.sh`). Not done, moved to Future steps (decided 2026-11-15): the group's point lights, the darker sun for units in terrain shadow outside, and the interior fog. Cost: none measurable; the light is worked out only when a unit is linked. Waterfox flight with it p99 16.98 and 16.94 ms (worst 25.2, 27.4), the commit before it on the same day p99 17.12 ms (worst 35.4): the machine ran about 1 ms slower than at 3.9.
       2. Game object displays that are WMOs, mounts, and display transparency (done):
          - Display transparency (`f63d942`): CreatureDisplayInfo's model alpha (27 displays below 255; 111 spawns, the cursed sailors and marines at the Wetlands wrecks at 125-128) multiplies every geoset's alpha, and opaque or alpha-keyed layers blend while it is below 255, as the client's `ModelSetVertexAlpha` (`Engine/Source/Model/ModelMisc.cpp` GeosetSetVertexAlpha, `Unit_C.cpp` UpdateUnitAlpha). Worn items take it too (the client sets the linked models' alpha).
@@ -614,6 +624,10 @@ Rendering, moved out of step 3 (2026-11-15):
 - **Sequence transitions and blending:** sitting down and standing up (SitGroundDown, KneelStart, ...) and the client's blend between sequences (150 ms by default).
 - **Less garbage while streaming:** fewer objects made per frame when tiles, models and spawns arrive, so Firefox's major collections stay short (the last flight spike, see 3.6).
 - **DXT terrain textures:** the terrain texture array is still RGBA.
+- **Moving transports:** game objects of type 15 (ships, zeppelins) travel their two taxi paths in the client (`CGGameObject_C_Type_MapObjTransport`: 20 s at each end); none is spawned in alpha-core's data, and a placed one stands at its spawn.
+- **Mount fades:** the client fades a mount in and out when a unit mounts or dismounts; the editor shows no state changes yet.
+- **Geosets while playing, the rest:** a part without skinning keeps its frozen colour and alpha; bones of geosets that are invisible at a moment while playing are still placed (the frozen pose hides them, as the client).
+- **Swimming from the server:** a remote NPC swims when alpha-core's movement says so; the page applies the client's own depth rule to the route instead (see Deviations).
 - **Units: the rest of the client's light** (from step 3, item 1): a WMO group's point lights on the units in it (the client's cacheLightList, up to 7 per unit), the darker sun on units in terrain shadow outside (QueryShadow: direct light x 0.5), and the interior fog the client sets while the camera is in the same building.
 
 ## Decisions and open questions
