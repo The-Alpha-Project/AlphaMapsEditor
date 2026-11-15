@@ -307,7 +307,8 @@ def test_the_addon_mount_replaces_the_template_mount_when_above_zero() -> None:
     assert creature_from_row(_creature_row(template_mount=207)).mount_display_id == 207
     with_addon = _creature_row(template_mount=207, addon=7, sheath_state=1, addon_mount=2328)
     assert creature_from_row(with_addon).mount_display_id == 2328
-    addon_none = _creature_row(template_mount=207, addon=7, sheath_state=1, addon_mount=-1)  # the addon's default: keep it
+    # The addon's default (-1) keeps the template's mount.
+    addon_none = _creature_row(template_mount=207, addon=7, sheath_state=1, addon_mount=-1)
     assert creature_from_row(addon_none).mount_display_id == 207
 
 

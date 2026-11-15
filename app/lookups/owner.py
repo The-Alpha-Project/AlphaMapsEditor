@@ -64,8 +64,8 @@ class CreatureDisplay:
     humanoid: bool = False
     equipment: tuple[WornModel, ...] = ()  # helmet and shoulders of a humanoid
     attachments: dict[int, tuple[float, float, float]] = field(default_factory=dict)
-    alpha: int = 255  # CreatureDisplayInfo's model alpha (0-255): the client draws the whole unit this see-through
-    collision_height: float | None = None  # the model's CLID box height, unscaled: a unit swims deeper than 0.75 x
+    alpha: int = 255  # CreatureDisplayInfo's model alpha (0-255): the whole unit this see-through
+    collision_height: float | None = None  # the model's CLID box height, unscaled (swims deeper than 0.75 x)
 
 
 @dataclass(frozen=True)
