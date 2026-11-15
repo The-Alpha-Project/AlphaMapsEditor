@@ -175,7 +175,7 @@ export class SpawnStreamer {
       if (point === undefined) return;
       const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
       const key = `c${id}:${index}`;
-      const instance = this.addInstance(key, this.itemVariant(item), 'creature', spawn, matrix);
+      const instance = this.addInstance(key, this.itemVariant(item, alphaOf(display)), 'creature', spawn, matrix);
       const host = this.models.instances.get(`c${id}`);
       if (instance !== undefined && host !== undefined) {
         instance.host = host;   // lit as its creature (the client lights the attached model with its host's)
@@ -225,12 +225,13 @@ export class SpawnStreamer {
   }
 
   // An item model with its texture on replaceable slot 2.
-  itemVariant(item) {
-    const key = `i${item.model}|${item.texture}`;
+  // A worn item, as see-through as its creature's display (alpha 0..1).
+  itemVariant(item, alpha = 1) {
+    const key = `i${item.model}|${item.texture}${alpha < 1 ? `|${alpha}` : ''}`;
     let variant = this.variants.get(key);
     if (variant === undefined) {
       variant = { key, url: cacheUrl(item.model), textures: item.texture ? { 2: cacheUrl(item.texture) } : {},
-        geosets: null };
+        geosets: null, alpha };
       this.variants.set(key, variant);
     }
     return variant;
@@ -275,7 +276,8 @@ export class SpawnStreamer {
       const textures = {};
       for (const [slot, path] of Object.entries(display.textures)) textures[slot] = cacheUrl(path);
       variant = { key, url: cacheUrl(display.model), textures,
-        geosets: display.geosets === null ? null : new Set(display.geosets), variations: true };
+        geosets: display.geosets === null ? null : new Set(display.geosets), variations: true,
+        alpha: alphaOf(display) };
       this.variants.set(key, variant);
     }
     return variant;
@@ -436,4 +438,9 @@ export function unitState(id, spawn) {
     }
   }
   return STAND_STATES[spawn.stand_state];
+}
+
+// A creature display's model alpha (CreatureDisplayInfo, 0-255) as 0..1.
+function alphaOf(display) {
+  return display.alpha === undefined ? 1 : display.alpha / 255;
 }

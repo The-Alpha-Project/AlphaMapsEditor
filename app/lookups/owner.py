@@ -64,6 +64,7 @@ class CreatureDisplay:
     humanoid: bool = False
     equipment: tuple[WornModel, ...] = ()  # helmet and shoulders of a humanoid
     attachments: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    alpha: int = 255  # CreatureDisplayInfo's model alpha (0-255): the client draws the whole unit this see-through
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,7 @@ def _creature_display(display_id: int, row: dict[str, Any], tables: _Tables) -> 
         display_id=display_id,
         model=f"{tables.models_dir}/{row['model']}" if row.get("model") else None,
         scale=float(row.get("scale") or 1.0),
+        alpha=int(row.get("alpha", 255)),
         textures=textures,
         geosets=geosets,
         humanoid=bool(humanoid),

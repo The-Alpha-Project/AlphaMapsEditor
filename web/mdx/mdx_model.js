@@ -11,6 +11,10 @@
 //              as for doodads and game objects, which the client never fills.
 //   geosets    a Set of the geosets (selection groups) to show, or null for all:
 //              a humanoid base model holds every hair style and clothing variant.
+//   alpha      the display's model alpha (CreatureDisplayInfo, 0..1; 1 when absent): every geoset's alpha
+//              times this, and an opaque or alpha-keyed layer alpha blended while it is below 1, as the client's
+//              ModelSetVertexAlpha (Engine/Source/Model/ModelMisc.cpp GeosetSetVertexAlpha; Unit_C.cpp
+//              UpdateUnitAlpha). The unit's worn items and its mount take its alpha too (linked models).
 //
 //   model = new MdxModel(...); while (!model.step(deadline)) {...}; await model.ready
 //   model.parts -> [{geometry, material, renderOrder}], model.radius (yards, unscaled)
@@ -44,6 +48,7 @@ export class MdxModel {
     Object.assign(this, { path, data, textures, shared, wmoLight, memory, particles, category, clocks });
     this.replaceable = (variant && variant.textures) || {};
     this.geosets = (variant && variant.geosets) || null;
+    this.alpha = variant && variant.alpha !== undefined ? variant.alpha : 1;
     // A game object plays the sequence the client picks for its type and state (mdx/mdx_tracks.js goSequence).
     this.rule = (variant && variant.rule) || null;
     const { rows, meta } = unpackModel(data);
@@ -281,6 +286,7 @@ export class MdxModel {
   // billboard: the part has per-vertex pivots (GLB _PIVOT) and turns to face the camera; tint: the geoset's
   // colour and alpha at the frozen pose [r, g, b, a] (GEOA, posed by the loader worker), or null.
   material(index, billboard = false, tint = null, skinned = false) {
+    if (this.alpha < 1) tint = tint === null ? [1, 1, 1, this.alpha] : [tint[0], tint[1], tint[2], tint[3] * this.alpha];
     const key = `${index}|${billboard ? 'billboard' : ''}|${tint === null ? '' : tint.map((v) => v.toFixed(3)).join(',')}`
       + (skinned ? '|skinned' : '');
     let material = this.materials.get(key);
@@ -301,7 +307,7 @@ export class MdxModel {
     const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
     const uv = animation ? textureMatrix(animation, stillClock(this.meta, this.rule)) : undefined;
     material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint,
-      skinned ? this.bones : null);
+      skinned ? this.bones : null, this.alpha < 1);
     if (animation) this.textureAnimated.push({ material, animation });
     this.materials.set(key, material);
     return material;

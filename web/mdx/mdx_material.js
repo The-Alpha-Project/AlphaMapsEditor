@@ -169,10 +169,14 @@ export function blendOf(gltf) {
 // map: a ModelTextures entry or null; billboard: the geometry has per-vertex pivots;
 // uv: the layer's texture transform [a, b, c, d, e, f] (mdx/mdx_tracks.js textureMatrix), identity by default.
 // tint: the geoset's colour and alpha [r, g, b, a] (GEOA at the frozen pose), multiplying the layer's colour;
-// bones: the model's bones texture uniform ({value: DataTexture}) for a part skinned by the play key, or null.
+// bones: the model's bones texture uniform ({value: DataTexture}) for a part skinned by the play key, or null;
+// seeThrough: the display's alpha is below 1 (opaque and alpha-keyed layers blend).
 export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false, uv = [1, 0, 0, 0, 1, 0],
-  tint = null, bones = null) {
-  const blend = blendOf(gltf);
+  tint = null, bones = null, seeThrough = false) {
+  const own = blendOf(gltf);
+  // A see-through display (mdx/mdx_model.js alpha): opaque and alpha-keyed layers are alpha blended (the
+  // client raises a layer's blend mode below GxBlend_Alpha to GxBlend_Alpha).
+  const blend = seeThrough && (own === 'opaque' || own === 'mask') ? 'blend' : own;
   const unlit = Boolean(gltf.extensions && gltf.extensions.KHR_materials_unlit);
   const defines = {};
   if (map) defines.HAS_MAP = '';

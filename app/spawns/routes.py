@@ -13,7 +13,7 @@ GET /api/spawns/<map>/<row>_<col>
                       state, ignored}],
      "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
                                   equipment: [{attachment, model, texture}],
-                                  attachments: {id: [x, y, z]}}},
+                                  attachments: {id: [x, y, z]}, alpha}},
      "gameobject_displays": {id: {model, wmo, effect_only, invisible}}}
 
 stand_state and emote come from creature_addon (app/spawns/creatures/owner.py). emote is null without an
@@ -258,6 +258,7 @@ def _creature_display(display: CreatureDisplay | None) -> dict[str, Any]:
             "humanoid": False,
             "equipment": [],
             "attachments": {},
+            "alpha": 255,
         }
     return {
         "model": display.model,
@@ -266,6 +267,7 @@ def _creature_display(display: CreatureDisplay | None) -> dict[str, Any]:
         "humanoid": display.humanoid,
         "equipment": _worn(display.equipment),
         "attachments": {str(key): list(value) for key, value in display.attachments.items()},
+        "alpha": display.alpha,
     }
 
 

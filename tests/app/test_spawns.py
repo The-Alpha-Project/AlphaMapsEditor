@@ -124,6 +124,7 @@ def _write_lookups(cache: Path) -> None:
         "1060": {
             "model": "creature/cow/cow.glb",
             "scale": 1.5,
+            "alpha": 128,
             "textures": ["creature/cow/cow.png", None, None],
             "humanoid": None,
         },
@@ -168,6 +169,7 @@ def test_lookup_owner_resolves_paths_and_slots(tmp_path: Path) -> None:
     assert (
         cow is not None and cow.textures == {11: "textures/v1/creature/cow/cow.png"} and cow.geosets is None
     )
+    assert cow.alpha == 128 and guard.alpha == 255  # a display without the field is opaque
     assert owner.creature_display(4) is not None and owner.creature_display(4).model is None  # type: ignore[union-attr]
     assert owner.creature_display(999999) is None
     ship = owner.gameobject_display(5)
