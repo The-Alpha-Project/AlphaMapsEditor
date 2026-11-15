@@ -76,6 +76,7 @@ export class WorldView {
     this.loader = loader;
     this.map = map;
     this.canvas = elements.canvas;
+    // The canvas has an alpha channel whatever is asked (three.js r186); styles.css puts black behind it.
     this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setPixelRatio(window.devicePixelRatio);

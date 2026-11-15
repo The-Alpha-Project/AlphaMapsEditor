@@ -23,7 +23,10 @@ body {
 }
 
 /* The 3D view fills the page; everything else floats over it. */
-#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+/* Black behind the canvas: three.js always gives the WebGL canvas an alpha channel, and blended materials (sky,
+   models, particles) leave partial alpha in it. The canvas is premultiplied, so over black every pixel shows exactly
+   its own colour, as the client's screen; over the page's colour it showed through (a square around the sun's glare). */
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #000; }
 
 .top {
   position: fixed;
