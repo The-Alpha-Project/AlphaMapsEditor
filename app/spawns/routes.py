@@ -8,7 +8,7 @@ GET /api/spawns/<map>/<row>_<col>
      "creatures":   [{id, entry, entries, name, subname, position, orientation,
                       display, displays, scale, ignored, movement_type, wander_distance,
                       weapons: [{attachment, model, texture}], stand_state,
-                      emote: null | {state, animation, problem}}],
+                      emote: null | {state, animation, problem}, mount: null | {display, exists}}],
      "gameobjects": [{id, entry, exists, name, type, position, rotation, display, scale,
                       state, ignored}],
      "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
@@ -20,7 +20,9 @@ stand_state and emote come from creature_addon (app/spawns/creatures/owner.py). 
 emote state; otherwise animation is what the 0.5.3 client plays for it (Unit_C.cpp PlayEmoteAnimation,
 GetEmoteAnimation) and problem says why it plays nothing: "not_in_emotes" (no Emotes.dbc row: the client
 ignores it), "never_as_state" (EmoteFlags 0x2) or "no_animation" (no EmoteAnims row: the client stands).
-The page applies the client's last rule itself: a sleeping unit plays no emote.
+The page applies the client's last rule itself: a sleeping unit plays no emote. mount is the
+template's or the addon's mount display (app/spawns/creatures/owner.py); its display is in creature_displays,
+and exists is false when 0.5.3 lacks it (alpha-core then does not mount the creature).
 
 Positions and rotations are in world axes (x north, y west, z up); paths are
 relative to /cache/. Ignored spawns are included with ignored = true: the page
@@ -138,8 +140,9 @@ def tile_document(
 ) -> dict[str, Any]:
     creature_displays: dict[int, CreatureDisplay | None] = {}
     for spawn in creatures:
-        if spawn.display_id is not None and spawn.display_id not in creature_displays:
-            creature_displays[spawn.display_id] = lookups.creature_display(spawn.display_id)
+        for display_id in (spawn.display_id, spawn.mount_display_id):
+            if display_id is not None and display_id not in creature_displays:
+                creature_displays[display_id] = lookups.creature_display(display_id)
     gameobject_displays: dict[int, GameObjectDisplay | None] = {}
     for go in gameobjects:
         if go.display_id is not None and go.display_id not in gameobject_displays:
@@ -154,6 +157,7 @@ def tile_document(
                 creature_displays.get(spawn.display_id or -1),
                 weapons(spawn, slots or {}, lookups),
                 emote_document(spawn.emote_state, lookups),
+                mount_document(spawn.mount_display_id, creature_displays),
             )
             for spawn in creatures
         ],
@@ -210,8 +214,23 @@ def emote_document(emote_state: int, lookups: LookupOwner) -> dict[str, Any] | N
     return {"state": emote_state, "animation": animation, "problem": problem}
 
 
+def mount_document(
+    mount_display_id: int | None, displays: dict[int, CreatureDisplay | None]
+) -> dict[str, Any] | None:
+    """None when not mounted; else the mount's display and whether the client could show it: alpha-core
+    mounts only on a display the 0.5.3 CreatureDisplayInfo has, with a model."""
+    if mount_display_id is None:
+        return None
+    display = displays.get(mount_display_id)
+    return {"display": mount_display_id, "exists": display is not None and display.model is not None}
+
+
 def _creature(
-    spawn: CreatureSpawn, display: CreatureDisplay | None, worn: list[WornModel], emote: dict[str, Any] | None
+    spawn: CreatureSpawn,
+    display: CreatureDisplay | None,
+    worn: list[WornModel],
+    emote: dict[str, Any] | None,
+    mount: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "id": spawn.spawn_id,
@@ -230,6 +249,7 @@ def _creature(
         "weapons": _worn(worn),
         "stand_state": spawn.stand_state,
         "emote": emote,
+        "mount": mount,
     }
 
 

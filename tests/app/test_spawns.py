@@ -21,7 +21,7 @@ from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.creatures.owner import _spawn as creature_from_row
 from app.spawns.gameobjects.owner import _spawn as gameobject_from_row
 from app.spawns.gameobjects.owner import sent_rotation
-from app.spawns.routes import effective_scale, emote_document, tile_document
+from app.spawns.routes import effective_scale, emote_document, mount_document, tile_document
 from app.spawns.tiles import tile_bounds
 from libs.wdt.geometry import tile_of
 
@@ -74,6 +74,8 @@ def _creature_row(**overrides: object) -> dict[str, object]:
         "sheath_state": None,
         "stand_state": None,
         "emote_state": None,
+        "template_mount": 0,
+        "addon_mount": None,
     }
     row.update(overrides)
     return row
@@ -290,6 +292,25 @@ def test_stand_and_emote_states_come_from_the_addon() -> None:
     assert (spawn.stand_state, spawn.emote_state) == (1, 28)
     plain = creature_from_row(_creature_row())
     assert (plain.stand_state, plain.emote_state) == (0, 0)
+
+
+def test_the_addon_mount_replaces_the_template_mount_when_above_zero() -> None:
+    assert creature_from_row(_creature_row()).mount_display_id is None
+    assert creature_from_row(_creature_row(template_mount=207)).mount_display_id == 207
+    with_addon = _creature_row(template_mount=207, addon=7, sheath_state=1, addon_mount=2328)
+    assert creature_from_row(with_addon).mount_display_id == 2328
+    addon_none = _creature_row(template_mount=207, addon=7, sheath_state=1, addon_mount=-1)  # the addon's default: keep it
+    assert creature_from_row(addon_none).mount_display_id == 207
+
+
+def test_a_mount_the_client_lacks_is_marked(tmp_path: Path) -> None:
+    _write_lookups(tmp_path)
+    owner = LookupOwner(tmp_path)
+    displays = {1060: owner.creature_display(1060), 4: owner.creature_display(4), 9991: None}
+    assert mount_document(None, displays) is None
+    assert mount_document(1060, displays) == {"display": 1060, "exists": True}
+    assert mount_document(4, displays) == {"display": 4, "exists": False}  # no model
+    assert mount_document(9991, displays) == {"display": 9991, "exists": False}  # not in 0.5.3
 
 
 def test_emote_states_as_the_client_plays_them(tmp_path: Path) -> None:

@@ -18,7 +18,10 @@ when it sets one, and adds equipment and the sheath state
 (app/spawns/creatures/equipment.py), the stand state and the emote state:
 alpha-core keeps those only per spawn in creature_addon (no template field)
 and sends them when the creature is created (CreatureManager.py:
-UNIT_FIELD_BYTES_1's stand state byte, UNIT_EMOTE_STATE).
+UNIT_FIELD_BYTES_1's stand state byte, UNIT_EMOTE_STATE). The mount: the
+template's mount_display_id, replaced by the addon's when that is above 0
+(CreatureManager.py; UnitManager.mount, which mounts only on a display the
+0.5.3 CreatureDisplayInfo has: checked by the routes against the lookups).
 Scale as alpha-core sets OBJECT_FIELD_SCALE_X (CreatureManager.py): the
 template's scale, or the display's when the template says 0; the 0.5.3
 client draws that scale as it is (Unit_C.cpp: GetScale()).
@@ -39,8 +42,9 @@ SELECT s.spawn_id, s.spawn_entry1, s.spawn_entry2, s.spawn_entry3, s.spawn_entry
        s.movement_type, s.wander_distance,
        t.entry, t.name, t.subname, t.scale,
        t.display_id1, t.display_id2, t.display_id3, t.display_id4, t.equipment_id,
+       t.mount_display_id AS template_mount,
        a.guid AS addon, a.display_id AS addon_display, a.equipment_id AS addon_equipment, a.sheath_state,
-       a.stand_state, a.emote_state
+       a.stand_state, a.emote_state, a.mount_display_id AS addon_mount
 FROM {db}.spawns_creatures AS s
 LEFT JOIN {db}.creature_template AS t ON t.entry = CASE
     WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
@@ -74,6 +78,7 @@ class CreatureSpawn:
     sheath_state: int | None  # creature_addon's, None without an addon row
     stand_state: int = 0  # creature_addon's (0 standing, 1 sitting, 3 sleeping, 7 dead, 8 kneeling ...)
     emote_state: int = 0  # creature_addon's Emotes id, 0: none
+    mount_display_id: int | None = None  # the mount's creature display, None: not mounted
 
 
 class CreatureSpawns:
@@ -118,7 +123,16 @@ def _spawn(row: Row) -> CreatureSpawn:
         sheath_state=int(row["sheath_state"]) if has_addon else None,
         stand_state=int(row.get("stand_state") or 0) if has_addon else 0,
         emote_state=int(row.get("emote_state") or 0) if has_addon else 0,
+        mount_display_id=_mount(row, has_addon),
     )
+
+
+def _mount(row: Row, has_addon: bool) -> int | None:
+    addon_mount = int(row.get("addon_mount") or 0) if has_addon else 0
+    if addon_mount > 0:
+        return addon_mount
+    template_mount = int(row.get("template_mount") or 0)
+    return template_mount if template_mount > 0 else None
 
 
 def _non_zero(row: Row, prefix: str, count: int) -> tuple[int, ...]:

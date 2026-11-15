@@ -45,6 +45,8 @@ const TINT = { creature: [1.0, 0.82, 0.2], gameobject: [0.3, 0.8, 1.0], invisibl
 const INVISIBLE_SIZE = 0.6;      // of spawns.marker_size
 const INVISIBLE_OPACITY = 0.45;
 const UP = new Vector3(0, 1, 0);
+const MOUNT_ATTACHMENT = 0;   // ATTACH_MOUNTMAIN: where the client links the rider to its mount
+const RIDING = Object.freeze({ name: 'Mount', mode: 'loop' });   // ANIM_STATE_MOUNTED -> ANIM_MOUNT
 
 export class SpawnStreamer {
   constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
@@ -133,7 +135,10 @@ export class SpawnStreamer {
     const position = worldToThree(x, y, z, new Vector3());
     const display = spawn.display === null ? undefined : this.spawns.creatureDisplays.get(spawn.display);
     let instance = null;
-    if (display !== undefined && display.model !== null) {
+    const mount = this.mountOf(id, spawn);
+    if (display !== undefined && display.model !== null && mount !== null) {
+      instance = this.addMounted(id, spawn, display, mount, position);
+    } else if (display !== undefined && display.model !== null) {
       const matrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
         new Vector3().setScalar(spawn.scale));
       instance = this.addInstance(`c${id}`, this.creatureVariant(spawn.display, display), 'creature', spawn, matrix);
@@ -142,6 +147,48 @@ export class SpawnStreamer {
       this.addWorn(id, spawn, display, matrix);
     }
     this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance });
+  }
+
+  // The mount's display when the client would draw one ({id, display}), else null; a mount 0.5.3 lacks is noted.
+  mountOf(id, spawn) {
+    if (!spawn.mount) return null;
+    const display = this.spawns.creatureDisplays.get(spawn.mount.display);
+    if (!spawn.mount.exists || display === undefined || display.model === null) {
+      dataIssues.note('mount_not_shown', `c${id}`, { mount: spawn.mount.display });
+      return null;
+    }
+    return { id: spawn.mount.display, display };
+  }
+
+  // A mounted NPC as the client draws it (Unit_C.cpp CreateUnitMount, GetMountModel): the mount's model is the
+  // unit's model, at its place and facing and at scale 1 (GetMountScale), standing, walking and holding the
+  // unit's stand state; the creature rides it, linked at the mount's attachment 0 (ATTACH_MOUNTMAIN) at its own
+  // scale, playing Mount (ANIM_STATE_MOUNTED), its worn items on it. Both are as see-through as the creature's
+  // display (the client's vertex alpha reaches the linked models). -> the mount's instance (key 'c<id>').
+  addMounted(id, spawn, display, mount, position) {
+    const alpha = alphaOf(display);
+    const mountMatrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
+      new Vector3().setScalar(1));
+    const mountVariant = this.creatureVariant(mount.id, mount.display, alpha);
+    const instance = this.addInstance(`c${id}`, mountVariant, 'creature', spawn, mountMatrix, 1);
+    if (instance === undefined) return instance;
+    const state = unitState(id, spawn);
+    if (state !== undefined) instance.state = state;
+    const seat = (mount.display.attachments || {})[MOUNT_ATTACHMENT] || [0, 0, 0];
+    const riderMatrix = new Matrix4().multiplyMatrices(mountMatrix,
+      new Matrix4().makeTranslation(seat[0], seat[1], seat[2])).scale(new Vector3().setScalar(spawn.scale));
+    const riderKey = `c${id}:rider`;
+    const rider = this.addInstance(riderKey, this.creatureVariant(spawn.display, display), 'creature', spawn,
+      riderMatrix);
+    if (rider === undefined) return instance;
+    rider.state = RIDING;
+    this.hostLight(rider, instance);
+    const follow = { key: riderKey, hostKey: mountVariant.key, hostInstance: `c${id}`, hostMatrix: mountMatrix,
+      attachment: MOUNT_ATTACHMENT, scale: spawn.scale, applied: -1, hostApplied: null };
+    this.worn.push(follow);
+    this.wornAll.push(follow);
+    this.addWorn(id, spawn, display, riderMatrix, rider, instance);
+    return instance;
   }
 
   addGameObject(id, spawn) {
@@ -167,26 +214,31 @@ export class SpawnStreamer {
   // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling): the
   // bind-pose points from the lookups until the creature's model is loaded, then the points of its frozen
   // pose (mdx/mdx_model.js attachments; poseWorn).
-  addWorn(id, spawn, display, hostMatrix) {
+  // A mounted creature's items are on its rider instance (rider) and lit as its mount (lit).
+  addWorn(id, spawn, display, hostMatrix, rider = null, lit = null) {
     const worn = [...(display.equipment || []), ...(spawn.weapons || [])];
     const hostKey = this.creatureVariant(spawn.display, display).key;
+    const hostInstance = rider === null ? `c${id}` : rider.key;
     worn.forEach((item, index) => {
       const point = display.attachments && display.attachments[item.attachment];
       if (point === undefined) return;
       const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
       const key = `c${id}:${index}`;
       const instance = this.addInstance(key, this.itemVariant(item, alphaOf(display)), 'creature', spawn, matrix);
-      const host = this.models.instances.get(`c${id}`);
-      if (instance !== undefined && host !== undefined) {
-        instance.host = host;   // lit as its creature (the client lights the attached model with its host's)
-        (host.wornItems || (host.wornItems = [])).push(instance);
-        instance.light = [...host.light];
-      }
-      const worn = { key, hostKey, hostInstance: `c${id}`, hostMatrix, attachment: item.attachment, applied: -1,
+      const host = lit || this.models.instances.get(`c${id}`);
+      if (instance !== undefined && host !== undefined) this.hostLight(instance, host);
+      const worn = { key, hostKey, hostInstance, hostMatrix, attachment: item.attachment, applied: -1,
         hostApplied: null };
       this.worn.push(worn);
       this.wornAll.push(worn);
     });
+  }
+
+  // An attached model is lit as its host (the client lights linked models with their host's light).
+  hostLight(instance, host) {
+    instance.host = host;
+    (host.wornItems || (host.wornItems = [])).push(instance);
+    instance.light = [...host.light];
   }
 
   // While playing: each worn item follows its creature's attachment point on the creature's row of its bones
@@ -206,7 +258,7 @@ export class SpawnStreamer {
       if (point === undefined) continue;
       worn.applied = model.poseVersion;
       worn.hostApplied = host.matrix;
-      this.models.moveInstance(worn.key, new Matrix4().multiplyMatrices(host.matrix, point));
+      this.models.moveInstance(worn.key, attached(host.matrix, point, worn.scale));
     }
   }
 
@@ -219,7 +271,7 @@ export class SpawnStreamer {
       const model = this.models.modelOf(worn.hostKey);
       if (model === null) return true;
       const point = model.attachments().get(worn.attachment);
-      if (point !== undefined) this.models.moveInstance(worn.key, new Matrix4().multiplyMatrices(worn.hostMatrix, point));
+      if (point !== undefined) this.models.moveInstance(worn.key, attached(worn.hostMatrix, point, worn.scale));
       return false;
     });
   }
@@ -254,10 +306,10 @@ export class SpawnStreamer {
     return light === null ? undefined : light;
   }
 
-  addInstance(key, variant, type, spawn, matrix) {
+  addInstance(key, variant, type, spawn, matrix, scale = spawn.scale) {
     const brightness = spawn.ignored ? this.brightness : 1;
     const light = [brightness, brightness, brightness, 0];   // outside light, dimmed for ignored spawns
-    this.models.addInstance(key, variant, spawn.ignored ? `${type}_ignored` : type, matrix, spawn.scale, light, 'link');
+    this.models.addInstance(key, variant, spawn.ignored ? `${type}_ignored` : type, matrix, scale, light, 'link');
     return this.models.instances.get(key);
   }
 
@@ -269,15 +321,15 @@ export class SpawnStreamer {
   }
 
   // An NPC display: its model with the display's textures and, for a humanoid, its geosets.
-  creatureVariant(displayId, display) {
-    const key = `c${displayId}`;
+  // alpha: the display's own, or a rider's for a mount (the client's vertex alpha reaches the linked models).
+  creatureVariant(displayId, display, alpha = alphaOf(display)) {
+    const key = `c${displayId}${alpha !== alphaOf(display) ? `|${alpha}` : ''}`;
     let variant = this.variants.get(key);
     if (variant === undefined) {
       const textures = {};
       for (const [slot, path] of Object.entries(display.textures)) textures[slot] = cacheUrl(path);
       variant = { key, url: cacheUrl(display.model), textures,
-        geosets: display.geosets === null ? null : new Set(display.geosets), variations: true,
-        alpha: alphaOf(display) };
+        geosets: display.geosets === null ? null : new Set(display.geosets), variations: true, alpha };
       this.variants.set(key, variant);
     }
     return variant;
@@ -438,6 +490,12 @@ export function unitState(id, spawn) {
     }
   }
   return STAND_STATES[spawn.stand_state];
+}
+
+// An attached model's world matrix: its host's, times the attachment point, times its own scale (a rider).
+function attached(hostMatrix, point, scale = 1) {
+  const matrix = new Matrix4().multiplyMatrices(hostMatrix, point);
+  return scale === 1 ? matrix : matrix.scale(new Vector3().setScalar(scale));
 }
 
 // A creature display's model alpha (CreatureDisplayInfo, 0-255) as 0..1.

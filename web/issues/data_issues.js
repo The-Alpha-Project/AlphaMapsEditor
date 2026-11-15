@@ -15,6 +15,9 @@
 //                         never_as_state or no_animation})
 //   animation_missing     a stand or emote state's animation the model lacks: the NPC stands (mdx/mdx_model.js
 //                         stateRow; key '<model>|<animation>')
+//   mount_not_shown       an NPC whose mount display 0.5.3 lacks (or has no model): alpha-core does not mount
+//                         it, and it stands on its own (streaming/spawn_streamer.js mountOf; key 'c<spawn id>';
+//                         detail {mount})
 // Kinds the extractor finds (extractor/steps/issues.py, cache/issues/v<n>/issues.json):
 //   wmo_never_placed      a WMO the client ships that no map places (key its GLB path; detail {source, groups})
 //   terrain_hole_without_building
