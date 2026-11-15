@@ -33,7 +33,7 @@ import { PARTICLE_RENDER_ORDER, rewriteParticles } from '../particles/particle_m
 import { ParticleSimulation, seedOf } from '../particles/particle_simulation.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { createMdxMaterial } from './mdx_material.js';
-import { attachmentMatrices, nodePose, writeSkin } from './mdx_pose.js';
+import { attachmentMatrices, geosetStill, nodePose, writeSkin } from './mdx_pose.js';
 import {
   animationGroup, moveClock, playClock, StandSchedule, standClock, stateClock, stillClock, textureMatrix,
 } from './mdx_tracks.js';
@@ -69,8 +69,12 @@ export class MdxModel {
     // After it, per stand or emote state an instance holds (stateRow, step 3.8d) one row per phase clock, added
     // as instances need them (the texture grows).
     this.stillRow = MOTIONS.length * clocks;
+    // Animated geosets (GEOA tracks; the worker numbered them, meta.geosetColumns): after the group matrices, one
+    // texel per geoset and row, its colour and alpha at the row's clock (poseRow); every row starts at the
+    // frozen pose's values, and the still row keeps them.
+    this.geosetStills = geosetStills(meta);
     this.bones = (meta.groupCount || 0) > 0 && data.stillInverse
-      ? { value: bonesTexture(meta.groupCount, this.stillRow + 1) } : null;
+      ? { value: bonesTexture(meta.groupCount, this.stillRow + 1, this.geosetStills) } : null;
     this.states = [];             // per state block: {key, state, base}; its rows base .. base + clocks - 1
     this.stateBases = new Map();  // state key -> base row, or null when the model lacks the animation
     this.frozenRows = new Set();  // state rows still to be posed at their frozen pose (posePending)
@@ -102,10 +106,18 @@ export class MdxModel {
       const gltf = this.meta.materials[fields.material];
       const layer = (gltf.extras && gltf.extras.layer) || 0;
       const nodeExtras = (this.meta.nodes[fields.node] || {}).extras || {};
-      const tint = nodeExtras.still_color !== undefined
-        ? [...nodeExtras.still_color, nodeExtras.still_alpha] : null;
       const skinned = this.bones !== null && geometry.getAttribute('group') !== undefined;
-      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0, tint, skinned),
+      // An animated geoset of a skinned part takes its colour and alpha from its column, per row; else the tint.
+      const column = skinned && nodeExtras.geoset_column !== undefined
+        ? { index: this.meta.groupCount * 3 + nodeExtras.geoset_column, fades: nodeExtras.geoset_fades === true } : null;
+      const tint = column === null && nodeExtras.still_color !== undefined
+        ? [...nodeExtras.still_color, nodeExtras.still_alpha] : null;
+      if (column === null && nodeExtras.geoset_column !== undefined && Math.trunc(nodeExtras.still_alpha * 255) <= 0) {
+        this.bytes -= geometryBytes(geometry);   // built for playing, but this part cannot play: hidden at the
+        geometry.dispose();                       // frozen pose as before
+        continue;
+      }
+      this.parts.push({ geometry, material: this.material(fields.material, fields.pivot >= 0, tint, skinned, column),
         renderOrder: layer, skinned });
       if (performance.now() >= deadline) break;
     }
@@ -228,6 +240,13 @@ export class MdxModel {
     this.playAttachments[row] = attachmentMatrices(animation.nodes, pose);
     texture.addUpdateRange(row * width * 4, width * 4);   // only the rows posed go to the GPU
     writeSkin(pose, animation.groups, this.data.stillInverse, texture.image.data, row * width * 4);
+    // The animated geosets' colour and alpha at this clock (the client's GEOA, as the frozen pose's geosetStill).
+    const geosets = animation.geosets || [];
+    const base = (row * width + this.meta.groupCount * 3) * 4;
+    for (let column = 0; column < geosets.length && column < this.geosetStills.length; column += 1) {
+      const { color, alpha } = geosetStill(geosets[column], at);
+      texture.image.data.set([color[0], color[1], color[2], alpha], base + column * 4);
+    }
   }
 
   finishPose() {
@@ -243,7 +262,7 @@ export class MdxModel {
   growBones(rows) {
     const old = this.bones.value;
     if (old.image.height >= rows) return;
-    const texture = bonesTexture(this.meta.groupCount, rows);
+    const texture = bonesTexture(this.meta.groupCount, rows, this.geosetStills);
     texture.image.data.set(old.image.data);
     this.bones.value = texture;
     this.freshBones = true;
@@ -285,10 +304,11 @@ export class MdxModel {
 
   // billboard: the part has per-vertex pivots (GLB _PIVOT) and turns to face the camera; tint: the geoset's
   // colour and alpha at the frozen pose [r, g, b, a] (GEOA, posed by the loader worker), or null.
-  material(index, billboard = false, tint = null, skinned = false) {
+  // column: {index, fades} for an animated geoset (its colour and alpha per row), or null.
+  material(index, billboard = false, tint = null, skinned = false, column = null) {
     if (this.alpha < 1) tint = tint === null ? [1, 1, 1, this.alpha] : [tint[0], tint[1], tint[2], tint[3] * this.alpha];
     const key = `${index}|${billboard ? 'billboard' : ''}|${tint === null ? '' : tint.map((v) => v.toFixed(3)).join(',')}`
-      + (skinned ? '|skinned' : '');
+      + (skinned ? '|skinned' : '') + (column === null ? '' : `|g${column.index}${column.fades ? 'f' : ''}`);
     let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[index];
@@ -307,7 +327,8 @@ export class MdxModel {
     const animation = this.meta.textureAnimations && this.meta.textureAnimations[(gltf.extras || {}).texture_animation];
     const uv = animation ? textureMatrix(animation, stillClock(this.meta, this.rule)) : undefined;
     material = createMdxMaterial(this.shared, this.wmoLight, gltf, map, billboard, uv, tint,
-      skinned ? this.bones : null, this.alpha < 1);
+      skinned ? this.bones : null, this.alpha < 1 || (column !== null && column.fades),
+      column === null ? null : column.index);
     if (animation) this.textureAnimated.push({ material, animation });
     this.materials.set(key, material);
     return material;
@@ -338,14 +359,27 @@ function scheduleSeed(path, clock) {
 }
 
 // A float texture of `groups` x 3 texels (a matrix's three rows) by `clocks` rows, every matrix the identity.
-function bonesTexture(groups, clocks) {
-  const data = new Float32Array(groups * 3 * clocks * 4);
+// An animated geoset's frozen colour and alpha per column (node extras from the worker), [r, g, b, a] each.
+function geosetStills(meta) {
+  const stills = new Array(meta.geosetColumns || 0).fill(null).map(() => [1, 1, 1, 1]);
+  for (const node of meta.nodes || []) {
+    const extras = node.extras || {};
+    if (extras.geoset_column === undefined || extras.geoset_column >= stills.length) continue;
+    stills[extras.geoset_column] = [...(extras.still_color || [1, 1, 1]), extras.still_alpha ?? 1];
+  }
+  return stills;
+}
+
+function bonesTexture(groups, clocks, stills = []) {
+  const width = groups * 3 + stills.length;
+  const data = new Float32Array(width * clocks * 4);
   for (let clock = 0; clock < clocks; clock += 1) {
     for (let group = 0; group < groups; group += 1) {
-      for (let row = 0; row < 3; row += 1) data[((clock * groups + group) * 3 + row) * 4 + row] = 1;
+      for (let row = 0; row < 3; row += 1) data[(clock * width + group * 3 + row) * 4 + row] = 1;
     }
+    stills.forEach((still, column) => data.set(still, (clock * width + groups * 3 + column) * 4));
   }
-  const texture = new DataTexture(data, groups * 3, clocks, RGBAFormat, FloatType);
+  const texture = new DataTexture(data, width, clocks, RGBAFormat, FloatType);
   texture.minFilter = NearestFilter;
   texture.magFilter = NearestFilter;
   texture.needsUpdate = true;

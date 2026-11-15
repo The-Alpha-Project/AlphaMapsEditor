@@ -172,7 +172,13 @@ async function loadModel({ url, rule = null }) {
   const mdxNodes = sceneExtras.nodes || [];
   // rule: a game object's sequence choice (mdx/mdx_tracks.js goSequence), else null.
   const clock = stillClock({ sequences: sceneExtras.sequences, globalSequences: sceneExtras.global_sequences }, rule);
-  const hiddenGeosets = new Set();
+  // A skinned model's animated geosets (alpha or colour tracks) each get a column of the bones texture, their
+  // colour and alpha per row while playing (mdx/mdx_model.js geosetColumns); they are built even when hidden at
+  // the frozen pose, which their still row hides (alpha 0 is not drawn). Others are hidden here as before.
+  const playable = mdxNodes.length > 0 && animated(mdxNodes);
+  const hiddenGeosets = new Set();   // not built
+  const stillHidden = new Set();     // invisible at the frozen pose: their bones are not placed (nodePose)
+  let geosetColumns = 0;
   for (const node of json.nodes || []) {
     const extras = node.extras;
     if (!extras || extras.geoset === undefined || (extras.alpha_track === undefined && extras.color_track === undefined
@@ -180,7 +186,15 @@ async function loadModel({ url, rule = null }) {
     const still = geosetStill(extras, clock);
     extras.still_alpha = still.alpha;
     extras.still_color = still.color;
-    if (Math.trunc(still.alpha * 255) <= 0) hiddenGeosets.add(extras.geoset);
+    const tracked = extras.alpha_track !== undefined || extras.color_track !== undefined;
+    if (Math.trunc(still.alpha * 255) <= 0) stillHidden.add(extras.geoset);
+    if (playable && tracked && (extras.matrix_groups || []).length > 0) {
+      extras.geoset_column = geosetColumns;
+      extras.geoset_fades = fades(extras.alpha_track);
+      geosetColumns += 1;
+    } else if (Math.trunc(still.alpha * 255) <= 0) {
+      hiddenGeosets.add(extras.geoset);
+    }
   }
   (json.nodes || []).forEach((node, index) => {
     if (node.mesh === undefined || (node.extras && (node.extras.hidden
@@ -202,7 +216,7 @@ async function loadModel({ url, rule = null }) {
     }
     groups.push(...byKey.values());
   });
-  const pose = mdxNodes.length > 0 ? nodePose(mdxNodes, clock, hiddenGeosets) : null;
+  const pose = mdxNodes.length > 0 ? nodePose(mdxNodes, clock, stillHidden) : null;
   // Animated models keep each vertex's matrix group, numbered across the model (groupOffsets), and the inverse
   // of every group's still matrix, so the play key skins the posed vertices (mdx/mdx_material.js SKINNED).
   const skinned = pose !== null && animated(mdxNodes);
@@ -258,6 +272,7 @@ async function loadModel({ url, rule = null }) {
     }),
     lightmaps,
     portals: sceneExtras.portals || null,   // WMO portals (extractor/models/wmo.py)
+    geosetColumns,                                      // MDX: animated geosets' columns (mdx/mdx_model.js)
     sequences: sceneExtras.sequences || [],             // MDX: [name, start, end]
     globalSequences: sceneExtras.global_sequences || [],
     // MDX particle emitters (extractor/models/mdx.py), their texture URIs resolved.
@@ -292,9 +307,20 @@ async function loadAnimation({ url }) {
     if (matrixGroups && matrixGroups.length > 0) groups.push(...matrixGroups);
   }
   for (const emitter of sceneExtras.emitters || []) groups.push([emitter.id]);   // as loadModel numbers them
+  // The animated geosets in loadModel's column order (the same rule), with their tracks.
+  const playable = (sceneExtras.nodes || []).length > 0 && animated(sceneExtras.nodes);
+  const geosets = [];
+  for (const node of json.nodes || []) {
+    const extras = node.extras;
+    if (!playable || !extras || extras.geoset === undefined || (extras.matrix_groups || []).length === 0
+      || (extras.alpha_track === undefined && extras.color_track === undefined)) continue;
+    geosets.push({ alpha: extras.alpha, color: extras.color, alpha_track: extras.alpha_track,
+      color_track: extras.color_track });
+  }
   // Every node's tracks are views of `keys`: one buffer moves to the page.
   return { result: { nodes: sceneExtras.nodes || [], sequences: sceneExtras.sequences || [],
-    globalSequences: sceneExtras.global_sequences || [], groups }, transfer: keys === null ? [] : [keys.buffer] };
+    globalSequences: sceneExtras.global_sequences || [], groups, geosets },
+  transfer: keys === null ? [] : [keys.buffer] };
 }
 
 // An MDX model's packed track keys (extractor/models/mdx.py _Tracks: the scene extras' "tracks" accessor), bound
@@ -305,6 +331,21 @@ function modelTracks(json, binary) {
   const keys = accessorArray(json, binary, index);
   bindTracks(json, keys);
   return keys;
+}
+
+// Whether an alpha track fades (a value between 0 and 1, or interpolated between different values) rather than
+// only switching a geoset on and off: a fading geoset's opaque layers blend (mdx/mdx_material.js).
+function fades(track) {
+  if (track === undefined) return false;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let index = 0; index < track.count; index += 1) {
+    const value = track.keys[track.offset + index * track.stride + 1];
+    if (value > 0.001 && value < 0.999) return true;
+    low = Math.min(low, value);
+    high = Math.max(high, value);
+  }
+  return track.interpolation !== 0 && high - low > 0.001;
 }
 
 // A glTF node's extras without its geoset tracks (the worker uses them; the page does not).

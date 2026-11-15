@@ -76,6 +76,10 @@ in float group;
 in float instancePhase;
 uniform highp sampler2D uBones;
 #endif
+#ifdef GEOSET_ANIMATED
+uniform float uGeosetColumn;
+out vec4 vGeoset;
+#endif
 out vec2 vUv;
 out vec3 vLight;
 out float vDistance;
@@ -97,6 +101,9 @@ void main() {
   mat4 skin = mat4(r0.x, r1.x, r2.x, 0.0, r0.y, r1.y, r2.y, 0.0, r0.z, r1.z, r2.z, 0.0, r0.w, r1.w, r2.w, 1.0);
   pos = (skin * vec4(pos, 1.0)).xyz;
   nor = mat3(skin) * nor;
+#endif
+#ifdef GEOSET_ANIMATED
+  vGeoset = texelFetch(uBones, ivec2(int(uGeosetColumn), row), 0);
 #endif
   vec4 viewPosition = viewMatrix * placed * vec4(pos, 1.0);
 #ifdef BILLBOARD
@@ -126,6 +133,9 @@ uniform vec4 uColor;
 in vec2 vUv;
 in vec3 vLight;
 in float vDistance;
+#ifdef GEOSET_ANIMATED
+in vec4 vGeoset;
+#endif
 out vec4 outColor;
 ${FOG_GLSL}
 
@@ -134,6 +144,18 @@ void main() {
   vec4 base = texture(uMap, vec3(vUv, uMapLayer)) * uColor;
 #else
   vec4 base = uColor;
+#endif
+#ifdef GEOSET_ANIMATED
+  if (vGeoset.a < 0.5 / 255.0) discard;   // the client draws no geoset whose alpha is 0
+#if defined(GEOSET_OWN_OPAQUE) || defined(GEOSET_OWN_MASK)
+  if (vGeoset.a >= 254.5 / 255.0) {
+#ifdef GEOSET_OWN_MASK
+    if (base.a < uColor.a * ${MASK_CUTOFF.toFixed(2)}) discard;
+#endif
+    base.a = uColor.a;
+  }
+#endif
+  base *= vGeoset;
 #endif
 #ifdef ALPHA_TEST
   if (base.a < ${MASK_CUTOFF.toFixed(2)}) discard;
@@ -170,9 +192,11 @@ export function blendOf(gltf) {
 // uv: the layer's texture transform [a, b, c, d, e, f] (mdx/mdx_tracks.js textureMatrix), identity by default.
 // tint: the geoset's colour and alpha [r, g, b, a] (GEOA at the frozen pose), multiplying the layer's colour;
 // bones: the model's bones texture uniform ({value: DataTexture}) for a part skinned by the play key, or null;
-// seeThrough: the display's alpha is below 1 (opaque and alpha-keyed layers blend).
+// seeThrough: the display's alpha is below 1, or the geoset fades (opaque and alpha-keyed layers blend);
+// geosetColumn: an animated geoset's texel column in the bones texture (its colour and alpha per row, multiplying
+// the layer's; alpha 0 is not drawn, as the client skips a geoset whose alpha is 0), or null.
 export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false, uv = [1, 0, 0, 0, 1, 0],
-  tint = null, bones = null, seeThrough = false) {
+  tint = null, bones = null, seeThrough = false, geosetColumn = null) {
   const own = blendOf(gltf);
   // A see-through display (mdx/mdx_model.js alpha): opaque and alpha-keyed layers are alpha blended (the
   // client raises a layer's blend mode below GxBlend_Alpha to GxBlend_Alpha).
@@ -186,6 +210,13 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false
   if (blend === 'modulate' || blend === 'modulate2x') defines.MODULATE = '';
   if (billboard) defines.BILLBOARD = '';
   if (bones !== null) defines.SKINNED = '';
+  if (bones !== null && geosetColumn !== null) {
+    defines.GEOSET_ANIMATED = '';
+    // A fading geoset's opaque or alpha-keyed layer blends; at full alpha it acts as its own blend again (the
+    // client restores the layer's blend mode when the geoset's alpha is 255).
+    if (blend !== own && own === 'opaque') defines.GEOSET_OWN_OPAQUE = '';
+    if (blend !== own && own === 'mask') defines.GEOSET_OWN_MASK = '';
+  }
   const base = (gltf.pbrMetallicRoughness && gltf.pbrMetallicRoughness.baseColorFactor) || [1, 1, 1, 1];
   const color = tint === null ? base : base.map((value, index) => value * tint[index]);
   const material = new ShaderMaterial({
@@ -210,6 +241,7 @@ export function createMdxMaterial(shared, wmoLight, gltf, map, billboard = false
       uUvRow0: { value: new Vector3(uv[0], uv[1], uv[2]) },
       uUvRow1: { value: new Vector3(uv[3], uv[4], uv[5]) },
       uBones: bones !== null ? bones : { value: null },
+      uGeosetColumn: { value: geosetColumn === null ? 0 : geosetColumn },
     },
   });
   applyBlend(material, blend);
@@ -275,7 +307,12 @@ export function mdxProgramVariants(shared, wmoLight) {
       }
     }
   }
-  for (const { texture, blend, doubleSided, unlit, billboard, skinned = false } of combinations) {
+  for (const blend of MDX_BLENDS) {   // animated geosets (GEOA while playing): skinned, textured, no billboards
+    for (const doubleSided of [false, true]) {
+      combinations.push({ texture: map, blend, doubleSided, unlit: false, billboard: false, skinned: true, geoset: true });
+    }
+  }
+  for (const { texture, blend, doubleSided, unlit, billboard, skinned = false, geoset = false } of combinations) {
     const gltf = {
       alphaMode: { mask: 'MASK', opaque: 'OPAQUE' }[blend] || 'BLEND',
       extras: ['add', 'add_alpha', 'modulate', 'modulate2x'].includes(blend) ? { blend } : {},
@@ -283,7 +320,7 @@ export function mdxProgramVariants(shared, wmoLight) {
       extensions: unlit ? { KHR_materials_unlit: {} } : undefined,
     };
     const material = createMdxMaterial(shared, wmoLight, gltf, texture, billboard, undefined, null,
-      skinned ? bones : null);
+      skinned ? bones : null, false, geoset ? 0 : null);
     materials.push(material);
     const shape = skinned ? (billboard ? skinnedBillboardGeometry : skinnedGeometry)
       : (billboard ? billboardGeometry : geometry);
