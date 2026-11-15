@@ -19,7 +19,7 @@
 // of meshes of a far city.
 
 import { streamingBudget } from './streaming_budget.js';
-import { Frustum, Matrix4 } from 'three';
+import { Box3, Frustum, Matrix4, Vector3 } from 'three';
 import { WmoModel } from '../wmo/wmo_model.js';
 import { LoadQueue } from './load_queue.js';
 
@@ -180,6 +180,7 @@ export class WmoStreamer {
     this.scene.add(instance.group);
     this.version += 1;
     const placement = instance.placement;
+    if (placement.fitBounds) placement.bounds = worldBox(group, parts);
     this.doodads.addWmoDoodads(placement.unique_id, group.matrixWorld, instance.record.model.doodads(placement.doodad_set));
   }
 
@@ -263,6 +264,20 @@ export class WmoStreamer {
 }
 
 // 3D distance from the eye to a world box [[min], [max]] (0 inside it).
+// The world box (world axes, [[min x, y, z], [max x, y, z]]) of a placed WMO: its groups' own boxes (wmo/wmo_model.js
+// userData.bounds) placed (the merged material batches span other placements and are left out).
+function worldBox(group, parts) {
+  group.updateMatrixWorld(true);
+  const box = new Box3();
+  for (const { object } of parts) {
+    const bounds = object.userData.bounds;
+    if (bounds === undefined) continue;
+    box.union(new Box3().set(new Vector3().fromArray(bounds.min), new Vector3().fromArray(bounds.max))
+      .applyMatrix4(object.matrixWorld));
+  }
+  return [[-box.max.z, -box.max.x, box.min.y], [-box.min.z, -box.min.x, box.max.y]];
+}
+
 export function distanceToBox(eye, [low, high]) {
   const dx = Math.max(low[0] - eye.x, 0, eye.x - high[0]);
   const dy = Math.max(low[1] - eye.y, 0, eye.y - high[1]);

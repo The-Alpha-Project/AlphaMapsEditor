@@ -7,6 +7,7 @@
 //
 //   store.request(eye, radius)     fetch the tiles within radius (plus a tile: boxes reach over edges)
 //   store.update()                 once per frame: start queued fetches
+//   store.addObject(placement)     a WMO placed by a game object (its display is a WMO)
 
 import { TILE_SIZE, tileKey, tilesWithin } from '../renderer/coordinates.js';
 import { LoadQueue } from './load_queue.js';
@@ -53,6 +54,14 @@ export class PlacementStore {
     for (const placement of document.doodads || []) {
       if (placement.exists && !this.doodads.has(placement.unique_id)) this.doodads.set(placement.unique_id, placement);
     }
+    this.version += 1;
+  }
+
+  // A WMO a game object places (streaming/spawn_streamer.js), kept like a map's own; its bounds are a point
+  // until the model is placed (streaming/wmo_streamer.js placed fits them).
+  addObject(placement) {
+    if (this.wmos.has(placement.unique_id)) return;
+    this.wmos.set(placement.unique_id, placement);
     this.version += 1;
   }
 

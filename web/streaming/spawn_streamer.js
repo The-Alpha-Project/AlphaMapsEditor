@@ -27,8 +27,8 @@
 // the server gives the NPC) are instances of their own item variants, placed at
 // the host model's attachment points in its bind pose: they sit where the
 // client puts them before any animation turns the bones (no animations yet).
-// Game objects whose display is a WMO (seven displays: ships, a moonwell) and
-// displays the client data lacks are shown as markers.
+// Game objects whose display is a WMO (seven displays: a ship, a moonwell, towers; none spawned) are placed as
+// buildings (addBuilding); displays the client data lacks are shown as markers.
 // An NPC's stand and emote states (creature_addon, step 3.8d) pick what it plays while it stands, frozen or
 // playing (unitState); its Stand varies while playing by the client's pick (mdx/mdx_tracks.js StandSchedule).
 
@@ -50,8 +50,8 @@ const RIDING = Object.freeze({ name: 'Mount', mode: 'loop' });   // ANIM_STATE_M
 
 export class SpawnStreamer {
   constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
-    spawns }) {
-    Object.assign(this, { settings, spawns });
+    spawns, placements }) {
+    Object.assign(this, { settings, spawns, placements });
     this.worn = [];        // worn items still at their bind-pose points: {key, hostKey, hostMatrix, attachment}
     this.wornAll = [];     // every worn item, to follow its creature's animation while playing
     this.seenReady = -1;
@@ -198,6 +198,8 @@ export class SpawnStreamer {
     let instance = null;
     const effect = display !== undefined && display.effect_only === true;
     const invisible = display !== undefined && display.invisible === true;
+    const building = display !== undefined && display.model !== null && display.wmo === true;
+    if (building && !spawn.ignored) this.addBuilding(id, spawn, display, position);
     if (display !== undefined && display.model !== null && !display.wmo && !effect) {
       // World axes to three.js axes, as positions: (x, y, z) -> (-y, z, -x); w stays.
       const [qx, qy, qz, qw] = spawn.rotation;
@@ -208,7 +210,21 @@ export class SpawnStreamer {
       if (instance !== undefined) instance.goType = spawn.type;   // gameobject_template.type
     }
     this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect,
-      invisible });
+      invisible, building: building && !spawn.ignored });
+  }
+
+  // A game object whose display is a WMO (a ship, a moonwell, a tower), placed as the client places it: a map
+  // object (CWorld::ObjectCreate, CMap::CreateMapObjDef) at the spawn, turned by its facing (GAMEOBJECT_FACING,
+  // the spawn's orientation) around the up axis, at scale 1 (the template's size is not used), with doodad set 0.
+  // Drawn, culled and lit by the WMO streamer like the map's own buildings. None is spawned in alpha-core's data.
+  addBuilding(id, spawn, display, position) {
+    const rotation = new Quaternion().setFromAxisAngle(UP, spawn.orientation);
+    const [x, y, z] = spawn.position;
+    this.placements.addObject({
+      unique_id: `g${id}`, model: display.model.replace(/^models\/v\d+\//, ''), exists: true,
+      translation: position.toArray(), rotation: rotation.toArray(), scale: 1, doodad_set: 0, name_set: 0, flags: 0,
+      bounds: [[x, y, z], [x, y, z]], fitBounds: true,
+    });
   }
 
   // Helmet, shoulders and weapons at the display model's attachment points (glTF axes, before scaling): the
@@ -375,7 +391,7 @@ export class SpawnStreamer {
         if (!shows[entry.type][entry.ignored ? 1 : 0]) continue;
         if (entry.effect && !effects) continue;
         if (entry.invisible && !invisibles) continue;
-        if (entry.instance !== null && entry.instance.drawn) continue;
+        if (entry.building || (entry.instance !== null && entry.instance.drawn)) continue;
         if (entry.position.distanceTo(this.eyeThree) > reach) continue;
         (entry.invisible ? faint : chosen).push(entry);
       }
