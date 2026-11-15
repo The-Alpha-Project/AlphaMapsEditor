@@ -198,10 +198,10 @@ export function playClock(meta, seconds, phase = 0, rule = null) {
 // sequence's move speed x the model's scale), as the client's DetermineWalkRunTimeScale), `phase` of a loop
 // ahead; global sequences at the elapsed time. The client falls back from a missing sequence the same way
 // (Unit_C.cpp ChooseAnimation).
+// Swimming (Unit_C.cpp: ANIM_STATE_SWIM -> ANIM_SWIM moving, ANIM_STATE_SWIM_IDLE -> ANIM_SWIMIDLE waiting): Swim,
+// else Walk, else Run; SwimIdle at rate 1, else the Stand clock.
 export function moveClock(meta, seconds, phase, motion, rate) {
-  const list = meta.sequences || [];
-  const named = (word) => list.find(([full]) => full.trim().split(/\s+/)[0].toLowerCase() === word);
-  const chosen = (motion === 'run' ? named('run') || named('walk') : named('walk') || named('run')) || null;
+  const chosen = moveSequence(meta, motion);
   if (chosen === null) return playClock(meta, seconds, phase);
   const length = chosen[2] - chosen[1];
   const ms = seconds * 1000;
@@ -212,10 +212,18 @@ export function moveClock(meta, seconds, phase, motion, rate) {
 
 // The move speed of the sequence moveClock plays (yards a second at scale 1), or 0.
 export function moveSpeed(meta, motion) {
+  const chosen = motion === 'swimidle' ? null : moveSequence(meta, motion);
+  return chosen ? Math.abs(chosen[4] || 0) : 0;
+}
+
+// The sequence a moving unit plays for `motion` ('walk', 'run', 'swim', 'swimidle'), by name with the fallbacks
+// above: [name, start, end, flags, move speed] or null.
+function moveSequence(meta, motion) {
   const list = meta.sequences || [];
   const named = (word) => list.find(([full]) => full.trim().split(/\s+/)[0].toLowerCase() === word);
-  const chosen = motion === 'run' ? named('run') || named('walk') : named('walk') || named('run');
-  return chosen ? Math.abs(chosen[4] || 0) : 0;
+  if (motion === 'swimidle') return named('swimidle') || null;
+  if (motion === 'swim') return named('swim') || named('walk') || named('run') || null;
+  return (motion === 'run' ? named('run') || named('walk') : named('walk') || named('run')) || null;
 }
 
 // A game object's sequence as the 0.5.3 client picks it (WoW Object_C.cpp: every object starts on "Stand";

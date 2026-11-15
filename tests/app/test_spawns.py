@@ -139,7 +139,14 @@ def _write_lookups(cache: Path) -> None:
     attachments = {"character/human/male/humanmale.glb": {"11": [0.0, 2.0, -0.05]}}
     items = {"20": {"models": ["item/sword.glb", None], "textures": ["item/sword.png", None]}}
     (lookups / "creature_displays.json").write_text(
-        json.dumps({**dirs, "displays": creatures, "attachments": attachments})
+        json.dumps(
+            {
+                **dirs,
+                "displays": creatures,
+                "attachments": attachments,
+                "collision_heights": {"creature/cow/cow.glb": 1.8},
+            }
+        )
     )
     (lookups / "item_displays.json").write_text(json.dumps({**dirs, "displays": items}))
     (lookups / "gameobject_displays.json").write_text(json.dumps({**dirs, "displays": gameobjects}))
@@ -172,6 +179,7 @@ def test_lookup_owner_resolves_paths_and_slots(tmp_path: Path) -> None:
         cow is not None and cow.textures == {11: "textures/v1/creature/cow/cow.png"} and cow.geosets is None
     )
     assert cow.alpha == 128 and guard.alpha == 255  # a display without the field is opaque
+    assert cow.collision_height == 1.8 and guard.collision_height is None
     assert owner.creature_display(4) is not None and owner.creature_display(4).model is None  # type: ignore[union-attr]
     assert owner.creature_display(999999) is None
     ship = owner.gameobject_display(5)

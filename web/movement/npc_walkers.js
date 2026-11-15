@@ -6,14 +6,16 @@
 //
 // A walker's place is a pure function of the play clock's seconds (movement/npc_routes.js): nothing steps from
 // frame to frame, so an NPC coming into view stands where its route has taken it, and stopping play leaves
-// everyone where they are. Every walker whose model instance exists is placed (cheap); within
+// everyone where they are. Every walker is placed, its model instance and its marker (cheap); within
 // render.play_radius it also stands on the floor and plays Walk or Run while moving and Stand while waiting:
 //   floor     floorAt (wmo/wmo_portals.js): from 1.5 yards above the route's height down (never the terrain over
 //             Undercity or a bridge over the walker), a WMO floor (streets, bridges, buildings) before the
 //             terrain when higher or near the route's height (the Cleft of Shadow), as the client's collision
-//             keeps a unit on what it walks on; a floor under a liquid gives the liquid's surface
-//             (liquidOver, liquid/camera_liquid.js: the NPC swims there; no swim animation yet); the route's
-//             own height where none is found. Looked up per yard and kept
+//             keeps a unit on what it walks on; the route's own height where none is found
+//   liquid    over a floor, a liquid (liquidOver, liquid/camera_liquid.js) deeper than 0.75 x the unit's collision
+//             box height (its model's CLID box x its scale) makes it swim as the client's UpdateSwimmingStatus: it
+//             floats that far under the surface (SetWaterSurfaceElevation) and plays Swim while moving and
+//             SwimIdle while waiting; in shallower liquid it walks on the floor. Looked up per yard and kept
 //             (most walkers repeat their routes), cleared when buildings come or go; new spots at most every
 //             FLOOR_EVERY_FRAMES frames within FLOOR_BUDGET_MS, none for walkers portal culling hides; the
 //             walker keeps its last floor's height over its route at a spot not looked up yet (so it does
@@ -27,7 +29,8 @@
 // A moving formation's leader walks its path (whatever its type) and its members follow it (FormationRoute,
 // step 3.8c) at the leader's speed and motion; a member waits until its leader's route is loaded (the
 // leader's tile), and follows a leader without a path where it stands.
-// NPCs drawn as markers (no model) stay at their spawns.
+// NPCs drawn as markers (no model, or beyond the model radius) walk too: their marker follows the same place
+// (streaming/spawn_streamer.js moveEntry).
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { dataIssues } from '../issues/data_issues.js';
@@ -42,6 +45,7 @@ const FLOOR_REACH = 6;          // yards below the route's height a floor is loo
 const FLOOR_CACHE_LIMIT = 100000;
 const RELINK_YARDS = 1;
 const LINK_HEIGHT = 1.5;        // yards above the route's height the floor lookup starts (wmo/wmo_portals.js)
+const SWIM_DEPTH = 0.75;        // x the collision box height: deeper liquid makes a unit swim (Unit_C.cpp)
 
 export class NpcWalkers {
   constructor({ settings, store, spawns, floorAt, liquidOver, buildings }) {
@@ -74,47 +78,59 @@ export class NpcWalkers {
     let placed = 0;
     let lookups = 0;
     for (const [key, walker] of this.walkers) {
-      const instance = models.instances.get(key);
-      if (instance === undefined) continue;
+      const instance = models.instances.get(key);   // undefined: the NPC is drawn as a marker only
+      const entry = this.spawns.entries.get(key);
+      if (instance === undefined && entry === undefined) continue;
       const at = walker.route.at(clock.seconds);
       worldToThree(at.x, at.y, at.z, this.position);
       const near = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z) <= radius;
+      let swimming = false;
       if (near) {
         const spot = `${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z)}`;
-        let floor = this.floors.get(spot);
-        if (floor === undefined && !instance.hidden && performance.now() < floorDeadline) {
-          floor = this.standAt(this.position);
+        let ground = this.floors.get(spot);
+        if (ground === undefined && !(instance !== undefined && instance.hidden) && performance.now() < floorDeadline) {
+          ground = this.groundAt(this.position);
           lookups += 1;
-          if (floor !== null) this.floors.set(spot, floor);
+          if (ground !== null) this.floors.set(spot, ground);
           else dataIssues.note('route_without_floor', key, { x: at.x, y: at.y, z: at.z });
         }
-        if (floor !== undefined && floor !== null) {
-          walker.lift = floor - this.position.y;
-          this.position.y = floor;
-        } else if (floor === undefined && walker.lift !== undefined) {
+        if (ground !== undefined && ground !== null) {
+          const stand = standing(ground, entry === undefined ? null : entry.collisionHeight);
+          walker.lift = stand.y - this.position.y;
+          walker.swimming = stand.swim;
+          this.position.y = stand.y;
+          swimming = stand.swim;
+        } else if (ground === undefined && walker.lift !== undefined) {
           this.position.y += walker.lift;   // not looked up yet: as high over its route as at its last floor
+          swimming = walker.swimming;
         }
       }
-      this.place(instance, walker, at.facing);
-      placed += 1;
-      if (clock.playing) {   // stopped: everyone keeps the pose they stopped in
-        const motion = near && at.moving ? walker.motion : null;
-        if (motion !== null) this.rate(instance, walker);
+      if (instance !== undefined) {
+        this.place(instance, walker, at.facing);
+        placed += 1;
+      }
+      this.spawns.moveEntry(key, this.position);   // its marker walks with it
+      if (instance !== undefined && clock.playing) {   // stopped: everyone keeps the pose they stopped in
+        let motion = null;
+        if (near && swimming) motion = at.moving ? 'swim' : 'swimidle';
+        else if (near && at.moving) motion = walker.motion;
+        if (motion !== null) this.rate(instance, walker, motion);
         models.setMotion(key, motion);
       }
     }
+    this.spawns.flushMarkers();
     models.refreshBounds();
     this.stats = { walkers: this.walkers.size, placed, floorLookups: lookups, ms: performance.now() - started };
   }
 
-  // Where a walker at `position` (three.js; the route's height) stands: its floor, or the surface of a liquid
-  // over that floor up to LINK_HEIGHT above the route's height. -> three.js y, or null.
-  standAt(position) {
+  // The ground under a walker at `position` (three.js; the route's height): its floor, and the surface of a
+  // liquid over that floor up to LINK_HEIGHT above the route's height. -> {floor, surface (or null)}, or null.
+  groundAt(position) {
     const floor = this.floorAt(position, FLOOR_REACH);
     if (floor === null) return null;
     const below = this.below || (this.below = new Vector3());
     const surface = this.liquidOver(below.set(position.x, floor, position.z), position.y + LINK_HEIGHT - floor);
-    return surface === null ? floor : surface;
+    return { floor, surface };
   }
 
   // The instance at this.position facing `facing`, written only when it changed; linked again after a yard.
@@ -132,12 +148,12 @@ export class NpcWalkers {
   }
 
   // The model's walking or running rate, from the first walker of it (the client's DetermineWalkRunTimeScale).
-  rate(instance, walker) {
+  rate(instance, walker, motion) {
     const model = this.spawns.models.modelOf(instance.variant.key);
-    if (model === null || model.rateSet?.[walker.motion]) return;
-    const speed = moveSpeed(model.animation || model.meta, walker.motion);
-    model.moveRates[walker.motion] = speed > 0 ? walker.speed / (speed * instance.scale) : 1;
-    model.rateSet = { ...(model.rateSet || {}), [walker.motion]: true };
+    if (model === null || model.rateSet?.[motion]) return;
+    const speed = moveSpeed(model.animation || model.meta, motion);
+    model.moveRates[motion] = speed > 0 ? walker.speed / (speed * instance.scale) : 1;
+    model.rateSet = { ...(model.rateSet || {}), [motion]: true };
   }
 
   addRoutes() {
@@ -182,4 +198,16 @@ export class NpcWalkers {
 // A wanderer's seed: its spawn id, mixed (a fixed value per spawn, so every load walks the same).
 function seedOf(spawnId) {
   return Math.imul(spawnId ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+}
+
+// Where a unit stands on `ground` ({floor, surface}): in liquid deeper than 0.75 x its collision box height it
+// swims, its position that far under the surface (Unit_C.cpp UpdateSwimmingStatus, SetWaterSurfaceElevation);
+// in shallower liquid it walks on the floor. Without a known height (no CLID box) it stays on the surface, as
+// before. -> {y, swim}
+function standing(ground, collisionHeight) {
+  if (ground.surface === null) return { y: ground.floor, swim: false };
+  if (collisionHeight === null || collisionHeight === undefined) return { y: ground.surface, swim: false };
+  const sink = collisionHeight * SWIM_DEPTH;
+  if (ground.surface - ground.floor > sink) return { y: ground.surface - sink, swim: true };
+  return { y: ground.floor, swim: false };
 }

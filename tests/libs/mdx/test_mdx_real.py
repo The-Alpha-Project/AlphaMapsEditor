@@ -82,3 +82,15 @@ def test_human_attachment_points(game_data: GameData) -> None:
     assert points[11].name == "_Helm" and points[11].position[2] == pytest.approx(2.027, abs=0.001)
     assert points[1].name == "_HandR" and points[2].name == "_HandL"
     assert points[1].position[1] < 0 < points[2].position[1]  # right hand on -y (east when facing north)
+
+
+def test_collision_box_bounds_the_clid_vertices(game_data: GameData) -> None:
+    from libs.mdx.collision import read_collision_box
+
+    box = read_collision_box(read_mdx(game_data.read("Character\\Human\\Male\\HumanMale.mdx")))
+    assert box is not None
+    low, high = box[:3], box[3:]
+    assert all(lo < hi for lo, hi in zip(low, high, strict=True))
+    assert 1.5 < high[2] - low[2] < 2.5  # a human is about two yards tall
+    plaque = read_collision_box(read_mdx(game_data.read(PLAQUE)))
+    assert plaque is None or plaque[5] >= plaque[2]

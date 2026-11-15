@@ -7,6 +7,7 @@
 //
 //   new SpawnMarkers(scene, shared, { opacity, name })
 //   markers.set(count, write)      write(index, matrix, tint) for each marker; rewrites all
+//   markers.move(index, matrix)    one marker moved in place; markers.flush() once per frame after moves
 //   markers.mesh                   the InstancedMesh, in the scene
 //   markerProgramVariants(...)     for the start-up warm-up
 
@@ -92,6 +93,20 @@ export class SpawnMarkers {
     tints.needsUpdate = true;
     this.mesh.computeBoundingSphere();
     this.count = count;
+  }
+
+  // One marker's matrix, in place (a walking NPC's marker); the bounds are refreshed once per frame by flush().
+  move(index, matrix) {
+    if (this.mesh === null || index >= this.count) return;
+    this.mesh.setMatrixAt(index, matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.moved = true;
+  }
+
+  flush() {
+    if (!this.moved || this.mesh === null) return;
+    this.mesh.computeBoundingSphere();
+    this.moved = false;
   }
 
   grow(count) {

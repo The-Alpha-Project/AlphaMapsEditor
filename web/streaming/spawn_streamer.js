@@ -146,7 +146,39 @@ export class SpawnStreamer {
       if (instance !== undefined && state !== undefined) instance.state = state;
       this.addWorn(id, spawn, display, matrix);
     }
-    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance });
+    // The unit's collision box height (the swim depth is 0.75 x it, movement/npc_walkers.js): its model's CLID
+    // box times its scale; a mounted unit's is its mount's (the client sizes the box from the unit's model).
+    const mountDisplay = mount === null ? null : mount.display;
+    const height = mountDisplay !== null ? mountDisplay.collision_height
+      : display === undefined ? null : display.collision_height;
+    const collisionHeight = height === null || height === undefined ? null
+      : height * (mountDisplay !== null ? 1 : spawn.scale);
+    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance, collisionHeight });
+  }
+
+  // A walking NPC's place (three.js), from movement/npc_walkers.js: its entry follows, so its marker walks too
+  // (moved in place while it shows; the grid cell changes when it walks into another).
+  moveEntry(key, position) {
+    const entry = this.entries.get(key);
+    if (entry === undefined || entry.position.equals(position)) return;
+    const before = cellKey(Math.floor(entry.position.x / GRID_CELL), Math.floor(entry.position.z / GRID_CELL));
+    entry.position.copy(position);
+    const after = cellKey(Math.floor(position.x / GRID_CELL), Math.floor(position.z / GRID_CELL));
+    if (after !== before) {
+      const old = this.grid.get(before);
+      if (old !== undefined) old.splice(old.indexOf(entry), 1);
+      if (!this.grid.has(after)) this.grid.set(after, []);
+      this.grid.get(after).push(entry);
+    }
+    if (entry.marker !== undefined && entry.marker.plan === this.markerPlan) {   // its slot in the current plan
+      entry.marker.markers.move(entry.marker.index, this.markerMatrix(entry, entry.marker.size));
+    }
+  }
+
+  // Once per frame after the walkers moved markers: their bounds again.
+  flushMarkers() {
+    this.markers.flush();
+    this.faintMarkers.flush();
   }
 
   // The mount's display when the client would draw one ({id, display}), else null; a mount 0.5.3 lacks is noted.
@@ -374,6 +406,7 @@ export class SpawnStreamer {
 
   // Markers for the spawns inside the marker radius that are shown but have no model drawn.
   planMarkers(eye, fogFar) {
+    this.markerPlan = (this.markerPlan || 0) + 1;
     this.lastMarkers = { x: eye.x, y: eye.y, z: eye.z, fogFar, drawVersion: this.models.drawVersion,
       at: performance.now() };
     worldToThree(eye.x, eye.y, eye.z, this.eyeThree);
@@ -401,20 +434,26 @@ export class SpawnStreamer {
     this.shownMarkers = chosen.length + faint.length;
   }
 
-  // Each marker stands on its spawn point (the diamond is 1.6 tall at size 1).
+  // Each marker stands on its spawn point (the diamond is 1.6 tall at size 1), or where its NPC walked.
   writeMarkers(markers, entries, size, dim, tintOf) {
-    const lift = new Vector3();
     markers.set(entries.length, (index, matrix, tint) => {
       const entry = entries[index];
-      lift.copy(entry.position);
-      lift.y += size * 0.8;
-      matrix.makeScale(size, size, size).setPosition(lift);
+      entry.marker = { markers, plan: this.markerPlan, index, size };   // moveEntry moves it in place
+      matrix.copy(this.markerMatrix(entry, size));
       const brightness = entry.ignored ? dim : 1;
       const base = tintOf(entry);
       tint[0] = base[0] * brightness;
       tint[1] = base[1] * brightness;
       tint[2] = base[2] * brightness;
     });
+  }
+
+  markerMatrix(entry, size) {
+    const matrix = this.markerScratch || (this.markerScratch = new Matrix4());
+    const lift = this.liftScratch || (this.liftScratch = new Vector3());
+    lift.copy(entry.position);
+    lift.y += size * 0.8;
+    return matrix.makeScale(size, size, size).setPosition(lift);
   }
 
   cellsNear(radius) {

@@ -13,7 +13,8 @@ Output under cache/lookups/v<VERSION>/:
                                plus "attachments": model GLB -> {attachment id: [x, y, z]},
                                the bind-pose attachment points (glTF axes) of every
                                creature model, and per humanoid the helmet and shoulder
-                               models it wears ("equipment", extractor/items.py)
+                               models it wears ("equipment", extractor/items.py), and
+                               "collision_heights": model GLB -> its CLID box height (unscaled)
     gameobject_displays.json   GameObjectDisplayInfo id -> model GLB, and effect_only when the
                                model has no geometry to draw (particle emitters, ribbons)
     item_displays.json         ItemDisplayInfo id -> weapon or shield models and textures,
@@ -69,12 +70,13 @@ from libs.dbc.tables import (
 )
 from libs.gltf.axes import to_gltf
 from libs.mdx.attachments import read_attachments
+from libs.mdx.collision import read_collision_box
 from libs.mdx.model import MdxError, read_mdx
 from libs.mpq.game_data import GameData
 
 STEP = "lookups"
-VERSION = 5  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays;
-# 4: effect-only game object models; 5: emotes
+VERSION = 6  # 2: humanoid geosets and hair texture; 3: attachments, worn items, item displays;
+# 4: effect-only game object models; 5: emotes; 6: collision heights (CLID)
 DBC = "DBFilesClient\\{}.dbc"
 BAKED_DIR = "textures\\BakedNpcTextures\\"
 OUTPUTS = (
@@ -141,6 +143,7 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
             game, row, model_data.get(row.model_id), extras, humanoids, items, warnings
         )
     attachments = model_attachments(game, model_data.values(), warnings)
+    collision = model_collision_heights(game, model_data.values(), warnings)
     gameobjects = {}
     for go in read_gameobject_display_info(table("GameObjectDisplayInfo")):
         source = mdx_name(go.model_path)
@@ -154,7 +157,12 @@ def build_lookups(game: GameData) -> tuple[dict[str, object], list[str]]:
         }
     model_rows = {str(row.id): _model_data(row) for row in model_data.values()}
     documents: dict[str, object] = {
-        "creature_displays.json": {**dirs, "displays": creatures, "attachments": attachments},
+        "creature_displays.json": {
+            **dirs,
+            "displays": creatures,
+            "attachments": attachments,
+            "collision_heights": collision,
+        },
         "gameobject_displays.json": {**dirs, "displays": gameobjects},
         "creature_model_data.json": {"rows": model_rows},
         "item_displays.json": {**dirs, "displays": item_displays(items)},
@@ -264,6 +272,26 @@ def model_attachments(
             str(point.id): [round(float(v), 4) for v in position]
             for point, position in zip(points, positions, strict=True)
         }
+    return found
+
+
+def model_collision_heights(
+    game: GameData, rows: Iterable[CreatureModelDataRow], warnings: list[str]
+) -> dict[str, float]:
+    """Model GLB -> the height of its collision box (CLID, model units, unscaled) for every creature model
+    that has one: a unit swims in liquid deeper than 0.75 x that x its scale (libs/mdx/collision.py)."""
+    found: dict[str, float] = {}
+    for row in rows:
+        source = mdx_name(row.model_path)
+        if not _is_model(source) or not game.exists(source) or model_relative(source) in found:
+            continue
+        try:
+            box = read_collision_box(read_mdx(game.read(source)))
+        except MdxError as error:
+            warnings.append(f"collision box of {row.model_path!r}: {error}")
+            continue
+        if box is not None:
+            found[model_relative(source)] = round(box[5] - box[2], 4)
     return found
 
 

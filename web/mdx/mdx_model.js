@@ -39,7 +39,7 @@ import {
 } from './mdx_tracks.js';
 
 const MAX_WARM_UP_SECONDS = 30;
-export const MOTIONS = ['stand', 'walk', 'run'];   // the bones texture's row blocks (rowOf)
+export const MOTIONS = ['stand', 'walk', 'run', 'swim', 'swimidle'];   // the bones texture's row blocks (rowOf)
 
 export class MdxModel {
   // clocks: the play key's phase clocks per model (render.play_clocks), rows of the bones texture.
@@ -63,7 +63,7 @@ export class MdxModel {
     // Skinning for the play key (mdx/mdx_material.js SKINNED): a model the loader worker posed keeps each
     // vertex's matrix group; the bones texture holds per group and clock its matrix relative to the still pose
     // (identity until it plays), the tracks come from the worker on the first play (animation).
-    // Rows of the bones texture: per motion (MOTIONS: standing, walking, running) one row per phase clock, then
+    // Rows of the bones texture: per motion (MOTIONS: standing, walking, running, swimming, floating) one row per phase clock, then
     // one row that stays the identity, the still pose, for instances that never move (game objects of the
     // types in render.play_still_go_types; streaming/model_streamer.js rowOf).
     // After it, per stand or emote state an instance holds (stateRow, step 3.8d) one row per phase clock, added
@@ -81,7 +81,7 @@ export class MdxModel {
     this.standSchedules = null;
     // Walking and running animations play at speed / (the sequence's move speed x the model's scale), as the
     // client's DetermineWalkRunTimeScale; set by the walkers (movement/npc_walkers.js): {walk, run}.
-    this.moveRates = { walk: 1, run: 1 };
+    this.moveRates = { walk: 1, run: 1, swim: 1, swimidle: 1 };
     this.animation = null;
     this.lastAnimated = 0;
     this.usedClocks = null;   // the rows drawn instances use (streaming/model_streamer.js rowOf)

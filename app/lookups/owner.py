@@ -65,6 +65,7 @@ class CreatureDisplay:
     equipment: tuple[WornModel, ...] = ()  # helmet and shoulders of a humanoid
     attachments: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     alpha: int = 255  # CreatureDisplayInfo's model alpha (0-255): the client draws the whole unit this see-through
+    collision_height: float | None = None  # the model's CLID box height, unscaled: a unit swims deeper than 0.75 x
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class _Tables:
     emotes: dict[str, Any]
     models_dir: str
     textures_dir: str
+    collision_heights: dict[str, float] = field(default_factory=dict)
 
 
 class LookupOwner:
@@ -172,6 +174,7 @@ class LookupOwner:
             gameobjects=gameobjects["displays"],
             items=items["displays"],
             attachments=creatures.get("attachments", {}),
+            collision_heights=creatures.get("collision_heights", {}),
             emotes=emotes["emotes"],
             models_dir=creatures["models_dir"],
             textures_dir=creatures["textures_dir"],
@@ -208,6 +211,7 @@ def _creature_display(display_id: int, row: dict[str, Any], tables: _Tables) -> 
         model=f"{tables.models_dir}/{row['model']}" if row.get("model") else None,
         scale=float(row.get("scale") or 1.0),
         alpha=int(row.get("alpha", 255)),
+        collision_height=tables.collision_heights.get(row.get("model") or ""),
         textures=textures,
         geosets=geosets,
         humanoid=bool(humanoid),
