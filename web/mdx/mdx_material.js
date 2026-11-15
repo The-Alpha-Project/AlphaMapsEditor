@@ -13,7 +13,8 @@
 // inside a WMO, the doodad's own colour (MODD) from a fixed interior
 // direction (interiorSunDir) plus half of it as ambient; with the work light,
 // plain texture. Per instance: instanceLight = (r, g, b, inside ? 1 : 0); outside, rgb
-// scales the sun's light (1 for doodads, dimmer for ignored spawns: streaming/spawn_streamer.js).
+// scales the sun's light (1 for doodads, dimmer for ignored spawns: streaming/spawn_streamer.js). Units and
+// game objects inside buildings have their own light, a = 2 (INSTANCE_LIGHT_GLSL, lights/entity_light.js).
 // Fog as everywhere; additive layers fade to black, so they do not glow in fog.
 // A layer with a texture animation (TXAN) moves its uv by the animation's transform: the still pose
 // now (mdx/mdx_model.js), every frame once the play key runs.
@@ -33,6 +34,28 @@ import { FOG_GLSL } from '../renderer/scene_uniforms.js';
 export const MASK_CUTOFF = 0.75;
 // CMapStaticEntity::interiorSunDir, world axes (x north, y west, z up).
 export const INTERIOR_DIRECTION = worldToThree(-0.30822, -0.30822, -0.9, new Vector3()).normalize();
+
+// The light of one instance (instanceLight), for its normal n (three.js world axes), shared with the
+// particles (particles/particle_material.js):
+//   a = 0  outside: the sun (ambient + direct x N.L) times rgb
+//   a = 1  a WMO doodad inside: its colour from the interior direction plus half of it as ambient
+//   a = 2  a unit or game object inside (lights/entity_light.js): rgb = direct + 256 x ambient, each 0..255,
+//          lit as the client's CMapStaticEntity::SelectLights: ambient + direct x N.L from the interior direction
+// Inside, the work light shows the plain texture.
+export const INSTANCE_LIGHT_GLSL = /* glsl */ `
+vec3 instanceLit(vec4 light, vec3 n) {
+  float facing = max(dot(n, -uInteriorDirection), 0.0);
+  if (light.a > 1.5) {
+    vec3 ambient = floor(light.rgb / 256.0);
+    vec3 direct = light.rgb - ambient * 256.0;
+    return mix(min((ambient + direct * facing) / 255.0, vec3(1.0)), vec3(1.0), uWorkLight);
+  }
+  if (light.a > 0.5) {
+    return mix(min(light.rgb * 0.5 + light.rgb * facing, vec3(1.0)), vec3(1.0), uWorkLight);
+  }
+  return min(uAmbient + uDirect * max(dot(n, -uLightDirection), 0.0), vec3(1.0)) * light.rgb;
+}
+`;
 
 const VERTEX = /* glsl */ `
 in vec4 instanceLight;
@@ -56,7 +79,7 @@ uniform highp sampler2D uBones;
 out vec2 vUv;
 out vec3 vLight;
 out float vDistance;
-
+${INSTANCE_LIGHT_GLSL}
 void main() {
 #ifdef USE_INSTANCING
   mat4 placed = modelMatrix * instanceMatrix;
@@ -91,13 +114,7 @@ void main() {
   vDistance = length(viewPosition.xyz);
   vUv = vec2(dot(uUvRow0, vec3(uv, 1.0)), dot(uUvRow1, vec3(uv, 1.0)));
   vec3 n = normalize(mat3(placed) * nor);
-  if (instanceLight.a > 0.5) {
-    vec3 color = instanceLight.rgb;
-    vec3 lit = min(color * 0.5 + color * max(dot(n, -uInteriorDirection), 0.0), vec3(1.0));
-    vLight = mix(lit, vec3(1.0), uWorkLight);
-  } else {
-    vLight = min(uAmbient + uDirect * max(dot(n, -uLightDirection), 0.0), vec3(1.0)) * instanceLight.rgb;
-  }
+  vLight = instanceLit(instanceLight, n);
 }
 `;
 

@@ -24,7 +24,7 @@ import {
   InstancedBufferAttribute, InstancedMesh, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Sphere,
   SrcAlphaFactor, SrcColorFactor, Vector3, ZeroFactor,
 } from 'three';
-import { INTERIOR_DIRECTION } from '../mdx/mdx_material.js';
+import { INSTANCE_LIGHT_GLSL, INTERIOR_DIRECTION } from '../mdx/mdx_material.js';
 import { FOG_GLSL } from '../renderer/scene_uniforms.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { FLAG, MIN_TAIL_SPEED, STYLE } from './particle_simulation.js';
@@ -58,6 +58,7 @@ out vec2 vUv;
 out vec4 vColor;
 out vec3 vLight;
 out float vDistance;
+${INSTANCE_LIGHT_GLSL}
 
 void main() {
 #ifdef USE_INSTANCING
@@ -103,12 +104,7 @@ void main() {
   vUv = uv;
   vColor = particleColor;
   vec3 n = transpose(mat3(viewMatrix)) * vec3(0.0, 0.0, 1.0);   // facing the camera
-  if (instanceLight.a > 0.5) {
-    vec3 tint = instanceLight.rgb;
-    vLight = mix(min(tint * 0.5 + tint * max(dot(n, -uInteriorDirection), 0.0), vec3(1.0)), vec3(1.0), uWorkLight);
-  } else {
-    vLight = min(uAmbient + uDirect * max(dot(n, -uLightDirection), 0.0), vec3(1.0)) * instanceLight.rgb;
-  }
+  vLight = instanceLit(instanceLight, n);
 }
 `;
 

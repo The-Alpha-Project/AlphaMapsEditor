@@ -10,9 +10,11 @@
 //               into outdoor groups seen through the building's portals; none: no terrain
 //   portalView.groupShown(uniqueId, group)     whether a WMO group is reached this frame
 //   portalView.doodadShown(cull, position, radius)   whether a doodad of the groups in cull is seen
-//   portalView.locateAt(position, instances, terrain)  -> {wmo, groups: [group]} or null: the interior WMO
+//   portalView.locateAt(position, instances, terrain)  -> {wmo, groups: [group], probe} or null: the interior WMO
 //                                                         group a unit stands in (its floor straight below
-//                                                         before the terrain), for culling units like doodads
+//                                                         before the terrain), for culling units like doodads;
+//                                                         probe: {lightmap, u, v} under it, or null (its light,
+//                                                         lights/entity_light.js)
 //   portalView.floorAt(position, instances, terrain, reach)  -> the floor height under a walking unit (a WMO
 //                                                         floor or the terrain, the higher), or null
 //
@@ -144,7 +146,11 @@ export class PortalView {
     // above it puts the unit outside.
     const floor = this.nearestHit(candidates, false, within);
     if (floor === null || this.nearestHit(candidates, true, floor.distance) !== null) return null;
-    return { wmo: floor.at.instance.placement.unique_id, groups: [floor.at.group] };
+    // The floor's light map and coordinates under the unit (lights/entity_light.js), when the floor has one.
+    const { object, uv1 } = floor.hit;
+    const probe = object.userData.lightmap === undefined || uv1 === undefined ? null
+      : { lightmap: object.userData.lightmap, u: uv1.x, v: uv1.y };
+    return { wmo: floor.at.instance.placement.unique_id, groups: [floor.at.group], probe };
   }
 
   // The floor under a walking unit (movement/npc_walkers.js), looked for from LINK_HEIGHT above `position` (three.js
@@ -306,7 +312,7 @@ export class PortalView {
         const hit = this.raycaster.intersectObject(mesh, false)[0];
         if (hit !== undefined && hit.distance < distance) {
           distance = hit.distance;
-          nearest = { distance, at: { instance, group: index }, inBox };
+          nearest = { distance, at: { instance, group: index }, inBox, hit };
         }
       }
     }

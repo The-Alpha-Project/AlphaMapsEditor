@@ -39,6 +39,8 @@
 //   concurrency()         simultaneous model fetches
 //   shows(kind)           whether instances of a kind are shown
 //   still(instance)       optional: whether an instance keeps its still pose while playing
+//   relight(instance, found)  optional: after link() placed a 'link' instance (found: locate's result or null),
+//                         its new instanceLight, or undefined to keep it (streaming/spawn_streamer.js)
 //
 // Which instances are drawn is recomputed when the camera has moved
 // streaming.requeue_distance yards (not every frame), looking only at the
@@ -280,6 +282,19 @@ export class ModelStreamer {
     this.moved.add(record);
   }
 
+  // An instance's light (instanceLight), written in place into its slot when it changed.
+  setLight(instance, light) {
+    if (light.every((value, index) => value === instance.light[index])) return;
+    instance.light = light;
+    const record = this.models.get(instance.variant.key);
+    if (!instance.drawn || record === undefined || record.drawn[instance.slot] !== instance) return;
+    for (const mesh of record.meshes) {
+      const attribute = mesh.geometry.getAttribute('instanceLight');
+      attribute.setXYZW(instance.slot, ...light);
+      attribute.needsUpdate = true;
+    }
+  }
+
   // An instance's motion ('walk', 'run' or null: standing), written in place into its row (rowOf).
   setMotion(key, motion) {
     const instance = this.instances.get(key);
@@ -366,6 +381,8 @@ export class ModelStreamer {
         if (performance.now() - started > LINK_BUDGET_MS) return;
         instance.cull = locate(instance.position);
         instance.linkVersion = version;
+        const light = this.config.relight === undefined ? undefined : this.config.relight(instance, instance.cull);
+        if (light !== undefined) this.setLight(instance, light);
       }
     }
   }

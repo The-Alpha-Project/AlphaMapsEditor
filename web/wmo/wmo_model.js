@@ -182,6 +182,10 @@ export class WmoModel {
           ? this.material(fields)
           : this.liquidMaterials.wmo(extras);
         const mesh = new Mesh(geometry, material);
+        // The light map under a unit standing on this mesh (lights/entity_light.js, wmo/wmo_portals.js locateAt).
+        if (fields.interior === 1 && fields.lightmap >= 0 && fields.uv1 >= 0) {
+          mesh.userData.lightmap = this.meta.lightmaps[fields.lightmap];
+        }
         if (extras.liquid === undefined && extras.group !== undefined) {
           const center = geometry.boundingBox.getCenter(new Vector3());
           const cell = Math.floor(center.x / BATCH_CELL) * 4096 + Math.floor(center.z / BATCH_CELL);

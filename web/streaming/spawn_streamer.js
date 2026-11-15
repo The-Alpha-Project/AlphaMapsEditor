@@ -21,8 +21,8 @@
 // Placement, as the client: an NPC turned by its orientation around the up
 // axis and scaled by the scale the app worked out (Unit_C.cpp); a game object
 // turned by its quaternion and scaled by its size (GameObject_C.cpp:
-// UpdateMatrix). Light: the sun, as for doodads outside; the client's lighting
-// of units inside buildings is not done (a known approximation).
+// UpdateMatrix). Light: outside the sun, as for doodads outside; on the floor of an interior WMO group the
+// client's light for units and game objects inside (lights/entity_light.js), worked out when link() places it.
 // Worn models (a humanoid display's helmet and shoulder pads, and the weapons
 // the server gives the NPC) are instances of their own item variants, placed at
 // the host model's attachment points in its bind pose: they sit where the
@@ -37,6 +37,7 @@ import { worldToThree } from '../renderer/coordinates.js';
 import { SpawnMarkers } from '../spawns/spawn_markers.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { ModelStreamer, rowOf } from './model_streamer.js';
+import { EntityLight } from '../lights/entity_light.js';
 
 const GRID_CELL = 64;            // yards, for the marker plan
 const MARKER_REPLAN_MS = 150;    // at most this often while models come and go
@@ -61,7 +62,9 @@ export class SpawnStreamer {
         concurrency: () => settings.value('streaming.concurrency_models'),
         shows: (kind) => this.showsModel(kind),
         still: (instance) => instance.goType !== undefined && this.stillTypes.has(instance.goType),
+        relight: (instance, found) => this.relight(instance, found),
       } });
+    this.entityLight = new EntityLight(loader);
     this.markers = new SpawnMarkers(scene, shared.uniforms);
     this.faintMarkers = new SpawnMarkers(scene, shared.uniforms, { opacity: INVISIBLE_OPACITY,
       name: 'invisible object markers' });
@@ -82,7 +85,9 @@ export class SpawnStreamer {
     if (brightness !== this.brightness) {
       this.brightness = brightness;
       for (const instance of this.models.instances.values()) {
-        if (instance.kind.endsWith('_ignored')) instance.light.fill(brightness, 0, 3);
+        if (!instance.kind.endsWith('_ignored')) continue;
+        if (instance.light[3] === 0) instance.light.fill(brightness, 0, 3);
+        instance.linkVersion = -1;   // lit inside: link() works its light out again
       }
     }
     this.models.invalidate();
@@ -170,7 +175,13 @@ export class SpawnStreamer {
       if (point === undefined) return;
       const matrix = new Matrix4().multiplyMatrices(hostMatrix, new Matrix4().makeTranslation(point[0], point[1], point[2]));
       const key = `c${id}:${index}`;
-      this.addInstance(key, this.itemVariant(item), 'creature', spawn, matrix);
+      const instance = this.addInstance(key, this.itemVariant(item), 'creature', spawn, matrix);
+      const host = this.models.instances.get(`c${id}`);
+      if (instance !== undefined && host !== undefined) {
+        instance.host = host;   // lit as its creature (the client lights the attached model with its host's)
+        (host.wornItems || (host.wornItems = [])).push(instance);
+        instance.light = [...host.light];
+      }
       const worn = { key, hostKey, hostInstance: `c${id}`, hostMatrix, attachment: item.attachment, applied: -1,
         hostApplied: null };
       this.worn.push(worn);
@@ -223,6 +234,23 @@ export class SpawnStreamer {
       this.variants.set(key, variant);
     }
     return variant;
+  }
+
+  // After link(): a creature's or game object's new light, also given to the creature's worn items (which keep it).
+  relight(instance, found) {
+    if (instance.host !== undefined) return undefined;
+    const light = this.lightOf(instance, found);
+    if (light !== undefined) for (const item of instance.wornItems || []) this.models.setLight(item, [...light]);
+    return light;
+  }
+
+  // A linked unit's light (streaming/model_streamer.js relight): inside a building the client's light for it
+  // (lights/entity_light.js), else the sun; ignored spawns dimmed. Undefined while its light map loads.
+  lightOf(instance, found) {
+    const brightness = instance.kind.endsWith('_ignored') ? this.brightness : 1;
+    if (found === null || found.probe === null) return [brightness, brightness, brightness, 0];
+    const light = this.entityLight.light(found.probe, brightness, () => { instance.linkVersion = -1; });
+    return light === null ? undefined : light;
   }
 
   addInstance(key, variant, type, spawn, matrix) {
