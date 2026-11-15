@@ -65,7 +65,7 @@ export class Sky {
     const origin = camera.position;
     const reach = camera.far;
     this.bodies.update({
-      camera, light, positions, progression, near: camera.near, settings, playing: clock.playing, frameSeconds,
+      camera, light, positions, progression, settings, playing: clock.playing, frameSeconds,
       cloudDensity: (direction) => (clouds ? this.clouds.densityAt(direction) : 0),
       visible: (name, direction) => this.clear(name, direction, origin, reach, lineOfSight),
     });

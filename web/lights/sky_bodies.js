@@ -2,7 +2,7 @@
 // (WoW/Common/DayNight.cpp SetPlanets, DNGlare::Update; WorldClient/MapRender.cpp DNPlanet::Render,
 // GenGeometry, DNGlare::Render, Billboard):
 //   bodies  a square facing the camera, 12 yards away in the body's direction, its size the body's scale (sun
-//           1, moon 1.75, second moon 1, times the scale tables and billbRescale = (3 x near clip + 10) / 10),
+//           1, moon 1.75, second moon 1, times the scale tables and billbRescale = (3 x the client's near clip 0.111 + 10) / 10),
 //           textured (Textures\sunCenter.blp, moon.blp, moon02.blp) and tinted with light band 9; the part below
 //           the horizon is cut away and the part within 0.4 x billbRescale above it fades in. Alpha blended.
 //   glare   Textures\sunGlare.blp and moonGlare.blp, additive, drawn after the world without depth: its size
@@ -14,15 +14,16 @@
 //           (see Deviations in ARKITEKTUR).
 //
 //   const bodies = new SkyBodies(texturesBase)
-//   bodies.update({ camera, light, positions, near, settings, playing, frameSeconds, cloudDensity, visible })
+//   bodies.update({ camera, light, positions, settings, playing, frameSeconds, cloudDensity, visible })
 //   bodies.sky (meshes drawn before the world), bodies.glare (meshes drawn after it)
 
-import { AdditiveBlending, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, GLSL3, Mesh,
+import { AdditiveBlending, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, GLSL3, LinearFilter, Mesh,
   OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, TextureLoader, Vector3, Vector4 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 import { moonGlareFade, sunGlareFade } from './day_night.js';
 
 const DISTANCE = 12;   // yards from the camera
+const CLIENT_NEAR = 0.11111111;   // CSimpleCamera's near clip (yards); ours differs, the bodies' size must not
 const GLARES = {
   sun: { texture: 'textures/sunglare.png', baseScale: 1, scaleMin: 0.5, scaleMax: 6, alphaMin: 0.5, alphaMax: 1,
     dotMin: 0.7, fade: sunGlareFade },
@@ -33,9 +34,14 @@ const GLARES = {
 export class SkyBodies {
   constructor(texturesBase) {
     const loader = new TextureLoader();
+    // As the client creates them (CGxTexFlags(GxTex_Linear, 0, 0, ...)): clamped, bilinear on the full-size
+    // level only (CGxOglTexture: GxTex_Linear uploads level 0 and samples it with GL_LINEAR), no mipmaps.
     const texture = (path) => {
       const t = loader.load(`${texturesBase}/${path}`);
       t.flipY = false;   // the client's texture coordinates: v = 0 at the top
+      t.generateMipmaps = false;
+      t.minFilter = LinearFilter;
+      t.magFilter = LinearFilter;
       return t;
     };
     this.planets = {
@@ -54,8 +60,8 @@ export class SkyBodies {
 
   // positions: lights/day_night.js bodies(); visible(name): whether nothing blocks the line to that body
   // (asked only when the glare could show); cloudDensity(direction) -> 0..1.
-  update({ camera, light, positions, near, settings, playing, frameSeconds, cloudDensity, visible, progression }) {
-    const rescale = (near * 3 + 10) * 0.1;
+  update({ camera, light, positions, settings, playing, frameSeconds, cloudDensity, visible, progression }) {
+    const rescale = (CLIENT_NEAR * 3 + 10) * 0.1;   // billbRescale, from the client's camera near clip
     const tint = light.cloud[0].map((v) => v / 255);
     const show = { sun: settings.value('render.sky_sun'), moon: settings.value('render.sky_moons'),
       moon2: settings.value('render.sky_moons') };
