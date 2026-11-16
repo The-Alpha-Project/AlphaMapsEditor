@@ -28,6 +28,7 @@ import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
 import { Toolbar } from './toolbar/toolbar.js';
 import { registerBuildingMaps } from './minimap/layers/building_maps.js';
+import { registerTopDownPrototype } from './minimap/layers/topdown_prototype.js';
 import { registerMovementLayers } from './minimap/layers/movement_layers.js';
 import { registerPlaceLayers } from './minimap/layers/place_layers.js';
 import { registerSpawnLayers } from './minimap/layers/spawn_layers.js';
@@ -118,6 +119,7 @@ async function startWorld(settings, { changes, toolbar }) {
     window.alphaMapsInspector = inspector;
     // The minimap's layers (minimap/minimap_layers.js): each kind registers itself, in menu order.
     registerBuildingMaps(view.minimapLayers);
+    window.alphaMapsTopDown = registerTopDownPrototype(view.minimapLayers);   // prototype, off by default
     registerSpawnLayers(view.minimapLayers);
     registerWorkLayers(view.minimapLayers, { inspector, changes, settings });
     registerMovementLayers(view.minimapLayers);

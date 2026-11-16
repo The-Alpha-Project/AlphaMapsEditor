@@ -112,8 +112,8 @@ export class MinimapView {
 
   // Every frame: world position (x north, y west) and facing (0 = north, counter-clockwise).
   follow(world, facing) {
+    this.camera = { x: world.x, y: world.y, facing };   // also while hidden: the full-screen map opens on it
     if (this.container.hidden) return;
-    this.camera = { x: world.x, y: world.y, facing };
     const position = this.toLatLng(world.x, world.y);
     if (this.rotating && Math.abs(this.rotation - facing) > 1e-4) {
       this.rotation = facing;
