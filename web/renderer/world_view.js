@@ -201,7 +201,7 @@ export class WorldView {
     const hidden = this.minimap === undefined ? false : this.minimap.userHidden;
     this.minimap = new MinimapView(this.elements.minimap, this.settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles, hidden,
-      layers: this.minimapLayers,
+      layers: this.minimapLayers, continent: map.ids.includes(0) || map.ids.includes(1),
     });
   }
 

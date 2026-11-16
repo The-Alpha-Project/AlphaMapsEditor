@@ -23,13 +23,16 @@
 import { CRS, DomUtil, GridLayer, Map as LeafletMap } from 'leaflet';
 
 const MAX_ZOOM = 10;
-const IMAGELESS_ZOOM = 8;   // the full-screen map of a map without images opens this close (instances are small)
+const INSTANCE_ZOOM = 8;   // the full-screen map of a map that is not a continent opens this close (instances are small)
 
 export class MinimapView {
   // container: the element; index: catalog.minimap; tiles: MapData.minimapTiles ([row, col], native zoom).
   // hidden: the small minimap starts hidden (minimap.hide_key), e.g. carried over from the previous map.
   // layers: the layer owner (minimap/minimap_layers.js), attached to this view until dispose.
-  constructor(container, settings, loader, { baseUrl, index, mapKey, tiles, hidden = false, layers = null }) {
+  // continent: Azeroth or Kalimdor (else an instance or a test map: the full-screen map opens closer).
+  constructor(container, settings, loader, { baseUrl, index, mapKey, tiles, hidden = false, layers = null,
+    continent = true }) {
+    this.continent = continent;
     this.container = container;
     this.settings = settings;
     this.full = false;
@@ -132,6 +135,15 @@ export class MinimapView {
     return [-(this.xMax - x) / this.scale, (this.xMax - y) / this.scale];
   }
 
+  // A layer found images for a map without minimap tiles (the client's building maps of an instance): the
+  // small minimap is shown there too.
+  setHasImages(has) {
+    if (has === this.hasImages) return;
+    this.hasImages = has;
+    this.container.hidden = !has && !this.full;
+    this.applySettings();
+  }
+
   // The full-screen map around these world points (a map without images, around its spawns).
   fitPoints(points) {
     if (points.length === 0) return;
@@ -168,7 +180,7 @@ export class MinimapView {
     if (full) {
       const zoom = this.settings.value('minimap.full_zoom');
       this.map.setView(this.toLatLng(this.camera.x, this.camera.y),
-        this.hasImages ? zoom : Math.max(zoom, IMAGELESS_ZOOM), { animate: false });
+        this.continent ? zoom : Math.max(zoom, INSTANCE_ZOOM), { animate: false });
     }
     this.updateVisibility();
     if (this.layers !== null) this.layers.modeChanged(this);

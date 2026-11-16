@@ -13,6 +13,8 @@
 //   group     the menu heading: 'Spawns', 'Work', 'Movement', 'Orientation' or 'Map behaviour'
 //   initial   on or off before the viewer chose; choices: { kind: 'choice', options: [[value, label]] }
 //   under     the id of the layer this one refines: indented under it in the menu
+//   order     drawing order, lower first (default 0): a backdrop such as the building maps is negative
+//   attach(view, layers)   called for each map's view (its data can be fetched there)
 //   draw      draws into frame.context (see Frame); a layer only for its choice (an option for another layer, or
 //             map behaviour) has no draw
 //   live      drawn every frame on its own canvas (the camera, the selection); the others are drawn again only
@@ -73,7 +75,9 @@ export class MinimapLayers {
   }
 
   register(layer) {
-    this.layers.push({ kind: 'toggle', live: false, ...layer });
+    this.layers.push({ kind: 'toggle', live: false, order: 0, ...layer });
+    this.layers.sort((a, b) => a.order - b.order);   // stable: registration order within an order
+    if (this.view !== null && layer.attach) layer.attach(this.view, this);
     if (this.menu) this.buildMenu();
     this.redraw();
   }
@@ -124,6 +128,7 @@ export class MinimapLayers {
       ['contextmenu', (event) => this.onContextMenu(event)],
     ];
     for (const [type, listener] of this.listeners) container.addEventListener(type, listener);
+    for (const layer of this.layers) if (layer.attach) layer.attach(view, this);
     this.redraw();
   }
 

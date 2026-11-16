@@ -122,7 +122,7 @@ export class MapMenu {
       }
       writeAddress(mapId, world.camera);
       world.minimap.setFull(true);
-      if (!world.minimap.hasImages) world.minimap.fitPoints(spawns);   // the instance, not a speck
+      if (!world.minimap.continent) world.minimap.fitPoints(spawns);   // the instance, not a speck
     } catch (error) {
       console.error(`map ${entry.name}`, error);
     } finally {
