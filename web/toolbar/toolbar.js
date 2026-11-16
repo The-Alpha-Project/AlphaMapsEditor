@@ -1,0 +1,60 @@
+// The page's toolbar (step 4): a compact row of buttons in the top-left bar, in its style. Other parts add their
+// buttons and small status texts; the toolbar only draws them and keeps them enabled or not.
+//
+//   const toolbar = new Toolbar(container)
+//   toolbar.addButton({ id, label, title, run, enabled })   enabled() -> boolean, asked on every refresh()
+//   toolbar.addStatus({ id, text })                         text() -> string, asked on every refresh()
+//   toolbar.addSeparator()
+//   toolbar.refresh()                                       after anything the buttons depend on changed
+//   toolbar.button(id) -> HTMLButtonElement
+
+export class Toolbar {
+  constructor(container) {
+    this.container = container;
+    container.classList.add('toolbar');
+    container.setAttribute('role', 'toolbar');
+    this.buttons = new Map();   // id -> {element, enabled}
+    this.statuses = [];         // [{element, text}]
+  }
+
+  addButton({ id, label, title, run, enabled = () => true }) {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = label;
+    element.title = title;
+    element.setAttribute('aria-label', title);
+    element.addEventListener('click', () => { if (enabled()) run(); });
+    this.container.append(element);
+    this.buttons.set(id, { element, enabled });
+    this.refresh();
+    return element;
+  }
+
+  addStatus({ id, text }) {
+    const element = document.createElement('span');
+    element.className = 'toolbar-status';
+    element.dataset.id = id;
+    element.setAttribute('aria-live', 'polite');
+    this.container.append(element);
+    this.statuses.push({ element, text });
+    this.refresh();
+    return element;
+  }
+
+  addSeparator() {
+    const element = document.createElement('span');
+    element.className = 'toolbar-separator';
+    element.setAttribute('aria-hidden', 'true');
+    this.container.append(element);
+  }
+
+  button(id) {
+    const found = this.buttons.get(id);
+    return found === undefined ? null : found.element;
+  }
+
+  refresh() {
+    for (const { element, enabled } of this.buttons.values()) element.disabled = !enabled();
+    for (const { element, text } of this.statuses) element.textContent = text();
+  }
+}

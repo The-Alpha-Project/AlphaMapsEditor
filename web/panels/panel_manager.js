@@ -1,25 +1,36 @@
-// The one owner of the page's floating panels (step 4: the game object inspector; later panels too). Panels dock
-// in one column on the right side of the screen, below the minimap: the minimap keeps its corner, and the column
-// starts under it (or at the top when the minimap is hidden by the user). The column's width is ui.panel_width_px
-// (live). Each panel has a title bar with a collapse button (only the title bar stays) and a close button.
+// The one owner of the page's floating panels (step 4: game object panels; later NPCs, paths, quests). A panel
+// type only supplies its title and sections (plain data, drawn by panels/panel_sections.js); the frame, the title
+// bar with collapse and close, focus, layout and styling are all here.
+//
+// Panels dock in one column on the right side of the screen, below the minimap: the minimap keeps its corner,
+// and the column starts under it (or at the top when the minimap is hidden by the user). The column is
+// ui.panel_width_px wide (live). Several panels stack in it without covering each other, the newest on top; the
+// focused one takes what it needs up to the column's height less the others' shrunk height (SHRUNK each), and the
+// others share the rest (their content scrolls). At most ui.max_panels are open: opening one more closes the oldest unfocused one.
 // Detaching a panel into a window of its own is for later; its place is here.
 //
 //   const panels = new PanelManager(settings, { dock, minimap })   dock: an empty element; minimap: its element
-//   const panel = panels.open(id, { title, onClose })   the panel with this id, made or brought back
-//   panel.body                     the element to fill
-//   panel.setTitle(text), panel.setCollapsed(collapsed), panel.close()
-//   panels.close(id)
-//   panels.applySettings()         when the settings change
+//   const panel = panels.open(id, { title, onClose, onFocus, onHover })
+//       the panel with this id, made or (when open) brought back, and focused
+//       onClose()          after it closed;   onFocus(focused) when it gains or loses focus
+//       onHover(hovered)   while the pointer is over it
+//   panel.show(sections)  panel.showMessage(text, kind, sections?)  panel.setTitle(text)
+//   panel.setCollapsed(collapsed), panel.focus(), panel.close()
+//   panels.get(id), panels.close(id), panels.focused (id or null), panels.applySettings()
 //
-// Esc closes the panel opened last (onClose runs), unless the full-screen minimap is open (its Esc closes it) or a
+// Esc closes the focused panel (onClose runs), unless the full-screen minimap is open (its Esc closes it) or a
 // form field has the keyboard.
 
+import { renderMessage, renderSections } from './panel_sections.js';
+
 const GAP_PX = 8;
+const SHRUNK = '7.5rem';   // the height an unfocused panel shrinks to (styles.css .dock-panel min-height)
 
 export class PanelManager {
   constructor(settings, { dock, minimap }) {
     Object.assign(this, { settings, dock, minimap });
     this.panels = new Map();   // id -> Panel, in the order opened
+    this.focused = null;
     dock.classList.add('panel-dock');
     this.applySettings();
     // The minimap changes size (minimap.size_px) and is hidden, shown or made full-screen by style and class.
@@ -43,18 +54,54 @@ export class PanelManager {
     this.dock.style.top = `${Math.round(top)}px`;
   }
 
-  open(id, { title, onClose = null }) {
+  // The focused panel leaves room for the others at their shrunk height.
+  arrange() {
+    const others = [...this.panels.values()].filter((panel) => panel.id !== this.focused);
+    const room = others.map((panel) => (panel.collapsed ? '2.4rem' : SHRUNK));
+    for (const panel of this.panels.values()) {
+      panel.element.style.maxHeight = panel.id === this.focused && room.length > 0
+        ? `calc(100% - ${room.map((height) => `${height} - ${GAP_PX}px`).join(' - ')})` : '';
+    }
+  }
+
+  get(id) {
+    return this.panels.get(id);
+  }
+
+  open(id, { title, onClose = null, onFocus = null, onHover = null }) {
     let panel = this.panels.get(id);
     if (panel === undefined) {
-      panel = new Panel(this, id, onClose);
+      this.makeRoom();
+      panel = new Panel(this, id, { onClose, onFocus, onHover });
       this.panels.set(id, panel);
-      this.dock.append(panel.element);
-    } else {
-      this.panels.delete(id);   // to the end: Esc closes it first
-      this.panels.set(id, panel);
+      this.dock.prepend(panel.element);
     }
     panel.setTitle(title);
+    this.focus(id);
     return panel;
+  }
+
+  makeRoom() {
+    const limit = this.settings.value('ui.max_panels');
+    for (const id of [...this.panels.keys()]) {
+      if (this.panels.size < limit) return;
+      if (id !== this.focused) this.close(id);
+    }
+  }
+
+  focus(id) {
+    const panel = this.panels.get(id);
+    if (panel === undefined || this.focused === id) {
+      if (panel !== undefined) panel.element.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const before = this.panels.get(this.focused);
+    this.focused = id;
+    if (before !== undefined) before.setFocused(false);
+    panel.setFocused(true);
+    if (panel.collapsed) panel.setCollapsed(false);
+    this.arrange();
+    panel.element.scrollIntoView({ block: 'nearest' });
   }
 
   close(id) {
@@ -62,21 +109,27 @@ export class PanelManager {
     if (panel === undefined) return;
     this.panels.delete(id);
     panel.element.remove();
-    if (panel.onClose !== null) panel.onClose();
+    if (this.focused === id) {
+      this.focused = null;
+      const next = [...this.panels.keys()].at(-1);   // the one opened last before it
+      if (next !== undefined) this.focus(next);
+    }
+    this.arrange();
+    if (panel.handlers.onClose !== null) panel.handlers.onClose();
   }
 
   onKey(event) {
-    if (event.key !== 'Escape' || this.panels.size === 0) return;
+    if (event.key !== 'Escape' || this.focused === null) return;
     const tag = event.target && event.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (this.minimap.classList.contains('minimap-full')) return;
-    this.close([...this.panels.keys()].at(-1));
+    this.close(this.focused);
   }
 }
 
 class Panel {
-  constructor(manager, id, onClose) {
-    Object.assign(this, { manager, id, onClose });
+  constructor(manager, id, handlers) {
+    Object.assign(this, { manager, id, handlers });
     this.element = document.createElement('section');
     this.element.className = 'dock-panel';
     const bar = document.createElement('header');
@@ -89,6 +142,17 @@ class Panel {
     this.body.className = 'dock-panel-body';
     this.element.append(bar, this.body);
     this.collapsed = false;
+    this.element.addEventListener('pointerdown', () => manager.focus(id));
+    this.element.addEventListener('pointerenter', () => this.hover(true));
+    this.element.addEventListener('pointerleave', () => this.hover(false));
+  }
+
+  show(sections) {
+    this.body.replaceChildren(...renderSections(sections));
+  }
+
+  showMessage(text, kind = 'muted', sections = []) {
+    this.body.replaceChildren(renderMessage(text, kind), ...renderSections(sections));
   }
 
   setTitle(text) {
@@ -103,6 +167,20 @@ class Panel {
     this.collapseButton.textContent = collapsed ? '▸' : '▾';
     this.collapseButton.title = collapsed ? 'Expand' : 'Collapse';
     this.collapseButton.setAttribute('aria-label', this.collapseButton.title);
+    this.manager.arrange();
+  }
+
+  setFocused(focused) {
+    this.element.classList.toggle('focused', focused);
+    if (this.handlers.onFocus !== null) this.handlers.onFocus(focused);
+  }
+
+  hover(hovered) {
+    if (this.handlers.onHover !== null) this.handlers.onHover(hovered);
+  }
+
+  focus() {
+    this.manager.focus(this.id);
   }
 
   close() {

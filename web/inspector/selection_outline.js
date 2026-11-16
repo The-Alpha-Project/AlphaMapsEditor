@@ -4,8 +4,11 @@
 //
 //   const outline = new SelectionOutline(scene, settings)
 //   outline.show({matrix, min, max})   box in the object's own axes, matrix to the scene (three.js axes)
-//   outline.hide()
+//   outline.hide(), outline.shown
+//   outline.setStrong(strong)          full strength (the focused or hovered panel's object) or dimmed (the others,
+//                                      when several panels are open)
 //   outline.applySettings()
+//   outline.dispose()                  out of the scene for good
 
 import { BoxGeometry, Color, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Matrix4, Vector3 } from 'three';
 
@@ -14,11 +17,14 @@ const HIDDEN_OPACITY = 0.28;
 const PAD = 0.04;              // of the box's size on each side, so the lines do not run inside the model's faces
 const MIN_SIZE = 0.2;          // yards: a flat object still gets a box
 const RENDER_ORDER = 10000;    // after the world
+const DIM = 0.45;              // of the opacities, for the outlines of panels not in focus
+const EDGES = new EdgesGeometry(new BoxGeometry(1, 1, 1));   // shared by every outline
 
 export class SelectionOutline {
   constructor(scene, settings) {
     this.settings = settings;
-    const edges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
+    this.scene = scene;
+    const edges = EDGES;
     this.seen = new LineBasicMaterial({ transparent: true, opacity: SEEN_OPACITY, depthWrite: false, fog: false });
     this.behind = new LineBasicMaterial({ transparent: true, opacity: HIDDEN_OPACITY, depthTest: false,
       depthWrite: false, fog: false });
@@ -54,5 +60,21 @@ export class SelectionOutline {
 
   hide() {
     this.group.visible = false;
+  }
+
+  get shown() {
+    return this.group.visible;
+  }
+
+  setStrong(strong) {
+    const scale = strong ? 1 : DIM;
+    this.seen.opacity = SEEN_OPACITY * scale;
+    this.behind.opacity = HIDDEN_OPACITY * scale;
+  }
+
+  dispose() {
+    this.scene.remove(this.group);
+    this.seen.dispose();
+    this.behind.dispose();
   }
 }

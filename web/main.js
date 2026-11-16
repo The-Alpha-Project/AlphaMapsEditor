@@ -9,6 +9,8 @@ import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
 import { registerTimeCommands } from './commands/time_commands.js';
+import { ChangeSet } from './edits/change_set.js';
+import { wireEditControls } from './edits/edit_controls.js';
 import { EventStream } from './events/event_stream.js';
 import { GoInspector } from './inspector/go_inspector.js';
 import { PanelManager } from './panels/panel_manager.js';
@@ -16,6 +18,10 @@ import { WorldView } from './renderer/world_view.js';
 import { LiveSettings } from './settings/live_settings.js';
 import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
+import { Toolbar } from './toolbar/toolbar.js';
+
+// Messages for the command box's output, once it exists (the edit controls report there).
+const output = { box: null };
 
 function main() {
   const events = new EventStream('/api/events');
@@ -29,6 +35,13 @@ function main() {
     groups: document.querySelector('#settings-groups'),
     version: document.querySelector('#settings-version'),
     message: document.querySelector('#settings-message'),
+  });
+
+  // Edits: the one change set (draft, undo, redo) and its toolbar buttons; every panel's edits go through it.
+  const changes = new ChangeSet();
+  window.alphaMapsChanges = changes;
+  wireEditControls(changes, new Toolbar(document.querySelector('#toolbar')), {
+    report: (text, kind = 'info') => { if (output.box !== null) output.box.show([{ text, kind }]); },
   });
 
   wirePanel();
@@ -67,7 +80,7 @@ async function startWorld(settings) {
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });
     commands.addHelp(() => keyHelp(settings));
-    new CommandBox(document.body, commands, settings);
+    output.box = new CommandBox(document.body, commands, settings);
   } catch (error) {
     message.textContent = `The 3D view could not start: ${error.message || error}`;
     message.hidden = false;
@@ -93,7 +106,8 @@ function keyHelp(settings) {
   return [
     'Keys:',
     '  WASD - move (hold the right mouse button to look)',
-    '  Right-click (no drag) - inspect a game object; Esc - close the panel',
+    '  Right-click (no drag) - inspect a game object (one panel each); Esc - close the focused panel',
+    '  Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) / Ctrl+S - undo / redo / save',
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map / hide minimap`,
     `  ${upper('render.stats_toggle_key')} - stats box`,

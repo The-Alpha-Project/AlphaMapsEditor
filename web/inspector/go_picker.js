@@ -4,6 +4,8 @@
 //   picker.pick(view, ndc) -> null | {key, id, distance, box: {matrix, min, max}}
 //       view  the WorldView (its camera, spawns, buildings and line of sight); ndc: {x, y} in -1..1
 //       box   the object's box to outline: min/max in its own axes, matrix to the scene (three.js axes)
+//   picker.boxOf(view, key) -> null | box   the box of a game object entry ('g<spawn id>') as shown now, without a
+//                                           click (an outline found again after Go or a map switch)
 //
 // Pickable, as shown on the screen:
 //   model     a game object drawn as its model: its parts' triangles (bind pose) under the ray
@@ -50,6 +52,25 @@ export class GoPicker {
     return { ...best, id: Number(best.key.slice(1)) };
   }
 
+  boxOf(view, key) {
+    const entry = view.spawns.entries.get(key);
+    if (entry === undefined) return null;
+    if (entry.building) {
+      const instance = view.wmos.instances.get(key);
+      return instance === undefined || !instance.parts ? null : buildingBox(instance);
+    }
+    const instance = entry.instance;
+    if (instance !== null && instance.drawn) {
+      const model = view.spawns.models.modelOf(instance.variant.key);
+      if (model === null) return null;
+      const box = this.modelBox(model);
+      return { matrix: instance.matrix.clone(), min: box.min.clone(), max: box.max.clone() };
+    }
+    const marker = entry.marker;
+    if (marker === undefined || marker.plan !== view.spawns.markerPlan) return null;
+    return markerBox(view.spawns.markerMatrix(entry, marker.size).clone());
+  }
+
   hitModel(spawns, entry) {
     const instance = entry.instance;
     const model = spawns.models.modelOf(instance.variant.key);
@@ -90,13 +111,7 @@ export class GoPicker {
     if (instance === undefined || instance.group === null || !instance.group.visible || !instance.parts) return null;
     const ray = this.raycaster.ray;
     let distance = Infinity;
-    const box = new Box3();
     for (const part of instance.parts) {
-      const bounds = part.object.userData.bounds;
-      if (bounds !== undefined) {
-        box.union(new Box3(new Vector3().fromArray(bounds.min), new Vector3().fromArray(bounds.max))
-          .applyMatrix4(part.object.matrixWorld));
-      }
       if (!ray.intersectsSphere(part.sphere)) continue;
       for (const mesh of part.object.children) {
         if (!mesh.isMesh || mesh.userData.liquidKind !== undefined) continue;
@@ -105,7 +120,7 @@ export class GoPicker {
       }
     }
     if (distance === Infinity) return null;
-    return { distance, box: { matrix: new Matrix4(), min: box.min, max: box.max } };
+    return { distance, box: buildingBox(instance) };
   }
 
   // The marker as planned this frame (spawn_streamer.js planMarkers): only a marker on the screen is picked.
@@ -118,8 +133,23 @@ export class GoPicker {
     this.sphere.set(centre, (marker.size * MARKER_STRETCH) / 2);
     const point = this.raycaster.ray.intersectSphere(this.sphere, new Vector3());
     if (point === null) return null;
-    const half = new Vector3(0.5, MARKER_STRETCH / 2, 0.5);
-    return { distance: point.distanceTo(this.raycaster.ray.origin),
-      box: { matrix, min: half.clone().negate(), max: half } };
+    return { distance: point.distanceTo(this.raycaster.ray.origin), box: markerBox(matrix) };
   }
+}
+
+// A placed WMO's groups' boxes, in the scene's axes.
+function buildingBox(instance) {
+  const box = new Box3();
+  for (const part of instance.parts) {
+    const bounds = part.object.userData.bounds;
+    if (bounds === undefined) continue;
+    box.union(new Box3(new Vector3().fromArray(bounds.min), new Vector3().fromArray(bounds.max))
+      .applyMatrix4(part.object.matrixWorld));
+  }
+  return { matrix: new Matrix4(), min: box.min, max: box.max };
+}
+
+function markerBox(matrix) {
+  const half = new Vector3(0.5, MARKER_STRETCH / 2, 0.5);
+  return { matrix, min: half.clone().negate(), max: half };
 }

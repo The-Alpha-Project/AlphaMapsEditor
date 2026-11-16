@@ -31,7 +31,7 @@ LEAFLET_PACKAGE := tools/web-vendor/node_modules/leaflet
 
 .DEFAULT_GOAL := help
 .PHONY: help deps check env build build-nocache up down restart logs status shell \
-        db-init db-migrate extract test lint validate-gltf clean-cache vendor
+        db-init db-migrate extract test test-web lint validate-gltf clean-cache vendor
 
 help:
 	@echo "Available commands:"
@@ -75,9 +75,10 @@ env:
 # Run before committing: stops at the first failing part.
 check: deps
 	$(MAKE) test
+	$(MAKE) test-web
 	$(MAKE) lint
 	$(MAKE) validate-gltf
-	@echo "check: test, lint and glTF validation passed"
+	@echo "check: test, test-web, lint and glTF validation passed"
 
 deps:
 	@echo "Checking required dependencies..."
@@ -151,6 +152,11 @@ clean-cache:
 # --- Development ---
 test: env
 	$(TOOLS_RUN) $(PYTHON) -m pytest
+
+# The page's plain-data modules (no DOM, no three.js) in Node: tests/web/*.test.mjs.
+test-web:
+	docker run --rm -u $(HOST_UID):$(HOST_GID) -v "$(CURDIR):/srv:ro" -w /srv $(NODE_IMAGE) \
+		sh -c "node --test tests/web/*.test.mjs"
 
 lint: env
 	$(TOOLS_RUN) sh -c "ruff check . && ruff format --check . && mypy"

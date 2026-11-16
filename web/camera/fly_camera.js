@@ -111,9 +111,10 @@ export class FlyCamera {
         return;
       }
       const vertical = [keyCode(this.settings.value('camera.up_key')), keyCode(this.settings.value('camera.down_key'))];
+      if (event.ctrlKey || event.metaKey || event.altKey) return;   // Ctrl+S and the like are commands, not moves
       if (MOVE_KEYS.has(event.code) || vertical.includes(event.code)) {
         this.held.add(event.code);
-        if (!event.ctrlKey && !event.metaKey && !event.altKey) event.preventDefault();
+        event.preventDefault();
       }
     });
     window.addEventListener('keyup', (event) => this.held.delete(event.code));
