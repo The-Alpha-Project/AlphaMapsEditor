@@ -130,7 +130,7 @@ function drawQuestMarks(frame) {
       context.globalAlpha = point.ignored ? DIMMED : 1;
       context.strokeText(mark, sx, y);
       context.fillText(mark, sx, y);
-      if (!dots) frame.hoverable(sx, sy, point, hover);
+      frame.hoverable(sx, y, point, hover);   // the mark itself (over the dot when the dots are shown)
     }
   }
   context.globalAlpha = 1;

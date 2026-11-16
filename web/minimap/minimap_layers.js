@@ -265,14 +265,17 @@ export class MinimapLayers {
     }
   }
 
-  // The points under the pointer, nearest first: [{distance, item: {color, name, detail, go}}].
+  // The points under the pointer, nearest first: [{distance, item: {color, name, detail, go}}]; a point hoverable
+  // in two places (a spawn's dot and its quest mark) once.
   near() {
     if (this.pointer === null) return [];
     const found = [];
     for (const list of [this.liveHover, this.hover]) {
       if (list !== null) list.near(this.pointer.x, this.pointer.y, HOVER_PX, found);
     }
-    return found.sort((a, b) => a.distance - b.distance);
+    found.sort((a, b) => a.distance - b.distance);
+    const seen = new Set();
+    return found.filter((one) => !seen.has(one.value) && seen.add(one.value));
   }
 
   showHover() {
@@ -591,7 +594,7 @@ class HoverList {
       const dy = this.ys[i] - y;
       if (dx > radius || dx < -radius || dy > radius || dy < -radius) continue;
       const distance = Math.hypot(dx, dy);
-      if (distance <= radius) found.push({ distance, item: this.describers[i](this.values[i]) });
+      if (distance <= radius) found.push({ distance, value: this.values[i], item: this.describers[i](this.values[i]) });
     }
   }
 }
