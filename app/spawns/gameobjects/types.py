@@ -142,3 +142,52 @@ def spawn_flag_names(flags: int) -> list[str]:
 
 def data_labels(type_id: int) -> dict[int, str]:
     return DATA_LABELS.get(type_id, {})
+
+
+# How each labelled data field is edited (step 4): a reference kind (app/references/owner.py: a lazy search
+# with names), "bool" (0 or 1), "seconds65536" (65536 x seconds, edited in seconds), "chair_height" (0-2) or
+# "number".
+# The camera's cinematic has no name source: a plain number.
+_REFERENCE_LABELS = {
+    _LOCK: "lock",
+    "Loot template": "loot",
+    "Linked trap": "gameobject_trap",
+    "Quest": "quest",
+    "Event": "event",
+    "Spell": "spell",
+    "Summon spell": "spell",
+    "Channel spell": "spell",
+    "Caster target spell": "spell",
+    "Spell focus type": "spell_focus",
+    "Page text": "page_text",
+}
+_BOOL_LABELS = {
+    "Starts open",
+    "No damage immune",
+    "Custom animation",
+    "Consumable",
+    "Persistent",
+    "Caster target spell targets",
+    "Casters grouped",
+}
+
+
+def data_widget(type_id: int, index: int) -> str:
+    label = data_labels(type_id).get(index)
+    if label is None:
+        return "number"
+    if label in _REFERENCE_LABELS:
+        return _REFERENCE_LABELS[label]
+    if label in _BOOL_LABELS:
+        return "bool"
+    if label == _AUTO_CLOSE:
+        return "seconds65536"
+    if type_id == 7 and index == 1:
+        return "chair_height"
+    return "number"
+
+
+def data_fields(type_id: int) -> list[dict[str, object]]:
+    """data0..9 of a type: [{index, label (None when alpha-core does not read it), widget}]."""
+    labels = data_labels(type_id)
+    return [{"index": i, "label": labels.get(i), "widget": data_widget(type_id, i)} for i in range(10)]

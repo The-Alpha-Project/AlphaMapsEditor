@@ -18,10 +18,12 @@
 //   panel.setCollapsed(collapsed), panel.focus(), panel.close()
 //   panels.get(id), panels.close(id), panels.focused (id or null), panels.applySettings()
 //
-// Esc closes the focused panel (onClose runs), unless the full-screen minimap is open (its Esc closes it) or a
-// form field has the keyboard.
+// Esc works in layers: inside a value being edited it closes an open result list first, then cancels the edit
+// (panels/panel_sections.js); an edit open in the focused panel while the keyboard is elsewhere is cancelled
+// the same way; only when nothing inside the focused panel is active does Esc close it (onClose runs). Not while
+// the full-screen minimap is open (its Esc closes it) or another form field has the keyboard.
 
-import { renderMessage, renderSections } from './panel_sections.js';
+import { escapeInside, renderMessage, renderSections } from './panel_sections.js';
 
 const GAP_PX = 8;
 const SHRUNK = '7.5rem';   // the height an unfocused panel shrinks to (styles.css .dock-panel min-height)
@@ -122,9 +124,11 @@ export class PanelManager {
   onKey(event) {
     if (event.key !== 'Escape' || this.focused === null) return;
     const tag = event.target && event.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (event.target && event.target.closest && event.target.closest('.inline-editor')) return;   // its own Esc
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (this.minimap.classList.contains('minimap-full')) return;
+    const panel = this.panels.get(this.focused);
+    if (escapeInside(panel.body)) { event.preventDefault(); return; }
     this.close(this.focused);
   }
 }

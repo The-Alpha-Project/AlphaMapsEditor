@@ -84,10 +84,11 @@ async function startWorld(settings, { changes, toolbar }) {
     const panels = new PanelManager(settings, { dock: document.querySelector('#panel-dock'),
       minimap: document.querySelector('#minimap') });
     const templates = new Map();   // template hits from the entry search, shared by the panels and the draft view
-    const inspector = new GoInspector({ view, panels, settings, changes, templates });
+    const entryCounts = new Map();   // entry -> spawn count, for the confirmation before a template change is saved
+    const inspector = new GoInspector({ view, panels, settings, changes, templates, entryCounts });
     const draft = new DraftView({ changes, view, templates });
     new ConflictPanel({ changes, panels });
-    editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version,
+    editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version, entryCounts,
       onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
     window.alphaMapsEditSync = editing.sync;
     draft.apply();

@@ -31,7 +31,7 @@ LEAFLET_PACKAGE := tools/web-vendor/node_modules/leaflet
 
 .DEFAULT_GOAL := help
 .PHONY: help deps check env build build-nocache up down restart logs status shell \
-        db-init db-migrate extract test test-web lint validate-gltf clean-cache vendor
+        db-init db-migrate test-db test-stack test-stack-down extract test test-web lint validate-gltf clean-cache vendor
 
 help:
 	@echo "Available commands:"
@@ -139,6 +139,22 @@ db-init: env
 
 db-migrate: env
 	$(TOOLS_RUN) $(PYTHON) -m app.bootstrap.cli migrate
+
+# --- Test copy (step 4): automated tests that save write only to alpha_world_test, through a second stack ---
+# test-db: alpha_world_test made again from alpha_world (only read), and the test settings database
+# alphamapsedit_test pointed at it. test-stack: that app (and its nginx) on TEST_PORT; test-stack-down stops it.
+TEST_PORT ?= 8056
+TEST_ENV := DB_NAME=alphamapsedit_test HTTP_PORT=$(TEST_PORT)
+
+test-db: env
+	$(TEST_ENV) $(TOOLS_RUN) $(PYTHON) -m app.bootstrap.test_world recreate
+
+test-stack: test-db
+	$(TEST_ENV) $(DOCKER_COMPOSE) -p alphamapsedit-test up -d --force-recreate nginx $(APP)
+	@echo "AlphaMapsEdit test stack (alpha_world_test): http://127.0.0.1:$(TEST_PORT)"
+
+test-stack-down: env
+	$(TEST_ENV) $(DOCKER_COMPOSE) -p alphamapsedit-test down
 
 # --- Data ---
 extract: env

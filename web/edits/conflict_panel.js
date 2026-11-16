@@ -44,9 +44,10 @@ export class ConflictPanel {
 }
 
 function labelOf(owner) {
-  return owner === 'gameobject' ? 'GO' : owner;
+  return { gameobject: 'GO', gameobject_template: 'Template', gameobject_quests: 'Quests of entry' }[owner] || owner;
 }
 
 function text(value) {
+  if (Array.isArray(value)) return `[${value.join(', ')}]`;
   return typeof value === 'number' ? String(Math.round(value * 10000) / 10000) : String(value);
 }

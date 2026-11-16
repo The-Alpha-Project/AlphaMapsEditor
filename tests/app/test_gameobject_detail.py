@@ -66,7 +66,13 @@ def test_detail_document_names_and_labels(tmp_path: Path) -> None:
     assert spawn["pools"][0]["pool"] == 327
     template = document["template"]
     assert template["type_name"] == "Chest" and template["flag_names"] == ["Locked"]
-    assert template["data"][1] == {"index": 1, "value": 9597, "label": "Loot template"}
+    assert template["data"][1] == {
+        "index": 1,
+        "value": 9597,
+        "label": "Loot template",
+        "widget": "loot",
+        "ref_label": None,
+    }
     assert template["data"][3]["label"] is None  # alpha-core does not read data3 of a chest
     assert document["display"]["model"] == "models/v5/world/firewood.glb"
     assert document["quests"]["starts"] == [{"quest": 248, "title": "Looking Further", "ignored": False}]

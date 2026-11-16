@@ -18,19 +18,23 @@ shows the problem on the status page and keeps retrying.
 import logging
 from dataclasses import dataclass
 
+import app.spawns.gameobjects.quest_links as quest_links
+import app.spawns.gameobjects.templates as templates_module
 from app.cache.warmer import CacheWarmer
 from app.config import AppConfig
 from app.database.pool import ConnectionPool
-from app.edits.service import EditService
+from app.edits.service import EditOwner, EditService
 from app.events.hub import EventHub
 from app.locations.owner import LocationOwner
 from app.lookups.owner import LookupOwner
+from app.references.owner import ReferenceOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
 from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
 from app.spawns.gameobjects.owner import EDIT_OWNER, GameObjectSpawns
+from app.spawns.gameobjects.quest_links import GameObjectQuestLinks
 from app.spawns.gameobjects.templates import GameObjectTemplates
 from app.spawns.services import SpawnServices
 from app.status.board import StatusBoard
@@ -69,11 +73,14 @@ def bootstrap(config: AppConfig) -> Services:
     # Spawns are read from alpha-core's world database by schema name, on their own pool.
     alpha_pool = ConnectionPool(config.database, database=None, max_size=8)
     gameobjects = GameObjectSpawns(alpha_pool, settings)
+    gameobject_templates = GameObjectTemplates(alpha_pool, settings)
+    references = ReferenceOwner(alpha_pool, settings)
     spawns = SpawnServices(
         creatures=CreatureSpawns(alpha_pool, settings),
         equipment=CreatureEquipment(alpha_pool, settings),
         gameobjects=gameobjects,
-        gameobject_templates=GameObjectTemplates(alpha_pool, settings),
+        gameobject_templates=gameobject_templates,
+        references=references,
         lookups=LookupOwner(config.cache_dir),
         movement=CreatureMovement(alpha_pool, settings),
     )
@@ -81,7 +88,12 @@ def bootstrap(config: AppConfig) -> Services:
     # Saving edits (step 4.3): the one way in for writing alpha-core's data, with the change log in our
     # database on the same server, on its own pool (one transaction per save).
     edits_pool = ConnectionPool(config.database, database=None, max_size=2)
-    edits = EditService(edits_pool, config.database.settings_database, {EDIT_OWNER: gameobjects}, hub)
+    owners: dict[str, EditOwner] = {
+        EDIT_OWNER: gameobjects,
+        templates_module.EDIT_OWNER: gameobject_templates,
+        quest_links.EDIT_OWNER: GameObjectQuestLinks(settings),
+    }
+    edits = EditService(edits_pool, config.database.settings_database, owners, hub)
 
     # Steps 2-6 once, synchronously, so the first page load already has a status.
     status_monitor.check_once()

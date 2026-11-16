@@ -196,6 +196,10 @@ function fieldKey(owner, key, field) {
   return `${owner}|${key}|${field}`;
 }
 
+// Numbers, texts and lists (a quest list) are the values; lists are the same when their items are.
 function same(a, b) {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => item === b[i]);
+  }
   return a === b || (Number.isNaN(a) && Number.isNaN(b));
 }

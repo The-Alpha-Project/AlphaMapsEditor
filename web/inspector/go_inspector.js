@@ -3,14 +3,15 @@
 // what alpha-core holds for it, from GET /api/gameobjects/<spawn id> (app/spawns/routes.py), and outlines it
 // (inspector/selection_outline.js). Nothing is written anywhere.
 //
-//   const inspector = new GoInspector({ view, panels, settings, changes, templates })
+//   const inspector = new GoInspector({ view, panels, settings, changes, templates, entryCounts })
 //       changes    the change set (edits/change_set.js): every edit made in a panel goes there, nothing else
 //       templates  Map entry -> template hit, shared with edits/draft_view.js
+//       entryCounts  Map entry -> its spawn count, for the confirmation before a template change is saved
 //   inspector.inspect(clientX, clientY)   a right-click: opens (or focuses) the panel of the game object there;
 //                                         a click on nothing changes nothing
 //   inspector.goTo(id)                    the camera a few yards from the object, looking at it (the Go button)
 //   inspector.clear()                     every game object panel closed
-//   inspector.reload(ids)                 the open panels of these spawns fetched again (after a save)
+//   inspector.reload(ids, entries)        the open panels of these spawns, or of these entries, fetched again
 //   inspector.selected                    the focused panel's object, {id, key}, or null
 //   inspector.applySettings()
 //
@@ -26,7 +27,7 @@
 // sends the rotation made from the orientation, so the orientation alone is changed.
 
 import { writeAddress } from '../camera/address.js';
-import { searchTemplates } from '../edits/edit_api.js';
+import { searchReferences, searchTemplates } from '../edits/edit_api.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { Box3, Vector3 } from 'three';
 import { GoPicker } from './go_picker.js';
@@ -43,8 +44,9 @@ const OWNER = 'gameobject';
 const TURN = 2 * Math.PI;
 
 export class GoInspector {
-  constructor({ view, panels, settings, changes = null, templates = new Map() }) {
-    Object.assign(this, { view, panels, settings, changes, templates });
+  constructor({ view, panels, settings, changes = null, templates = new Map(), entryCounts = new Map() }) {
+    Object.assign(this, { view, panels, settings, changes, templates, entryCounts });
+    this.labels = new Map();   // 'kind|id' -> name, from the reference searches
     if (changes !== null) changes.onChange(() => this.showAll());
     this.picker = new GoPicker();
     this.open = new Map();     // spawn id -> {id, key, map, detail, outline, hovered}
@@ -136,44 +138,75 @@ export class GoInspector {
     for (const item of this.open.values()) this.show(item);
   }
 
-  reload(ids) {
-    for (const id of ids) {
+  // The open panels of these spawns, or of spawns of these entries, fetched again (after a save).
+  reload(ids, entries = []) {
+    const wanted = new Set(ids);
+    for (const item of this.open.values()) if (item.detail !== null && entries.includes(item.detail.entry)) wanted.add(item.id);
+    for (const id of wanted) {
       const item = this.open.get(id);
       const panel = this.panels.get(panelId(id));
       if (item !== undefined && panel !== undefined) this.load(item, panel, this.view.spawnStore.gameobjects.get(id));
     }
   }
 
-  // The panel's way into the change set for one spawn: values are the draft's, else the loaded detail's.
+  // The panel's way into the change set: values are the draft's, else the loaded detail's. Owners: the spawn
+  // ('gameobject', key the spawn id), its template ('gameobject_template', key the entry) and the entry's quest
+  // lists ('gameobject_quests'). The entry's spawn count is kept for the template confirmation (entryCounts).
   editorFor(item) {
     const id = item.id;
-    const base = baseColumns(item.detail);
-    const value = (column) => {
-      const found = this.changes.valueOf(OWNER, id, column);
-      return found === undefined ? base[column] : found.value;
+    const detail = item.detail;
+    const base = baseColumns(detail);
+    if (detail.template !== null) this.entryCounts.set(detail.entry, detail.template.spawn_count);
+    const name = detail.template === null ? 'game object' : detail.template.name;
+    const current = (owner, key, column, fallback) => {
+      const found = this.changes.valueOf(owner, key, column);
+      return found === undefined ? fallback : found.value;
     };
-    const name = item.detail.template === null ? 'game object' : item.detail.template.name;
-    const set = (values, label) => this.changes.edit(Object.entries(values).map(([column, to]) => ({
-      owner: OWNER, key: id, field: column, from: value(column), to })), `${label} of ${name} ${id}`);
+    const spawnValue = (column) => current(OWNER, id, column, base[column]);
+    const set = (owner, key, values, label) => {
+      const fallback = (column) => (owner === OWNER ? base[column] : this.loadedOf(owner, key, column, detail));
+      this.changes.edit(Object.entries(values).map(([column, to]) => ({
+        owner, key, field: column, from: current(owner, key, column, fallback(column)), to })),
+      `${label} of ${owner === OWNER ? `${name} ${id}` : `template ${key}`}`);
+    };
     return {
-      value,
-      pending: (column) => this.changes.isPending(OWNER, id, column),
-      was: (column) => String(base[column]),
+      field: (owner, key, column, fallback) => ({
+        value: current(owner, key, column, fallback),
+        pending: this.changes.isPending(owner, key, column),
+        was: Array.isArray(fallback) ? fallback.join(' ') : String(fallback),
+      }),
       set,
       turn: (radians) => {
         const next = ((radians % TURN) + TURN) % TURN;
-        const stored = [0, 1, 2, 3].map((i) => value(`spawn_rotation${i}`));
-        if (stored[2] === 0 && stored[3] === 0) { set({ spawn_orientation: next }, 'turn'); return; }
-        const [x, y, z, w] = turnAroundUp(stored, next - value('spawn_orientation'));
-        set({ spawn_orientation: next, spawn_rotation0: x, spawn_rotation1: y, spawn_rotation2: z, spawn_rotation3: w },
-          'turn');
+        const stored = [0, 1, 2, 3].map((i) => spawnValue(`spawn_rotation${i}`));
+        if (stored[2] === 0 && stored[3] === 0) { set(OWNER, id, { spawn_orientation: next }, 'turn'); return; }
+        const [x, y, z, w] = turnAroundUp(stored, next - spawnValue('spawn_orientation'));
+        set(OWNER, id, { spawn_orientation: next, spawn_rotation0: x, spawn_rotation1: y, spawn_rotation2: z,
+          spawn_rotation3: w }, 'turn');
       },
+      search: async (kind, text) => (await searchReferences(kind, text)).map((hit) => {
+        this.labels.set(`${kind}|${hit.id}`, hit.label);
+        return { value: hit.id, label: `${hit.id} ${hit.label}` };
+      }),
+      label: (kind, refId) => this.labels.get(`${kind}|${refId}`),
       searchEntry: async (text) => (await searchTemplates(text)).map((hit) => {
         this.templates.set(hit.entry, hit);
         return { value: hit.entry, label: `${hit.entry} ${hit.name} · ${hit.type_name}` };
       }),
       entryName: (entry) => (this.templates.has(entry) ? this.templates.get(entry).name : ''),
     };
+  }
+
+  // The loaded value of a template or quest column, from the detail of a panel showing that entry.
+  loadedOf(owner, key, column, detail) {
+    const t = detail.template;
+    if (owner === 'gameobject_quests') {
+      return detail.quests[column].map((link) => link.quest).sort((a, b) => a - b);
+    }
+    const columns = { name: t.name, type: t.type, displayId: t.display, faction: t.faction, flags: t.flags,
+      size: t.size, mingold: t.min_gold, maxgold: t.max_gold, script_name: t.script_name };
+    for (const item of t.data) columns[`data${item.index}`] = item.value;
+    return columns[column];
   }
 
   clear() {
@@ -262,7 +295,8 @@ function baseColumns(detail) {
     spawn_rotation0: r0, spawn_rotation1: r1, spawn_rotation2: r2, spawn_rotation3: r3,
     spawn_spawntimemin: detail.spawn.respawn_min, spawn_spawntimemax: detail.spawn.respawn_max,
     spawn_state: detail.spawn.state, spawn_flags: detail.spawn.flags, ignored: detail.spawn.ignored ? 1 : 0,
-    spawn_entry: detail.entry,
+    spawn_entry: detail.entry, spawn_animprogress: detail.spawn.anim_progress,
+    spawn_visibility_mod: detail.spawn.visibility_mod,
   };
 }
 

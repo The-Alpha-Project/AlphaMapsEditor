@@ -13,6 +13,9 @@ import app.edits.service as service_module
 from app.edits.service import Change, EditError, EditService, save_or_conflicts, sql_literal
 from app.events.hub import EventHub
 from app.spawns.gameobjects.owner import EditRefused, GameObjectSpawns
+from app.spawns.gameobjects.quest_links import GameObjectQuestLinks, QuestLinkRefused
+from app.spawns.gameobjects.templates import GameObjectTemplates, TemplateEditRefused
+from app.spawns.gameobjects.types import data_fields
 
 
 class _Settings:
@@ -80,7 +83,8 @@ def test_the_owner_refuses_what_it_does_not_take() -> None:
     assert owner.edit_value("spawn_positionX", -9463) == -9463.0
     assert owner.edit_value("ignored", True) == 1
     for column, value in [
-        ("spawn_animprogress", 5),
+        ("spawn_animprogress", 300),
+        ("spawn_map", 1),
         ("spawn_state", 3),
         ("spawn_flags", 0x10),
         ("spawn_positionZ", 1e9),
@@ -106,7 +110,8 @@ def test_a_save_updates_the_row_logs_it_and_tells_the_hub(monkeypatch: pytest.Mo
     assert not isinstance(result, list)
     assert result.batch == 42
     assert result.rows == {"gameobject": {"26242": {"spawn_positionX": -9462.64, "spawn_state": 0}}}
-    assert result.affected["keys"] == {"gameobject": [26242]}
+    assert result.affected["gameobject"]["keys"] == [26242]
+    assert result.affected["gameobject"]["tiles"] == [[0, 49, 32]]
     logged = [params for sql, params in tx.written if "edit_change" in sql]
     assert [(p[5], p[6], p[7]) for p in logged] == [
         ("spawn_positionX", "-9463.14", "-9462.64"),
@@ -157,3 +162,71 @@ def test_sql_literals() -> None:
     assert sql_literal(True) == "1"
     assert sql_literal(-9462.64) == "-9462.64"
     assert sql_literal("it's") == "'it\\'s'"
+
+
+def test_the_template_owner_takes_text_numbers_and_ranges() -> None:
+    owner = GameObjectTemplates(None, _Settings())  # type: ignore[arg-type]
+    assert owner.edit_value("name", "Old Chest") == "Old Chest"
+    assert owner.edit_value("size", 2) == 2.0
+    assert owner.edit_value("data3", 4294967295) == 4294967295
+    for column, value in [
+        ("name", "x" * 101),
+        ("name", 5),
+        ("type", 19),
+        ("flags", 0x80),
+        ("size", 0),
+        ("data0", -1),
+        ("data0", 1.5),
+        ("script_name", "y" * 65),
+        ("entry", 1),
+    ]:
+        with pytest.raises(TemplateEditRefused):
+            owner.edit_value(column, value)
+
+
+def test_quest_lists_are_sorted_sets_and_patch_as_deletes_and_inserts() -> None:
+    owner = GameObjectQuestLinks(_Settings())  # type: ignore[arg-type]
+    assert owner.edit_value("starts", [249, 248, 249]) == [248, 249]
+    with pytest.raises(QuestLinkRefused):
+        owner.edit_value("starts", [0])
+    with pytest.raises(QuestLinkRefused):
+        owner.edit_value("other", [1])
+    lines = owner.patch_statements(
+        [
+            {
+                "database": "alpha_world",
+                "table": "gameobject_quest_starter",
+                "key": {"entry": 31},
+                "column": "starts",
+                "value": [248, 300],
+                "was": [248, 249],
+            }
+        ]
+    )
+    assert (
+        lines[0]
+        == "DELETE FROM `alpha_world`.`gameobject_quest_starter` WHERE `entry` = 31 AND `quest` IN (249);"
+    )
+    assert (
+        lines[1]
+        == "INSERT INTO `alpha_world`.`gameobject_quest_starter` (`entry`, `quest`) VALUES (31, 300);"
+    )
+    assert owner.edit_tables() == [
+        ("alpha_world", "gameobject_quest_starter"),
+        ("alpha_world", "gameobject_quest_finisher"),
+    ]
+
+
+def test_data_fields_are_edited_by_their_meaning() -> None:
+    chest = {field["index"]: field["widget"] for field in data_fields(3)}
+    assert (chest[0], chest[1], chest[7], chest[8], chest[3]) == (
+        "lock",
+        "loot",
+        "gameobject_trap",
+        "quest",
+        "number",
+    )
+    door = {field["index"]: field["widget"] for field in data_fields(0)}
+    assert (door[0], door[2]) == ("bool", "seconds65536")
+    assert data_fields(7)[1]["widget"] == "chair_height"
+    assert data_fields(13)[1] == {"index": 1, "label": "Cinematic", "widget": "number"}  # no name source

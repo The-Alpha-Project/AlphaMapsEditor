@@ -51,6 +51,9 @@ GET /api/gameobject-templates?search=<text>&limit=<n>   (the lazy search of a sp
     [{entry, name, type, type_name, display, size, display_doc: {model, wmo, effect_only, invisible}}]
     by entry (a number) or by the words of the name; display_doc is as in the tile document.
 
+GET /api/gameobject-displays/<display id>
+    a display as the tile document has it (a template's display in the draft)
+
 GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
     {"map", "row", "col",
      "paths":      [{spawn, position, orientation, source ("guid" | "entry" | "special"), script_only,
@@ -65,11 +68,19 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request
 
 from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
+from app.references.owner import KINDS, ReferenceOwner
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn
 from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn, QuestLink
-from app.spawns.gameobjects.types import data_labels, flag_names, spawn_flag_names, state_name, type_name
+from app.spawns.gameobjects.types import (
+    TYPE_NAMES,
+    data_fields,
+    flag_names,
+    spawn_flag_names,
+    state_name,
+    type_name,
+)
 from app.spawns.services import SpawnServices
 
 EMOTE_NEVER_AS_STATE = 0x2  # EmoteFlags: Unit_C.cpp PlayEmoteAnimation returns without playing it
@@ -99,7 +110,8 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         found = services.gameobjects.detail(spawn_id)
         if found is None:
             return jsonify({"error": f"no game object spawn {spawn_id}"}), 404
-        return jsonify(gameobject_detail_document(found, services.lookups)), 200
+        count = services.gameobject_templates.spawn_count(found.entry)
+        return jsonify(gameobject_detail_document(found, services.lookups, services.references, count)), 200
 
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
 
@@ -128,14 +140,24 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         ), 200
 
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
+
+    def display(display_id: int) -> tuple[Response, int]:
+        return jsonify(_gameobject_display(display_id, services.lookups.gameobject_display(display_id))), 200
+
     blueprint.add_url_rule("/api/gameobject-templates", view_func=templates, methods=["GET"])
+    blueprint.add_url_rule("/api/gameobject-displays/<int:display_id>", view_func=display, methods=["GET"])
     blueprint.add_url_rule(
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
     )
     return blueprint
 
 
-def gameobject_detail_document(detail: GameObjectDetail, lookups: LookupOwner) -> dict[str, Any]:
+def gameobject_detail_document(
+    detail: GameObjectDetail,
+    lookups: LookupOwner,
+    references: ReferenceOwner | None = None,
+    spawn_count: int = 0,
+) -> dict[str, Any]:
     template = detail.template
     display = None
     if template is not None:
@@ -176,34 +198,55 @@ def gameobject_detail_document(detail: GameObjectDetail, lookups: LookupOwner) -
                 for p in detail.pools
             ],
         },
-        "template": _template_document(detail),
+        "template": _template_document(detail, references, spawn_count),
         "display": display,
         "quests": {"starts": _quests(detail.starts), "ends": _quests(detail.ends)},
+        # data0..9 of every type ({index, label, widget}), for a type changed in the draft (step 4)
+        "type_fields": {str(t): data_fields(t) for t in TYPE_NAMES},
+        "type_names": {str(t): name for t, name in TYPE_NAMES.items()},
     }
 
 
-def _template_document(detail: GameObjectDetail) -> dict[str, Any] | None:
+def _template_document(
+    detail: GameObjectDetail, references: ReferenceOwner | None, spawn_count: int
+) -> dict[str, Any] | None:
     template = detail.template
     if template is None:
         return None
-    labels = data_labels(template.type)
+    fields = data_fields(template.type)
+    wanted: dict[str, list[int]] = {"faction": [template.faction], "display": [template.display_id]}
+    for item, value in zip(fields, template.data, strict=True):
+        if item["widget"] in KINDS:
+            wanted.setdefault(str(item["widget"]), []).append(value)
+    names = (
+        {kind: references.labels(kind, ids) for kind, ids in wanted.items()} if references is not None else {}
+    )
     return {
         "entry": template.entry,
         "name": template.name,
         "type": template.type,
         "type_name": type_name(template.type),
         "display": template.display_id,
+        "display_label": names.get("display", {}).get(template.display_id),
         "faction": template.faction,
+        "faction_label": names.get("faction", {}).get(template.faction),
         "flags": template.flags,
         "flag_names": flag_names(template.flags),
         "size": template.size,
         "data": [
-            {"index": index, "value": value, "label": labels.get(index)}
-            for index, value in enumerate(template.data)
+            {
+                "index": item["index"],
+                "value": value,
+                "label": item["label"],
+                "widget": item["widget"],
+                "ref_label": names.get(str(item["widget"]), {}).get(value),
+            }
+            for item, value in zip(fields, template.data, strict=True)
         ],
         "min_gold": template.min_gold,
         "max_gold": template.max_gold,
         "script_name": template.script_name,
+        "spawn_count": spawn_count,
     }
 
 

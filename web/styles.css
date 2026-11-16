@@ -265,3 +265,15 @@ tr.invalid input { border-color: var(--error); }
 }
 .toolbar-link { color: #9bc4ff; font-size: .8rem; text-decoration: none; }
 .toolbar-link:hover { text-decoration: underline; }
+
+/* Read-only values with a reason (hover), and the template part of a GO panel, set apart. */
+.read-only { text-decoration: underline dotted rgba(138, 150, 166, .25); text-underline-offset: 3px; cursor: help; }
+.inspector-section.section-template {
+  margin-top: .9rem; padding: 0 .5rem .5rem; border: 1px solid #5d4a25; border-radius: 6px;
+  background: rgba(255, 212, 121, .04);
+}
+.inspector-section.section-template h3 { color: #d9b56a; }
+.inline-text { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 4px; padding: .1rem .3rem; font: inherit; }
+.inline-list { display: flex; flex-direction: column; gap: .15rem; width: 100%; }
+.inline-list-item { display: flex; justify-content: space-between; align-items: center; gap: .3rem; }

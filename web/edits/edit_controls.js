@@ -17,7 +17,9 @@ export function wireEditControls(changes, toolbar, { report = () => {}, save: sa
     if (!changes.canSave) return;
     saveAll().then(
       (result) => {
-        if (result.conflicts !== undefined) {
+        if (result.cancelled) {
+          report('Not saved: the template change was not confirmed. The draft is kept.', 'error');
+        } else if (result.conflicts !== undefined) {
           report(`Not saved: ${result.conflicts.length} field(s) changed by someone else (see the Conflicts panel).`,
             'error');
         } else {

@@ -6,6 +6,8 @@
 //   fetchBatch(id) -> {id, saved_at, client, affected, changes}
 //   patchUrl(id, reverse) -> string
 //   searchTemplates(text) -> [{entry, name, type, type_name, display, size, display_doc}]
+//   searchReferences(kind, text) -> [{id, label}]          (app/references: quests, spells, locks, ...)
+//   fetchDisplay(id) -> {model, wmo, effect_only, invisible}   a game object display as the tile document has it
 
 export async function saveChanges(pending, client) {
   const response = await fetch('/api/edits', {
@@ -39,6 +41,20 @@ export function patchUrl(id, reverse = false) {
 
 export async function searchTemplates(text) {
   const response = await fetch(`/api/gameobject-templates?search=${encodeURIComponent(text)}&limit=15`);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  return body;
+}
+
+export async function searchReferences(kind, text) {
+  const response = await fetch(`/api/references/${kind}?search=${encodeURIComponent(text)}&limit=15`);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  return body;
+}
+
+export async function fetchDisplay(id) {
+  const response = await fetch(`/api/gameobject-displays/${id}`);
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
   return body;

@@ -7,13 +7,10 @@
     owner.detail(spawn_id) -> GameObjectDetail | None
         every column of the spawn and its template, the quests it starts and ends and its pools (GO inspector)
 
-Editing (step 4.3; through app/edits/service.py only, inside its transaction):
-    owner.EDIT_OWNER, owner.edit_table() -> (database, table)
-    owner.edit_value(column, value) -> the value as stored, or raises EditRefused (the fields below only)
-    owner.lock_row(tx, spawn_id, columns) -> {column: value} | None     SELECT ... FOR UPDATE
-    owner.check_row(tx, spawn_id, values, current)                      rules across columns and tables
-    owner.update_row(tx, spawn_id, values)
-    owner.place_of(row) -> (map, x, y)                                  for the tiles to reload
+Editing (step 4.3; through app/edits/service.py only, inside its transaction; the EditOwner contract there):
+    EDIT_OWNER "gameobject", key the spawn id; edit_value(column, value) -> the value as stored, or raises
+    EditRefused (EDITABLE_COLUMNS only); lock_row (SELECT ... FOR UPDATE); check_row (rules across columns
+    and tables); update_row; affects (the spawn and its tiles, before and after); patch_statements.
 
 Queried per map and filtered on x/y without an index, like the creatures.
 
@@ -27,12 +24,15 @@ that quaternion and scales it by the template's size
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, Transaction, fetch_all, fetch_one, quote_identifier
+from app.edits.sql import update_statements
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
 from app.spawns.tiles import tile_bounds
+from libs.wdt.geometry import tile_of
 
 _SQL = """
 SELECT s.spawn_id, s.spawn_entry, s.spawn_positionX, s.spawn_positionY, s.spawn_positionZ,
@@ -168,10 +168,13 @@ FLOAT_COLUMNS = (
     "spawn_rotation3",
 )
 COORDINATE_LIMIT = 20000.0  # yards; every 0.5.3 map lies within 17 066 of its centre
+VISIBILITY_LIMIT = 10000.0  # yards
 ROTATION_LIMIT = 1.0
 ORIENTATION_LIMIT = 4 * math.pi
 RESPAWN_LIMIT = 2**31 - 1
 EDITABLE_COLUMNS = (
+    "spawn_animprogress",
+    "spawn_visibility_mod",
     *FLOAT_COLUMNS,
     "spawn_spawntimemin",
     "spawn_spawntimemax",
@@ -192,6 +195,7 @@ _INT_RULES: dict[str, tuple[Callable[[int], bool], str]] = {
     "spawn_spawntimemin": (lambda n: abs(n) <= RESPAWN_LIMIT, "out of range"),
     "spawn_spawntimemax": (lambda n: abs(n) <= RESPAWN_LIMIT, "out of range"),
     "spawn_entry": (lambda n: 0 < n < 2**24, "a gameobject_template entry"),
+    "spawn_animprogress": (lambda n: 0 <= n <= 255, "0-255"),
 }
 
 _LOCK_SQL = (
@@ -235,13 +239,23 @@ class GameObjectSpawns:
 
     # --- Editing --------------------------------------------------------------------------
 
-    def edit_table(self) -> tuple[str, str]:
-        return str(self._settings.get_value(WORLD_DATABASE_SETTING)), "spawns_gameobjects"
+    def edit_tables(self) -> list[tuple[str, str]]:
+        return [(str(self._settings.get_value(WORLD_DATABASE_SETTING)), "spawns_gameobjects")]
 
-    def edit_value(self, column: str, value: object) -> int | float:
+    def log_table(self, column: str) -> tuple[str, str]:
+        return self.edit_tables()[0]
+
+    def edit_value(self, column: str, value: object) -> int | float | None:
         """The value as it is stored, for the draft's and the database's values alike."""
         if column not in EDITABLE_COLUMNS:
             raise EditRefused(f"{column} cannot be edited here")
+        if column == "spawn_visibility_mod":  # nullable; alpha-core does not read it
+            if value is None:
+                return None
+            number = float(_number(column, value, float))
+            if not math.isfinite(number) or not 0 <= number <= VISIBILITY_LIMIT:
+                raise EditRefused(f"{column} must lie within 0-{VISIBILITY_LIMIT:g}")
+            return number
         if column in FLOAT_COLUMNS:
             number = float(_number(column, value, float))
             limit = (
@@ -271,7 +285,7 @@ class GameObjectSpawns:
         listed = ", ".join(quote_identifier(column) for column in columns)
         return tx.fetch_one(_LOCK_SQL.format(db=database, columns=listed), (spawn_id,))
 
-    def check_row(self, tx: Transaction, spawn_id: int, values: dict[str, int | float], current: Row) -> None:
+    def check_row(self, tx: Transaction, spawn_id: int, values: dict[str, Any], current: Row) -> None:
         del spawn_id
         if "spawn_entry" in values:
             database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
@@ -291,7 +305,8 @@ class GameObjectSpawns:
             if int(low) > int(high):
                 raise EditRefused("spawntimemin is above spawntimemax")
 
-    def update_row(self, tx: Transaction, spawn_id: int, values: dict[str, int | float]) -> None:
+    def update_row(self, tx: Transaction, spawn_id: int, values: dict[str, Any], current: Row) -> None:
+        del current
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
         assignments = ", ".join(f"{quote_identifier(column)} = %s" for column in values)
         tx.execute(
@@ -299,8 +314,13 @@ class GameObjectSpawns:
             (*values.values(), spawn_id),
         )
 
-    def place_of(self, row: Row) -> tuple[int, float, float]:
-        return int(row["spawn_map"]), float(row["spawn_positionX"]), float(row["spawn_positionY"])
+    def affects(self, spawn_id: int, row: Row) -> dict[str, dict[str, list[Any]]]:
+        """The spawn, and the tile it stands in (asked before and after a save: a move touches both)."""
+        tile_row, tile_col = tile_of(float(row["spawn_positionX"]), float(row["spawn_positionY"]))
+        return {EDIT_OWNER: {"keys": [spawn_id], "tiles": [[int(row["spawn_map"]), tile_row, tile_col]]}}
+
+    def patch_statements(self, rows: list[dict[str, Any]]) -> list[str]:
+        return update_statements(rows)
 
 
 def sent_rotation(
