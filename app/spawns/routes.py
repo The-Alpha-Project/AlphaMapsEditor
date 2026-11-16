@@ -34,6 +34,14 @@ only (marked when render.show_effect_markers is on), and invisible, display 0:
 a real object with no model at all, such as a trap or trigger (marked, faint,
 when render.show_invisible_objects is on).
 
+GET /api/spawns/<map>/overview     (the full-screen minimap's overlay, read only; app/spawns/overview.py)
+    {"map", "creatures":   [[id, entry, x, y, z, ignored, quests, reaction]],
+            "gameobjects": [[id, entry, x, y, z, ignored, quests, group]],
+     "creature_names": {entry: [name, subname]}, "gameobject_names": {entry: [name, ""]}}
+    every spawn of the map; entry 0 when the template is missing; ignored 0 or 1; quests: 1 starts, 2 ends a
+    quest not ignored (the *_quest_starter / *_quest_finisher tables); reaction 0 hostile, 1 neutral,
+    2 friendly, -1 unknown (app/factions/owner.py); group 0 chest, 1 door, 2 quest, 3 other (map_group)
+
 GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no such spawn)
     {"id", "entry", "map", "position", "orientation",
      "rotation": {"stored": [spawn_rotation0..3], "sent": [x, y, z, w]},
@@ -88,6 +96,7 @@ from app.spawns.gameobjects.types import (
     state_name,
     type_name,
 )
+from app.spawns.overview import overview_document
 from app.spawns.services import SpawnServices
 
 EMOTE_NEVER_AS_STATE = 0x2  # EmoteFlags: Unit_C.cpp PlayEmoteAnimation returns without playing it
@@ -120,7 +129,13 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         count = services.gameobject_templates.spawn_count(found.entry)
         return jsonify(gameobject_detail_document(found, services.lookups, services.references, count)), 200
 
+    def overview(map_id: int) -> tuple[Response, int]:
+        creatures = services.creatures.overview(map_id)
+        gameobjects = services.gameobjects.overview(map_id)
+        return jsonify(overview_document(map_id, creatures, gameobjects, services.factions.reactions())), 200
+
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
+    blueprint.add_url_rule("/api/spawns/<int:map_id>/overview", view_func=overview, methods=["GET"])
 
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
     _add_editor_routes(blueprint, services)

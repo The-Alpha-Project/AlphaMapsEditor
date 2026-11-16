@@ -20,11 +20,13 @@ from dataclasses import dataclass
 
 import app.spawns.gameobjects.quest_links as quest_links
 import app.spawns.gameobjects.templates as templates_module
+from app.areas.owner import AreaOwner
 from app.cache.warmer import CacheWarmer
 from app.config import AppConfig
 from app.database.pool import ConnectionPool
 from app.edits.service import EditOwner, EditService
 from app.events.hub import EventHub
+from app.factions.owner import FactionOwner
 from app.locations.owner import LocationOwner
 from app.lookups.owner import LookupOwner
 from app.references.owner import ReferenceOwner
@@ -55,6 +57,7 @@ class Services:
     settings_watcher: SettingsVersionWatcher
     spawns: SpawnServices
     locations: LocationOwner
+    areas: AreaOwner
     edits: EditService
 
 
@@ -83,8 +86,10 @@ def bootstrap(config: AppConfig) -> Services:
         references=references,
         lookups=LookupOwner(config.cache_dir),
         movement=CreatureMovement(alpha_pool, settings),
+        factions=FactionOwner(alpha_pool, settings),
     )
     locations = LocationOwner(alpha_pool, settings)
+    areas = AreaOwner(alpha_pool, settings, config.cache_dir)
     # Saving edits (step 4.3): the one way in for writing alpha-core's data, with the change log in our
     # database on the same server, on its own pool (one transaction per save).
     edits_pool = ConnectionPool(config.database, database=None, max_size=2)
@@ -121,5 +126,6 @@ def bootstrap(config: AppConfig) -> Services:
         settings_watcher=settings_watcher,
         spawns=spawns,
         locations=locations,
+        areas=areas,
         edits=edits,
     )

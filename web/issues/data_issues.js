@@ -4,6 +4,7 @@
 //   import { dataIssues } from '../issues/data_issues.js'
 //   dataIssues.note(kind, key, detail)    kind: a fixed name below; key: what it is about; detail: plain data
 //   dataIssues.list()                     [{kind, key, detail, at}] (also window.alphaMapsIssues())
+//   dataIssues.size, dataIssues.values()  how many, and the cases without a copy (the minimap, every draw)
 //   dataIssues.loadFound(loader, catalog) once per page: adds the cases the extractor found in the game files
 //
 // Kinds noted so far:
@@ -45,6 +46,14 @@ class DataIssues {
 
   list() {
     return [...this.cases.values()];
+  }
+
+  get size() {
+    return this.cases.size;
+  }
+
+  values() {
+    return this.cases.values();
   }
 
   async loadFound(loader, catalog) {

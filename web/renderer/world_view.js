@@ -18,6 +18,7 @@ import { LineOfSight } from './line_of_sight.js';
 import { LiquidMaterials } from '../liquid/liquid_material.js';
 import { ModelTextures } from '../models/model_textures.js';
 import { MinimapView } from '../minimap/minimap_view.js';
+import { MinimapLayers } from '../minimap/minimap_layers.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
 import { GpuTimer } from '../stats/gpu_timer.js';
 import { StatsBox } from '../stats/stats_box.js';
@@ -86,6 +87,8 @@ export class WorldView {
     this.scene = new Scene();
     this.mapListeners = [];
     this.groundTeleport = new GroundTeleport({ view: this, settings });
+    // What the minimap draws over its tiles, for every map (minimap/minimap_layers.js); layers register there.
+    this.minimapLayers = new MinimapLayers({ world: this });
     this.spawnDraft = null;   // (id, spawn) -> the game object spawn as the draft has it (edits/draft_view.js)
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
@@ -198,7 +201,7 @@ export class WorldView {
     const hidden = this.minimap === undefined ? false : this.minimap.userHidden;
     this.minimap = new MinimapView(this.elements.minimap, this.settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles, hidden,
-      onTeleport: (point) => this.groundTeleport.go(point).catch((error) => console.error('minimap teleport', error)),
+      layers: this.minimapLayers,
     });
   }
 

@@ -4,6 +4,7 @@
 
 from dataclasses import dataclass
 
+from app.factions.owner import FactionOwner
 from app.lookups.owner import LookupOwner
 from app.references.owner import ReferenceOwner
 from app.spawns.creatures.equipment import CreatureEquipment
@@ -22,3 +23,4 @@ class SpawnServices:
     references: ReferenceOwner
     lookups: LookupOwner
     movement: CreatureMovement
+    factions: FactionOwner

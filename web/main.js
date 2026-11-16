@@ -27,6 +27,10 @@ import { LiveSettings } from './settings/live_settings.js';
 import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
 import { Toolbar } from './toolbar/toolbar.js';
+import { registerMovementLayers } from './minimap/layers/movement_layers.js';
+import { registerPlaceLayers } from './minimap/layers/place_layers.js';
+import { registerSpawnLayers } from './minimap/layers/spawn_layers.js';
+import { registerWorkLayers } from './minimap/layers/work_layers.js';
 
 // Messages for the command box's output, once it exists (the edit controls report there); the edit sync, once the
 // view exists (Save waits for it).
@@ -111,6 +115,11 @@ async function startWorld(settings, { changes, toolbar }) {
     });
     window.alphaMapsView = view;
     window.alphaMapsInspector = inspector;
+    // The minimap's layers (minimap/minimap_layers.js): each kind registers itself, in menu order.
+    registerSpawnLayers(view.minimapLayers);
+    registerWorkLayers(view.minimapLayers, { inspector, changes, settings });
+    registerMovementLayers(view.minimapLayers);
+    registerPlaceLayers(view.minimapLayers);
     const commands = new Commands();
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });

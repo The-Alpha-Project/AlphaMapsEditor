@@ -5,6 +5,7 @@
     owner = LocationOwner(pool, settings)
     owner.find(name)   -> LocationMatch | None    what `.tel <name>` goes to
     owner.search(text) -> list[Location]          what `.tel search <text>` lists
+    owner.on_map(map_id) -> list[Location]        every location of a map (the full-screen minimap)
 
 alpha_world.worldports is the table alpha-core's own `.tel` reads (1 522
 named positions on 17 maps). The matching copies PyPandariaEmu's `.tel`
@@ -69,6 +70,9 @@ class LocationOwner:
     def search(self, text: str) -> list[Location]:
         needle = text.strip().casefold()
         return [location for location in self.all() if needle in location.name.casefold()]
+
+    def on_map(self, map_id: int) -> list[Location]:
+        return [location for location in self.all() if location.map_id == map_id]
 
     def all(self) -> list[Location]:
         """Every worldport, alphabetical (case-insensitive), then by entry."""

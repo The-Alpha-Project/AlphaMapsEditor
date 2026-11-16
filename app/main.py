@@ -13,6 +13,7 @@ import logging
 import pymysql
 from flask import Flask, Response, jsonify
 
+from app.areas.routes import build_areas_blueprint
 from app.bootstrap.startup import Services, bootstrap
 from app.config import load_config
 from app.edits.routes import build_edits_blueprint
@@ -45,6 +46,7 @@ def register_routes(flask_app: Flask, services: Services) -> None:
     flask_app.register_blueprint(build_events_blueprint(services.hub))
     flask_app.register_blueprint(build_spawns_blueprint(services.spawns))
     flask_app.register_blueprint(build_locations_blueprint(services.locations))
+    flask_app.register_blueprint(build_areas_blueprint(services.areas))
     flask_app.register_blueprint(build_edits_blueprint(services.edits))
     flask_app.register_blueprint(build_references_blueprint(services.spawns.references))
     flask_app.register_error_handler(pymysql.MySQLError, database_unavailable)

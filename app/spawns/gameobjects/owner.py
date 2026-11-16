@@ -4,6 +4,7 @@
 
     owner = GameObjectSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[GameObjectSpawn]
+    owner.overview(map_id) -> list[MapPoint]   every spawn of the map as a point (the full-screen minimap)
     owner.new_detail(entry, map_id, temp_id) -> GameObjectDetail | None
         a spawn not saved yet: its template and quests, the spawn columns at NEW_SPAWN_DEFAULTS (the page's
         draft holds the rest; step 4.5a)
@@ -50,6 +51,8 @@ from app.spawns.gameobjects.rows import (
     insert_row,
     references_to,
 )
+from app.spawns.gameobjects.types import map_group
+from app.spawns.overview import MapPoint, quest_bits, quest_entries
 from app.spawns.tiles import tile_bounds
 from libs.wdt.geometry import tile_of
 
@@ -63,6 +66,15 @@ LEFT JOIN {db}.gameobject_template AS t ON t.entry = s.spawn_entry
 WHERE s.spawn_map = %s
   AND s.spawn_positionX > %s AND s.spawn_positionX <= %s
   AND s.spawn_positionY > %s AND s.spawn_positionY <= %s
+ORDER BY s.spawn_id
+"""
+
+_OVERVIEW_SQL = """
+SELECT s.spawn_id, s.spawn_positionX, s.spawn_positionY, s.spawn_positionZ, s.ignored,
+       t.entry, t.type, t.name, t.data1, t.data8
+FROM {db}.spawns_gameobjects AS s
+LEFT JOIN {db}.gameobject_template AS t ON t.entry = s.spawn_entry
+WHERE s.spawn_map = %s
 ORDER BY s.spawn_id
 """
 
@@ -258,6 +270,38 @@ class GameObjectSpawns:
             (map_id, bounds.x_min, bounds.x_max, bounds.y_min, bounds.y_max),
         )
         return [_spawn(row) for row in rows]
+
+    def overview(self, map_id: int) -> list[MapPoint]:
+        """Every spawn of the map as a point (the full-screen minimap), read only."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        rows = fetch_all(self._pool, _OVERVIEW_SQL.format(db=database), (map_id,))
+        starts, ends = quest_entries(
+            self._pool, database, "gameobject_quest_starter", "gameobject_quest_finisher"
+        )
+        points = []
+        for row in rows:
+            entry = None if row["entry"] is None else int(row["entry"])
+            quests = quest_bits(entry, starts, ends)
+            group = (
+                None
+                if row["type"] is None
+                else map_group(int(row["type"]), int(row["data1"] or 0), int(row["data8"] or 0), quests != 0)
+            )
+            points.append(
+                MapPoint(
+                    spawn_id=int(row["spawn_id"]),
+                    entry=entry,
+                    name=str(row["name"] or ""),
+                    subname="",
+                    x=float(row["spawn_positionX"]),
+                    y=float(row["spawn_positionY"]),
+                    z=float(row["spawn_positionZ"]),
+                    ignored=bool(row["ignored"]),
+                    quests=quests,
+                    group=group,
+                )
+            )
+        return points
 
     def detail(self, spawn_id: int) -> GameObjectDetail | None:
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))

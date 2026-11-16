@@ -4,6 +4,9 @@
 //
 //   const teleport = new GroundTeleport({ view, settings })
 //   teleport.go({x, y}) -> Promise   the camera there at once; its height follows the floor as it streams in
+//   teleport.goNear({x, y, z})       as the inspector's Go button: NEAR_YARDS before the point along the camera's
+//                                    facing, lifted, looking at it (a spawn picked on the minimap)
+//   teleport.tel({x, y, z, facing})  as .tel: camera.teleport_height above the point (a teleport location)
 //
 // The point is usually far away, so its ground is not loaded yet: the camera goes there at its current height
 // (or above the far terrain, when that is drawn there), then each frame it is put on the floor found, until the
@@ -19,6 +22,8 @@ const GIVE_UP_MS = 30000;
 const PROBE_Z = 4000;      // yards: the floor ray starts this high, above every map's highest point
 const PROBE_REACH = 8000;
 const MOVED = 0.01;        // yards or radians: the user moved the camera; stop following the floor
+const NEAR_YARDS = 12;
+const NEAR_LIFT = 0.35;    // of the distance above the point, as the Go button
 
 export class GroundTeleport {
   constructor({ view, settings }) {
@@ -39,6 +44,26 @@ export class GroundTeleport {
     const wasPending = this.pending !== null;
     this.pending = { x, y, started, fineSince: null, placed: this.pose() };
     if (!wasPending) requestAnimationFrame(this.tick);
+  }
+
+  async goNear({ x, y, z }) {
+    this.pending = null;
+    const view = this.view;
+    const camera = view.camera;
+    const facing = camera.facing;
+    const place = { x: x - Math.cos(facing) * NEAR_YARDS, y: y - Math.sin(facing) * NEAR_YARDS,
+      z: z + 1 + NEAR_YARDS * NEAR_LIFT };
+    await view.teleport({ map: view.map.id, ...place, facing });
+    camera.pitch = Math.atan2(z + 1 - place.z, NEAR_YARDS);
+    camera.place();
+    writeAddress(view.map.id, camera);
+  }
+
+  async tel({ x, y, z, facing }) {
+    this.pending = null;
+    const view = this.view;
+    await view.teleport({ map: view.map.id, x, y, z: z + this.height(), facing: facing ?? view.camera.facing });
+    writeAddress(view.map.id, view.camera);
   }
 
   update() {

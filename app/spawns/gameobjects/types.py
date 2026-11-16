@@ -6,6 +6,7 @@
     state_name(state) -> str                    GameObjectStates
     flag_names(flags) -> list[str]              GameObjectFlags (utils/constants/MiscFlags.py)
     spawn_flag_names(flags) -> list[str]        ObjectSpawnFlags (utils/constants/UnitCodes.py)
+    map_group(type, data1, data8, quest) -> str "quest" | "door" | "chest" | "other" (the minimap's colours)
     data_labels(type) -> dict[int, str]         what alpha-core's manager for the type reads from
                                                 gameobject_template.data0..9 (game/world/managers/objects/
                                                 gameobjects/managers/*.py, GameObjectLootManager.py)
@@ -138,6 +139,18 @@ def flag_names(flags: int) -> list[str]:
 
 def spawn_flag_names(flags: int) -> list[str]:
     return _names(flags, SPAWN_FLAG_NAMES)
+
+
+def map_group(type_id: int, data1: int, data8: int, quest: bool) -> str:
+    """The minimap's group, the first that fits: "quest" (starts or ends a quest, a quest giver, a chest or a
+    goober naming a quest: data8, data1), "door" (a door), "chest" (a chest: also herbs and ore), "other"."""
+    if quest or type_id == 2 or (type_id == 3 and data8 != 0) or (type_id == 10 and data1 != 0):
+        return "quest"
+    if type_id == 0:
+        return "door"
+    if type_id == 3:
+        return "chest"
+    return "other"
 
 
 def data_labels(type_id: int) -> dict[int, str]:

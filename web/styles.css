@@ -68,7 +68,7 @@ body {
 }
 
 /* Minimap: a small square top-right, or the whole page (M toggles, Esc goes back). */
-.minimap { position: fixed; z-index: 2; background: #0c1620; }
+.minimap { position: fixed; z-index: 2; background: #0c1620; overflow: hidden; }
 .minimap-small {
   top: .5rem; right: .5rem;
   border: 2px solid rgba(220, 230, 240, .55); border-radius: 4px;
@@ -77,19 +77,52 @@ body {
 }
 .minimap-full { inset: 0; z-index: 5; }
 .minimap-full::after {
-  content: "M or Esc: back · drag and scroll to pan and zoom";
-  position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 1000;
+  content: "M or Esc: back · drag and scroll to pan and zoom · right-click: go there";
+  position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 4;
   padding: .25rem .75rem; background: rgba(18, 21, 26, .8); color: var(--text); border-radius: 4px;
   font-size: 13px; pointer-events: none;
 }
-.minimap-camera { background: none; border: none; }
-.minimap-arrow {
-  width: 18px; height: 18px;
-  background: #ffd23f;
-  clip-path: polygon(50% 0, 92% 100%, 50% 74%, 8% 100%);
-  filter: drop-shadow(0 0 1px #000);
-  transform-origin: 50% 50%;
+/* The Leaflet map inside the minimap (minimap/minimap_view.js): its own stacking context under the layers'
+   canvases; on the small map turned with the camera it is larger than the corner and turned by script. */
+.minimap-map { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 0; background: #0c1620; }
+.minimap-pointing .leaflet-container { cursor: pointer; }
+/* The minimap's layers (minimap/minimap_layers.js): two canvases, the "Show" menu, the pointer's coordinates. */
+.minimap-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+.minimap-layer-live { z-index: 2; }
+.minimap-bar { display: none; position: absolute; top: .5rem; left: .5rem; z-index: 4; }
+.minimap-full .minimap-bar { display: block; }
+.minimap-bar > button {
+  background: rgba(18, 21, 26, .8); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: .3rem .75rem; font: inherit; cursor: pointer;
 }
+.minimap-bar > button[aria-expanded="true"] { background: var(--panel); }
+.minimap-menu {
+  position: absolute; top: 100%; left: 0; margin-top: .3rem; min-width: 17rem;
+  max-height: calc(100vh - 4rem); overflow: auto;
+  padding: .3rem .75rem .5rem; background: rgba(18, 21, 26, .95);
+  border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+}
+.minimap-menu label { display: flex; align-items: center; gap: .4rem; padding: .08rem 0; cursor: pointer; }
+.minimap-menu-heading {
+  margin-top: .45rem; color: var(--muted); font-size: .72rem; letter-spacing: .05em; text-transform: uppercase;
+}
+.minimap-menu-choice { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .7rem; padding: .08rem 0; }
+.minimap-menu-choice label { padding: 0; }
+.minimap-swatch {
+  display: inline-block; flex: none; width: .6rem; height: .6rem; margin-right: .35rem;
+  border: 1px solid #000; border-radius: 2px; vertical-align: -.05rem;
+}
+.minimap-menu .minimap-swatch { margin-right: 0; }
+.minimap-tooltip {
+  position: fixed; z-index: 20; max-width: 30rem; padding: .3rem .55rem; pointer-events: none;
+  background: rgba(18, 21, 26, .94); border: 1px solid var(--border); border-radius: 4px; font-size: 12px;
+}
+.minimap-tooltip-detail { color: var(--muted); }
+.minimap-coordinates {
+  position: absolute; left: .5rem; bottom: .5rem; z-index: 4; padding: .15rem .45rem; pointer-events: none;
+  background: rgba(0, 0, 0, .6); border-radius: 3px; font: 12px ui-monospace, monospace; white-space: pre;
+}
+.minimap-small .minimap-coordinates { left: 2px; bottom: 2px; padding: 0 .25rem; font-size: 10px; }
 
 .view-message {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3;

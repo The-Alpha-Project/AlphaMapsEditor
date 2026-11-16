@@ -4,6 +4,7 @@
 
     owner = CreatureSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[CreatureSpawn]
+    owner.overview(map_id) -> list[MapPoint]   every spawn of the map as a point (the full-screen minimap)
 
 Queried per map (the table's only index) and filtered on x/y without an
 index (decided in step 2, measured at about 24 ms per tile over the network).
@@ -32,6 +33,7 @@ from dataclasses import dataclass
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, fetch_all, quote_identifier
 from app.settings.owner import SettingsOwner
+from app.spawns.overview import MapPoint, quest_bits, quest_entries
 from app.spawns.tiles import tile_bounds
 
 WORLD_DATABASE_SETTING = "alpha_core.world_database"
@@ -55,6 +57,18 @@ LEFT JOIN {db}.creature_addon AS a ON a.guid = s.spawn_id
 WHERE s.map = %s
   AND s.position_x > %s AND s.position_x <= %s
   AND s.position_y > %s AND s.position_y <= %s
+ORDER BY s.spawn_id
+"""
+
+_OVERVIEW_SQL = """
+SELECT s.spawn_id, s.position_x, s.position_y, s.position_z, s.ignored, t.entry, t.name, t.subname, t.faction
+FROM {db}.spawns_creatures AS s
+LEFT JOIN {db}.creature_template AS t ON t.entry = CASE
+    WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
+    WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2
+    WHEN s.spawn_entry3 <> 0 THEN s.spawn_entry3
+    ELSE s.spawn_entry4 END
+WHERE s.map = %s
 ORDER BY s.spawn_id
 """
 
@@ -95,6 +109,31 @@ class CreatureSpawns:
             (map_id, bounds.x_min, bounds.x_max, bounds.y_min, bounds.y_max),
         )
         return [_spawn(row) for row in rows]
+
+    def overview(self, map_id: int) -> list[MapPoint]:
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        rows = fetch_all(self._pool, _OVERVIEW_SQL.format(db=database), (map_id,))
+        starts, ends = quest_entries(
+            self._pool, database, "creature_quest_starter", "creature_quest_finisher"
+        )
+        points = []
+        for row in rows:
+            entry = None if row["entry"] is None else int(row["entry"])
+            points.append(
+                MapPoint(
+                    spawn_id=int(row["spawn_id"]),
+                    entry=entry,
+                    name=str(row["name"] or ""),
+                    subname=str(row["subname"] or ""),
+                    x=float(row["position_x"]),
+                    y=float(row["position_y"]),
+                    z=float(row["position_z"]),
+                    ignored=bool(row["ignored"]),
+                    quests=quest_bits(entry, starts, ends),
+                    faction=None if row["faction"] is None else int(row["faction"]),
+                )
+            )
+        return points
 
 
 def _spawn(row: Row) -> CreatureSpawn:
