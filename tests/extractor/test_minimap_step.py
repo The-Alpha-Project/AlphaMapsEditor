@@ -49,3 +49,20 @@ def test_unmatched_directories_are_warnings(game_data: GameData) -> None:
     by_map, warnings = minimap.match_directories(game_data, tiles, None)
     assert "razorfendowns" in by_map and "azeroth" in by_map
     assert warnings == ["minimap directory WailingCavernsInstance (1 tiles) matches no map"]
+
+
+def test_a_flat_grey_top_row_is_mended_and_grey_terrain_is_not() -> None:
+    water = np.zeros((256, 256, 3), np.uint8)
+    water[:] = (25, 117, 143)
+    striped = water.copy()
+    striped[0] = (127, 127, 127)
+    striped[0, :10] = (124, 128, 126)
+    assert (minimap.mend_grey_top_row(striped)[0] == (25, 117, 143)).all()
+    noisy = water.copy()
+    noisy[0] = (127, 127, 127)
+    noisy[0, ::5] = (140, 125, 120)
+    noisy[0, 200:240] = water[1, 200:240]
+    assert (minimap.mend_grey_top_row(noisy)[0] == (25, 117, 143)).all()
+    stone = np.full((256, 256, 3), 127, np.uint8)
+    assert minimap.mend_grey_top_row(stone) is stone
+    assert minimap.mend_grey_top_row(water) is water

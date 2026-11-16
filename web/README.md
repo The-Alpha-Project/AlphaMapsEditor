@@ -42,7 +42,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `commands/` | The command box (Enter, lower left), the command owner (`.help`), `.tel` (teleport by name, search, coords, jump; across maps) and `.time`. |
 | `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), the GPU time (`EXT_disjoint_timer_query_webgl2`) and the GPU memory count. |
 | `icons/` | The site icon: `source.png` (60 × 60, the original) and the sizes made from it (`favicon.ico` with 16 and 32, `favicon-16.png`, `favicon-32.png`), linked in `index.html` with `?v=` to bust caches. |
-| `minimap/` | The minimap: a small square in the upper right that follows the camera (north up or turned with it), `m` full screen, `Esc` back, `M` hides the small one. Tiles through the loader worker. `minimap_layers.js`: the one owner of what is drawn over it (the camera, and the layers in `layers/`: spawns, work, movement, orientation), the "Show" menu (choices in localStorage), hover, and clicks that go there (`camera/ground_teleport.js`). |
+| `minimap/` | The minimap: a small square in the upper right that follows the camera (north up or turned with it), `m` full screen, `Esc` back, `M` hides the small one. Tiles through the loader worker. `minimap_layers.js`: the one owner of what is drawn over it (the camera, and the layers in `layers/`: spawns, work, movement, orientation), the "Show" menu (choices in localStorage), the "Map" menu (`map_menu.js`: every map and instance, the camera goes there), hover, and clicks that go there (`camera/ground_teleport.js`). |
 
 Colour: the client lights and blends in its own (gamma) colour space and
 `lights.lit` is made for that, so three.js colour management is off and

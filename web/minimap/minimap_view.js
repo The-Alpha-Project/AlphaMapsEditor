@@ -7,7 +7,8 @@
 //          (the layers' "Map behaviour" choice): then the Leaflet map, a square as large as the corner's
 //          diagonal, is turned so the camera looks up.
 //   full   the whole page, opened at minimap.full_zoom centred on the
-//          camera, then free to pan and zoom; always north up.
+//          camera, then free to pan and zoom; always north up. Also on a map without minimap images (most
+//          instances), which has no small minimap: the layers on a dark ground.
 //
 // minimap.toggle_key (m) switches between small and full screen, Esc goes
 // back; minimap.hide_key (M, i.e. Shift+m) hides and shows the small one. The
@@ -22,6 +23,7 @@
 import { CRS, DomUtil, GridLayer, Map as LeafletMap } from 'leaflet';
 
 const MAX_ZOOM = 10;
+const IMAGELESS_ZOOM = 8;   // the full-screen map of a map without images opens this close (instances are small)
 
 export class MinimapView {
   // container: the element; index: catalog.minimap; tiles: MapData.minimapTiles ([row, col], native zoom).
@@ -38,7 +40,10 @@ export class MinimapView {
     this.camera = { x: 0, y: 0, facing: 0 };
     this.rotation = 0;     // radians the Leaflet map is turned (clockwise on screen); 0 = north up
     this.rotating = false;
-    this.container.hidden = tiles.length === 0;
+    // A map without minimap images (most instances): no small minimap, but the full-screen map opens, its layers
+    // (spawns, paths, the grid) on a dark ground.
+    this.hasImages = tiles.length > 0;
+    this.container.hidden = !this.hasImages;
     this.inner = document.createElement('div');
     this.inner.className = 'minimap-map';
     container.append(this.inner);
@@ -127,6 +132,13 @@ export class MinimapView {
     return [-(this.xMax - x) / this.scale, (this.xMax - y) / this.scale];
   }
 
+  // The full-screen map around these world points (a map without images, around its spawns).
+  fitPoints(points) {
+    if (points.length === 0) return;
+    this.map.fitBounds(points.map(({ x, y }) => this.toLatLng(x, y)), { padding: [80, 80], maxZoom: MAX_ZOOM,
+      animate: false });
+  }
+
   // The small minimap hidden by the user (minimap.hide_key); the full-screen map still opens.
   setHidden(hidden) {
     this.userHidden = hidden;
@@ -138,8 +150,9 @@ export class MinimapView {
   }
 
   setFull(full) {
-    if (full === this.full || this.container.hidden) return;
+    if (full === this.full) return;
     this.full = full;
+    this.container.hidden = !this.hasImages && !full;
     DomUtil.addClass(this.container, full ? 'minimap-full' : 'minimap-small');
     DomUtil.removeClass(this.container, full ? 'minimap-small' : 'minimap-full');
     if (full) {
@@ -153,8 +166,9 @@ export class MinimapView {
     }
     this.applySettings();
     if (full) {
-      this.map.setView(this.toLatLng(this.camera.x, this.camera.y), this.settings.value('minimap.full_zoom'),
-        { animate: false });
+      const zoom = this.settings.value('minimap.full_zoom');
+      this.map.setView(this.toLatLng(this.camera.x, this.camera.y),
+        this.hasImages ? zoom : Math.max(zoom, IMAGELESS_ZOOM), { animate: false });
     }
     this.updateVisibility();
     if (this.layers !== null) this.layers.modeChanged(this);

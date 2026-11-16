@@ -3,10 +3,11 @@
 // highest surface straight down (a WMO roof or floor, else the terrain: WmoPortals.floorAt from above).
 //
 //   const teleport = new GroundTeleport({ view, settings })
-//   teleport.go({x, y}) -> Promise   the camera there at once; its height follows the floor as it streams in
-//   teleport.goNear({x, y, z})       as the inspector's Go button: NEAR_YARDS before the point along the camera's
-//                                    facing, lifted, looking at it (a spawn picked on the minimap)
-//   teleport.tel({x, y, z, facing})  as .tel: camera.teleport_height above the point (a teleport location)
+//   teleport.go({x, y, map?}) -> Promise   the camera there at once; its height follows the floor as it streams in
+//   teleport.goNear({x, y, z, map?})       as the inspector's Go button: NEAR_YARDS before the point along the
+//                                          camera's facing, lifted, looking at it (a spawn picked on the minimap)
+//   teleport.tel({x, y, z, facing, map?})  as .tel: camera.teleport_height above the point (a teleport location)
+// map: another map's id (the full-screen map's Map menu); the current map when left out.
 //
 // The point is usually far away, so its ground is not loaded yet: the camera goes there at its current height
 // (or above the far terrain, when that is drawn there), then each frame it is put on the floor found, until the
@@ -33,12 +34,13 @@ export class GroundTeleport {
     this.tick = () => this.update();
   }
 
-  async go({ x, y }) {
+  async go({ x, y, map = this.view.map.id }) {
     const view = this.view;
     const camera = view.camera;
-    const floor = this.floorAt(x, y);
+    const here = view.map.ids.includes(map);
+    const floor = here ? this.floorAt(x, y) : null;
     const z = floor === null ? camera.world.z : floor + this.height();
-    await view.teleport({ map: view.map.id, x, y, z, facing: camera.facing });
+    await view.teleport({ map, x, y, z, facing: camera.facing });
     writeAddress(view.map.id, camera);
     const started = performance.now();
     const wasPending = this.pending !== null;
@@ -46,23 +48,23 @@ export class GroundTeleport {
     if (!wasPending) requestAnimationFrame(this.tick);
   }
 
-  async goNear({ x, y, z }) {
+  async goNear({ x, y, z, map = this.view.map.id }) {
     this.pending = null;
     const view = this.view;
     const camera = view.camera;
     const facing = camera.facing;
     const place = { x: x - Math.cos(facing) * NEAR_YARDS, y: y - Math.sin(facing) * NEAR_YARDS,
       z: z + 1 + NEAR_YARDS * NEAR_LIFT };
-    await view.teleport({ map: view.map.id, ...place, facing });
+    await view.teleport({ map, ...place, facing });
     camera.pitch = Math.atan2(z + 1 - place.z, NEAR_YARDS);
     camera.place();
     writeAddress(view.map.id, camera);
   }
 
-  async tel({ x, y, z, facing }) {
+  async tel({ x, y, z, facing, map = this.view.map.id }) {
     this.pending = null;
     const view = this.view;
-    await view.teleport({ map: view.map.id, x, y, z: z + this.height(), facing: facing ?? view.camera.facing });
+    await view.teleport({ map, x, y, z: z + this.height(), facing: facing ?? view.camera.facing });
     writeAddress(view.map.id, view.camera);
   }
 

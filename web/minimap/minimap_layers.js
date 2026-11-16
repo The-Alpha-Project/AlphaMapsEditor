@@ -28,6 +28,7 @@
 
 import { DomEvent } from 'leaflet';
 import { TILE_SIZE, tileOf } from '../renderer/coordinates.js';
+import { MapMenu } from './map_menu.js';
 
 const CHOICES_KEY = 'alphamapsedit.minimap.layers';
 const GROUPS = ['Spawns', 'Work', 'Movement', 'Orientation', 'Map behaviour'];
@@ -55,6 +56,7 @@ export class MinimapLayers {
     this.drawnRotation = null;
     this.failedLayers = new Set();
     this.layerMs = new Map();      // layer id -> ms of its last draw (the bench reads it)
+    this.mapMenu = new MapMenu(this);
     this.registerBehaviour();
   }
 
@@ -138,7 +140,7 @@ export class MinimapLayers {
   }
 
   modeChanged(view) {
-    if (this.menu && !view.full) this.closeMenu();
+    if (!view.full) this.closeMenu();
     this.pointer = null;
     this.showHover();
     this.redraw();
@@ -223,6 +225,11 @@ export class MinimapLayers {
   }
 
   // --- Shared data ---------------------------------------------------------------------------
+
+  // A fetched value kept for a map, e.g. the map menu's overview of the map it goes to.
+  keep(name, mapId, value) {
+    this.fetched.set(`${name}|${mapId}`, { state: 'loaded', value });
+  }
 
   data(name) {
     const mapId = this.world.map.id;
@@ -350,45 +357,61 @@ export class MinimapLayers {
 
   // --- The "Show" menu (full screen only) -----------------------------------------------------------
 
+  // Two dropdowns in the toolbar's style: "Map" (which map or instance, maps/map_menu.js) and "Show" (the layers).
+  // One open at a time; a press outside or Esc closes it (Esc then does not leave the full-screen map).
   buildBar() {
     const bar = document.createElement('div');
     bar.className = 'minimap-bar';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = 'Show ▾';
-    button.title = 'What the map shows';
-    button.setAttribute('aria-haspopup', 'true');
-    button.setAttribute('aria-expanded', 'false');
-    this.menu = document.createElement('div');
-    this.menu.className = 'minimap-menu';
-    this.menu.hidden = true;
-    this.menuButton = button;
-    button.addEventListener('click', () => this.setMenuOpen(this.menu.hidden));
+    this.dropdowns = [];
+    const dropdown = (label, title, build) => {
+      const holder = document.createElement('div');
+      holder.className = 'minimap-dropdown';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.title = title;
+      button.setAttribute('aria-haspopup', 'true');
+      button.setAttribute('aria-expanded', 'false');
+      const menu = document.createElement('div');
+      menu.className = 'minimap-menu';
+      menu.hidden = true;
+      const entry = { button, menu, build };
+      button.addEventListener('click', () => this.setMenuOpen(entry, menu.hidden));
+      holder.append(button, menu);
+      bar.append(holder);
+      this.dropdowns.push(entry);
+      return entry;
+    };
+    dropdown('Map ▾', 'Which map or instance', (menu) => this.mapMenu.build(menu));
+    this.showDropdown = dropdown('Show ▾', 'What the map shows', () => this.buildMenu());
+    this.menu = this.showDropdown.menu;
     this.onOutside = (event) => { if (this.menu && !bar.contains(event.target)) this.closeMenu(); };
     document.addEventListener('pointerdown', this.onOutside, true);
     this.onEscape = (event) => {
-      if (event.key === 'Escape' && this.menu && !this.menu.hidden) {
+      if (event.key === 'Escape' && this.dropdowns.some((one) => !one.menu.hidden)) {
         this.closeMenu();
         event.stopImmediatePropagation();
         event.preventDefault();
       }
     };
     window.addEventListener('keydown', this.onEscape, true);
-    bar.append(button, this.menu);
     DomEvent.disableClickPropagation(bar);
     DomEvent.disableScrollPropagation(bar);
     this.buildMenu();
     return bar;
   }
 
-  setMenuOpen(open) {
-    if (open) this.buildMenu();
-    this.menu.hidden = !open;
-    this.menuButton.setAttribute('aria-expanded', String(open));
+  setMenuOpen(entry, open) {
+    for (const other of this.dropdowns) {
+      const opening = other === entry && open;
+      if (opening) other.build(other.menu);
+      other.menu.hidden = !opening;
+      other.button.setAttribute('aria-expanded', String(opening));
+    }
   }
 
   closeMenu() {
-    if (this.menu) this.setMenuOpen(false);
+    if (this.dropdowns) this.setMenuOpen(null, false);
   }
 
   buildMenu() {
@@ -629,7 +652,7 @@ const SOURCES = {
 };
 
 // The overview's rows as points, bucketed by map tile (so a view walks only its own tiles), and by id.
-function indexOverview(body) {
+export function indexOverview(body) {
   const index = { creatures: new Map(), gameobjects: new Map(), byId: { creature: new Map(), gameobject: new Map() } };
   const add = (kind, rows, names) => {
     for (const [id, entry, x, y, z, ignored, quests, code] of rows) {

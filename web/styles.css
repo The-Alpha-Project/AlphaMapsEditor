@@ -90,12 +90,23 @@ body {
 .minimap-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 .minimap-layer-live { z-index: 2; }
 .minimap-bar { display: none; position: absolute; top: .5rem; left: .5rem; z-index: 4; }
-.minimap-full .minimap-bar { display: block; }
-.minimap-bar > button {
+.minimap-full .minimap-bar { display: flex; gap: .35rem; align-items: flex-start; }
+.minimap-dropdown { position: relative; }
+.minimap-dropdown > button {
   background: rgba(18, 21, 26, .8); color: var(--text); border: 1px solid var(--border);
   border-radius: 6px; padding: .3rem .75rem; font: inherit; cursor: pointer;
 }
-.minimap-bar > button[aria-expanded="true"] { background: var(--panel); }
+.minimap-dropdown > button[aria-expanded="true"] { background: var(--panel); }
+.minimap-menu-map {
+  display: flex; justify-content: space-between; gap: 1rem; width: 100%; padding: .12rem .3rem; margin: 0 -.3rem;
+  background: none; border: 0; border-radius: 3px; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.minimap-menu-map:hover:not(:disabled) { background: var(--panel); }
+.minimap-menu-map.current { color: #ffd23f; }
+.minimap-menu-map.current > span:first-child::before { content: "● "; font-size: .7em; }
+.minimap-menu-map:disabled { cursor: default; opacity: .6; }
+.minimap-menu-id { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.minimap-menu-note { margin-top: .4rem; color: var(--muted); }
 .minimap-menu {
   position: absolute; top: 100%; left: 0; margin-top: .3rem; min-width: 17rem;
   max-height: calc(100vh - 4rem); overflow: auto;
