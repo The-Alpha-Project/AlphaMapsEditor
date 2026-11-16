@@ -144,7 +144,7 @@ function keyHelp(settings) {
     '  Right-click (no drag) - inspect a game object (one panel each); Esc - close the focused panel',
     '  Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) / Ctrl+S - undo / redo / save',
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
-    `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map / hide minimap`,
+    `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map (right-click there: teleport) / hide minimap`,
     `  ${upper('render.stats_toggle_key')} - stats box`,
     `  ${upper('render.play_key')} - play / stop all motion (${key('render.play_mode')} mode)`,
     `  ${upper('render.paths_key')} - show / hide NPC paths, wander circles and formations`,

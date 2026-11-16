@@ -20,7 +20,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `renderer/texture_pool.js` | Textures as layers of texture-array pages (creating a texture costs 3-60 ms under ANGLE/Vulkan). |
 | `renderer/first_draw_budget.js` | How much new geometry may reach the GPU per frame. |
 | `renderer/gpu_uploader.js` | Draws every shader program variant once at start-up (new meshes are not pre-drawn: that stalled, see the file). |
-| `camera/` | The fly camera and its keys; `address.js`: the camera position in the page address (read at start, written after a teleport). |
+| `camera/` | The fly camera and its keys; `address.js`: the camera position in the page address (read at start, written after a teleport); `ground_teleport.js`: to an x, y on the floor there (the full-screen minimap's right-click). |
 | `lights/` | `lights.lit` evaluated at the camera and the time of day (the client's rules), and the sky dome. |
 | `terrain/` | Fine tile, WDL tile, the terrain shader and the shared texture array. |
 | `liquid/` | Liquid materials, and the camera's liquid (the under-water look; surfaces for walkers). |
@@ -42,7 +42,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `commands/` | The command box (Enter, lower left), the command owner (`.help`), `.tel` (teleport by name, search, coords, jump; across maps) and `.time`. |
 | `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), the GPU time (`EXT_disjoint_timer_query_webgl2`) and the GPU memory count. |
 | `icons/` | The site icon: `source.png` (60 × 60, the original) and the sizes made from it (`favicon.ico` with 16 and 32, `favicon-16.png`, `favicon-32.png`), linked in `index.html` with `?v=` to bust caches. |
-| `minimap/` | The minimap: a small square in the upper right that follows the camera, `m` full screen, `Esc` back, `M` hides the small one. Tiles through the loader worker. |
+| `minimap/` | The minimap: a small square in the upper right that follows the camera, `m` full screen, `Esc` back, `M` hides the small one; a right-click on the full-screen map teleports there (`camera/ground_teleport.js`). Tiles through the loader worker. |
 
 Colour: the client lights and blends in its own (gamma) colour space and
 `lights.lit` is made for that, so three.js colour management is off and

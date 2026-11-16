@@ -48,6 +48,7 @@ import { MapCatalog } from './map_catalog.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { isFirefox } from './browser.js';
 import { SceneUniforms } from './scene_uniforms.js';
+import { GroundTeleport } from '../camera/ground_teleport.js';
 
 ColorManagement.enabled = false;
 
@@ -84,6 +85,7 @@ export class WorldView {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
     this.mapListeners = [];
+    this.groundTeleport = new GroundTeleport({ view: this, settings });
     this.spawnDraft = null;   // (id, spawn) -> the game object spawn as the draft has it (edits/draft_view.js)
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
@@ -196,6 +198,7 @@ export class WorldView {
     const hidden = this.minimap === undefined ? false : this.minimap.userHidden;
     this.minimap = new MinimapView(this.elements.minimap, this.settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles, hidden,
+      onTeleport: (point) => this.groundTeleport.go(point).catch((error) => console.error('minimap teleport', error)),
     });
   }
 

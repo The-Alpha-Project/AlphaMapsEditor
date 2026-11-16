@@ -8,7 +8,8 @@
 //          camera, then free to pan and zoom; the arrow keeps following.
 //
 // minimap.toggle_key (m) switches between small and full screen, Esc goes
-// back; minimap.hide_key (M, i.e. Shift+m) hides and shows the small one. The
+// back; minimap.hide_key (M, i.e. Shift+m) hides and shows the small one. A right-click on the full-screen map
+// teleports the camera to that point (onTeleport({x, y}), camera/ground_teleport.js) and goes back. The
 // keys are compared case-sensitively, so m and M are different keys. Tiles are
 // fetched and decoded by the loader workers and drawn on canvases; only tiles
 // the minimap step wrote are requested.
@@ -24,7 +25,8 @@ const MAX_ZOOM = 10;
 export class MinimapView {
   // container: the element; index: catalog.minimap; tiles: MapData.minimapTiles ([row, col], native zoom).
   // hidden: the small minimap starts hidden (minimap.hide_key), e.g. carried over from the previous map.
-  constructor(container, settings, loader, { baseUrl, index, mapKey, tiles, hidden = false }) {
+  // onTeleport({x, y}): a right-click on the full-screen map, in world coordinates.
+  constructor(container, settings, loader, { baseUrl, index, mapKey, tiles, hidden = false, onTeleport = null }) {
     this.container = container;
     this.settings = settings;
     this.full = false;
@@ -54,6 +56,12 @@ export class MinimapView {
       keyboard: false,
     }).addTo(this.map);
     this.listenForKeys();
+    // Leaflet keeps the browser's menu away while it has a contextmenu listener; the small minimap ignores it.
+    this.map.on('contextmenu', (event) => {
+      if (!this.full || onTeleport === null) return;
+      onTeleport(this.toWorld(event.latlng));
+      this.setFull(false);
+    });
     this.applySettings();
     this.updateVisibility();
   }
@@ -95,6 +103,10 @@ export class MinimapView {
 
   toLatLng(x, y) {
     return [-(this.xMax - x) / this.scale, (this.xMax - y) / this.scale];
+  }
+
+  toWorld({ lat, lng }) {
+    return { x: this.xMax + lat * this.scale, y: this.xMax - lng * this.scale };
   }
 
   // The small minimap hidden by the user (minimap.hide_key); the full-screen map still opens.
