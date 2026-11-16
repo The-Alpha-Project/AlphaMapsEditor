@@ -22,13 +22,15 @@
 // Choices are kept per browser (localStorage CHOICES_KEY), never in the database.
 // Data the layers share is fetched once per map through the app's owners (frame.data): 'overview' (every spawn
 // as a point: GET /api/spawns/<map>/overview), 'locations' (GET /api/locations?map=), 'areas' (GET /api/areas?map=).
-// Clicks: a right-click on the full-screen map teleports there; with "Click moves the camera" a left click (not a
+// Clicks: a click on a quest mark lists the spawn's quests (minimap/quest_list.js); a right-click on the
+// full-screen map teleports there; with "Click moves the camera" a left click (not a
 // drag) does the same on both maps. On a point under the pointer: a spawn as the Go button (a few yards from it,
 // looking at it), a teleport location as .tel; elsewhere camera/ground_teleport.js (on the floor there).
 
 import { DomEvent } from 'leaflet';
 import { TILE_SIZE, tileOf } from '../renderer/coordinates.js';
 import { MapMenu } from './map_menu.js';
+import { QuestList } from './quest_list.js';
 
 const CHOICES_KEY = 'alphamapsedit.minimap.layers';
 const GROUPS = ['Spawns', 'Work', 'Movement', 'Orientation', 'Map behaviour'];
@@ -57,6 +59,7 @@ export class MinimapLayers {
     this.failedLayers = new Set();
     this.layerMs = new Map();      // layer id -> ms of its last draw (the bench reads it)
     this.mapMenu = new MapMenu(this);
+    this.questList = new QuestList(this);
     this.registerBehaviour();
   }
 
@@ -126,6 +129,7 @@ export class MinimapLayers {
 
   detach(view) {
     if (this.view !== view) return;
+    this.questList.close();
     view.map.off('move zoom resize viewreset', this.onViewMove);
     for (const [type, listener] of this.listeners) view.container.removeEventListener(type, listener);
     for (const element of [this.staticCanvas, this.liveCanvas, this.coordinates, this.bar]) element.remove();
@@ -140,6 +144,7 @@ export class MinimapLayers {
   }
 
   modeChanged(view) {
+    this.questList.close();
     if (!view.full) this.closeMenu();
     this.pointer = null;
     this.showHover();
@@ -309,7 +314,11 @@ export class MinimapLayers {
     const clicks = this.view.full ? 'Right-click' : null;
     const left = this.option('behaviour.click') === true ? 'Click' : null;
     const how = [left, clicks].filter(Boolean).join(' or ');
-    if (how && near[0].item.go) rows.push(note(`${how}: go to the first`));
+    if (near[0].item.quests) {
+      rows.push(note(`Click: its quests${clicks ? ' · Right-click: go there' : ''}`));
+    } else if (how && near[0].item.go) {
+      rows.push(note(`${how}: go to the first`));
+    }
     this.tooltip.replaceChildren(...rows);
     this.tooltip.hidden = false;
     const x = this.pointerClient.x + 14;
@@ -326,6 +335,12 @@ export class MinimapLayers {
     if (pressed === null || pressed === undefined || event.button !== 0 || pressed.button !== 0) return;
     if (this.bar.contains(event.target)) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PX) return;   // a drag
+    this.pointer = this.local(event);
+    const first = this.near()[0];
+    if (first !== undefined && first.item.quests) {   // a quest mark: its quests, not a teleport
+      this.questList.show(first.item, event.clientX, event.clientY);
+      return;
+    }
     if (this.option('behaviour.click') !== true) return;
     this.go(this.local(event));
   }
@@ -338,9 +353,15 @@ export class MinimapLayers {
   }
 
   // To the point under the pointer when there is one, else onto the floor at the pointer; the full map closes.
-  go(at) {
-    this.pointer = at;
-    const near = this.near().find((one) => one.item.go);
+  // item: a hover item to go to (the quest list's "Go there"); else what lies under `at`.
+  go(at, item = null) {
+    let near;
+    if (item !== null) {
+      near = { item };
+    } else {
+      this.pointer = at;
+      near = this.near().find((one) => one.item.go);
+    }
     const view = this.view;
     const world = this.world;
     let going;

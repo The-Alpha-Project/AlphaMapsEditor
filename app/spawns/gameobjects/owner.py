@@ -5,6 +5,7 @@
     owner = GameObjectSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[GameObjectSpawn]
     owner.overview(map_id) -> list[MapPoint]   every spawn of the map as a point (the full-screen minimap)
+    owner.quests(entry) -> (starts, ends)       the QuestLinks of a template (the minimap's quest list)
     owner.new_detail(entry, map_id, temp_id) -> GameObjectDetail | None
         a spawn not saved yet: its template and quests, the spawn columns at NEW_SPAWN_DEFAULTS (the page's
         draft holds the rest; step 4.5a)
@@ -39,7 +40,7 @@ from app.database.pool import ConnectionPool
 from app.database.queries import Row, Transaction, fetch_all, fetch_one, quote_identifier
 from app.edits.sql import sql_literal, table_name, update_statements
 from app.settings.owner import SettingsOwner
-from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
+from app.spawns.creatures.owner import WORLD_DATABASE_SETTING, QuestLink
 from app.spawns.gameobjects.rows import (
     REQUIRED_COLUMNS,
     ROW_COLUMNS,
@@ -109,13 +110,6 @@ UNION ALL
 SELECT 'entry' AS kind, pool_entry, chance, description, flags
 FROM {db}.pool_gameobject_template WHERE id = %s
 """
-
-
-@dataclass(frozen=True)
-class QuestLink:
-    quest: int
-    title: str | None  # None when quest_template has no such quest
-    ignored: bool
 
 
 @dataclass(frozen=True)
@@ -302,6 +296,20 @@ class GameObjectSpawns:
                 )
             )
         return points
+
+    def quests(self, entry: int) -> tuple[tuple[QuestLink, ...], tuple[QuestLink, ...]]:
+        """The quests a template starts and ends, read only."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        found = [
+            tuple(
+                _quest(row)
+                for row in fetch_all(
+                    self._pool, _QUESTS_SQL.format(db=database, table=quote_identifier(table)), (entry,)
+                )
+            )
+            for table in ("gameobject_quest_starter", "gameobject_quest_finisher")
+        ]
+        return found[0], found[1]
 
     def detail(self, spawn_id: int) -> GameObjectDetail | None:
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))

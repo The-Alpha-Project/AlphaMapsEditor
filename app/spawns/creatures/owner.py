@@ -5,6 +5,7 @@
     owner = CreatureSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[CreatureSpawn]
     owner.overview(map_id) -> list[MapPoint]   every spawn of the map as a point (the full-screen minimap)
+    owner.quests(entry) -> (starts, ends)       the quests a template starts and ends (QuestLink), read only
 
 Queried per map (the table's only index) and filtered on x/y without an
 index (decided in step 2, measured at about 24 ms per tile over the network).
@@ -72,6 +73,21 @@ WHERE s.map = %s
 ORDER BY s.spawn_id
 """
 
+_QUESTS_SQL = """
+SELECT r.quest, q.Title AS title, q.ignored AS quest_ignored
+FROM {db}.{table} AS r
+LEFT JOIN {db}.quest_template AS q ON q.entry = r.quest
+WHERE r.entry = %s
+ORDER BY r.quest
+"""
+
+
+@dataclass(frozen=True)
+class QuestLink:
+    quest: int
+    title: str | None  # None when quest_template has no such quest
+    ignored: bool
+
 
 @dataclass(frozen=True)
 class CreatureSpawn:
@@ -109,6 +125,21 @@ class CreatureSpawns:
             (map_id, bounds.x_min, bounds.x_max, bounds.y_min, bounds.y_max),
         )
         return [_spawn(row) for row in rows]
+
+    def quests(self, entry: int) -> tuple[tuple[QuestLink, ...], tuple[QuestLink, ...]]:
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        found = [
+            tuple(
+                QuestLink(
+                    quest=int(row["quest"]),
+                    title=None if row["title"] is None else str(row["title"]),
+                    ignored=bool(row["quest_ignored"]),
+                )
+                for row in fetch_all(self._pool, _QUESTS_SQL.format(db=database, table=table), (entry,))
+            )
+            for table in ("creature_quest_starter", "creature_quest_finisher")
+        ]
+        return found[0], found[1]
 
     def overview(self, map_id: int) -> list[MapPoint]:
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))

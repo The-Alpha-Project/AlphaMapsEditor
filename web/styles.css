@@ -130,6 +130,28 @@ body {
   background: rgba(18, 21, 26, .94); border: 1px solid var(--border); border-radius: 4px; font-size: 12px;
 }
 .minimap-tooltip-detail { color: var(--muted); }
+/* A spawn's quests, from a click on its quest mark (minimap/quest_list.js). */
+.minimap-quests {
+  position: fixed; z-index: 21; width: 22rem; max-height: 60vh; overflow: auto; padding: .4rem .7rem .6rem;
+  background: rgba(18, 21, 26, .97); border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .5);
+}
+.minimap-quests header { display: flex; align-items: center; gap: .4rem; }
+.minimap-quests header strong { flex: 1; }
+.minimap-quests header button {
+  background: none; border: 0; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.minimap-quests-ids { color: var(--muted); font-size: 12px; }
+.minimap-quests-row { display: flex; gap: .5rem; padding: .05rem 0; }
+.minimap-quests-row.ignored { color: var(--muted); }
+.minimap-quests-id { min-width: 3rem; color: #ffd200; font-variant-numeric: tabular-nums; }
+.minimap-quests-row.ignored .minimap-quests-id { color: var(--muted); }
+.minimap-quests-note { margin-left: auto; font-size: 11px; }
+.minimap-quests-none { color: var(--muted); }
+.minimap-quests-go {
+  margin-top: .5rem; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: 4px; padding: .15rem .6rem; font: inherit; cursor: pointer;
+}
 .minimap-coordinates {
   position: absolute; left: .5rem; bottom: .5rem; z-index: 4; padding: .15rem .45rem; pointer-events: none;
   background: rgba(0, 0, 0, .6); border-radius: 3px; font: 12px ui-monospace, monospace; white-space: pre;

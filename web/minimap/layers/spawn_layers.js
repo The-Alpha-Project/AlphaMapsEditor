@@ -7,7 +7,8 @@
 //   Colour NPCs by reaction        hostile / neutral / friendly; off: one colour
 //   Colour game objects by group   chests (herbs and ore too), doors, quest objects, other (types.py map_group)
 //   Quest givers and enders        ! at a spawn that starts a quest, ? at one that ends one (both: !?): NPCs and
-//                                  game objects, on their own, whether their dots are shown or not
+//                                  game objects, on their own, whether their dots are shown or not; a click
+//                                  on a mark lists the quests the spawn starts and ends
 //   Ignored spawns, dimmed         spawns alpha-core ignores, at 40 %; off: not drawn
 // Hover: name, kind, entry and spawn id; a click goes to the spawn as the Go button does.
 
@@ -121,7 +122,8 @@ function drawQuestMarks(frame) {
   for (const [kind, layer] of [['creatures', 'spawns.creatures'], ['gameobjects', 'spawns.gameobjects']]) {
     const colorOf = colouring(frame, kind);
     const dots = frame.option(layer) === true;
-    const hover = (point) => describe(point, colorOf(point));
+    // The mark: a click on it lists the spawn's quests (minimap_layers.js showQuests).
+    const hover = (point) => ({ ...describe(point, colorOf(point)), quests: point });
     for (const point of visiblePoints(frame, kind)) {
       if (point.quests === 0) continue;
       const mark = (point.quests & 1 ? '!' : '') + (point.quests & 2 ? '?' : '');

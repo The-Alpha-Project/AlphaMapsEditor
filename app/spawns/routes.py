@@ -42,6 +42,9 @@ GET /api/spawns/<map>/overview     (the full-screen minimap's overlay, read only
     quest not ignored (the *_quest_starter / *_quest_finisher tables); reaction 0 hostile, 1 neutral,
     2 friendly, -1 unknown (app/factions/owner.py); group 0 chest, 1 door, 2 quest, 3 other (map_group)
 
+GET /api/quest-links/<creature|gameobject>/<entry>   (the minimap's quest list, read only)
+    {"kind", "entry", "starts": [{quest, title | null, ignored}], "ends": [...]}   through the spawn owner
+
 GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no such spawn)
     {"id", "entry", "map", "position", "orientation",
      "rotation": {"stored": [spawn_rotation0..3], "sent": [x, y, z, w]},
@@ -86,8 +89,8 @@ from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, W
 from app.references.owner import KINDS, ReferenceOwner
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
-from app.spawns.creatures.owner import CreatureSpawn
-from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn, QuestLink
+from app.spawns.creatures.owner import CreatureSpawn, QuestLink
+from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn
 from app.spawns.gameobjects.types import (
     TYPE_NAMES,
     data_fields,
@@ -129,13 +132,8 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         count = services.gameobject_templates.spawn_count(found.entry)
         return jsonify(gameobject_detail_document(found, services.lookups, services.references, count)), 200
 
-    def overview(map_id: int) -> tuple[Response, int]:
-        creatures = services.creatures.overview(map_id)
-        gameobjects = services.gameobjects.overview(map_id)
-        return jsonify(overview_document(map_id, creatures, gameobjects, services.factions.reactions())), 200
-
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
-    blueprint.add_url_rule("/api/spawns/<int:map_id>/overview", view_func=overview, methods=["GET"])
+    _add_minimap_routes(blueprint, services)
 
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
     _add_editor_routes(blueprint, services)
@@ -144,6 +142,28 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
     )
     return blueprint
+
+
+def _add_minimap_routes(blueprint: Blueprint, services: SpawnServices) -> None:
+    """The minimap's read-only routes: a map's spawns as points, an entry's quests."""
+
+    def overview(map_id: int) -> tuple[Response, int]:
+        creatures = services.creatures.overview(map_id)
+        gameobjects = services.gameobjects.overview(map_id)
+        return jsonify(overview_document(map_id, creatures, gameobjects, services.factions.reactions())), 200
+
+    blueprint.add_url_rule("/api/spawns/<int:map_id>/overview", view_func=overview, methods=["GET"])
+
+    def quest_links(kind: str, entry: int) -> tuple[Response, int]:
+        if kind == "creature":
+            starts, ends = services.creatures.quests(entry)
+        elif kind == "gameobject":
+            starts, ends = services.gameobjects.quests(entry)
+        else:
+            return jsonify({"error": "kind must be creature or gameobject"}), 400
+        return jsonify({"kind": kind, "entry": entry, "starts": _quests(starts), "ends": _quests(ends)}), 200
+
+    blueprint.add_url_rule("/api/quest-links/<kind>/<int:entry>", view_func=quest_links, methods=["GET"])
 
 
 def gameobject_detail_document(
