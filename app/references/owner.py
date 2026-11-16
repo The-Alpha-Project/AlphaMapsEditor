@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 from app.database.pool import ConnectionPool
 from app.database.queries import fetch_all, quote_identifier
+from app.search.matching import like_condition, like_patterns, words_match
 from app.settings.owner import SettingsOwner
 
 WORLD_SETTING = "alpha_core.world_database"
@@ -79,22 +80,22 @@ class ReferenceOwner:
             return [Reference(id, label) for id, label in found.items()]
         if kind == "lock":
             locks = self._locks(None)
-            hits = [Reference(id, label) for id, label in locks.items() if _matches(label, words)]
+            hits = [Reference(id, label) for id, label in locks.items() if words_match(label, words)]
             return hits[:limit]
         if kind == "loot":
             return self._loot_search(words, limit)
         if kind == "faction":
-            sql, params = self._faction_sql("WHERE " + _like("fa.Name_enUS", words), limit, words)
+            sql, params = self._faction_sql("WHERE " + like_condition("fa.Name_enUS", words), limit, words)
         else:
             setting, table, id_column, name_column, extra = _NAMED[kind]
-            condition = _like(name_column, words) + (f" AND {extra}" if extra else "")
+            condition = like_condition(name_column, words) + (f" AND {extra}" if extra else "")
             sql = (
                 f"SELECT {id_column} AS id, MIN({name_column}) AS name FROM {self._db(setting)}.{table} "
                 f"WHERE {condition} GROUP BY {id_column} "
                 f"ORDER BY CHAR_LENGTH(MIN({name_column})), {id_column} "
                 "LIMIT %s"
             )
-            params = (*_patterns(words), limit)
+            params = (*like_patterns(words), limit)
         return [
             Reference(int(row["id"]), _short(kind, row["name"])) for row in fetch_all(self._pool, sql, params)
         ]
@@ -130,7 +131,7 @@ class ReferenceOwner:
             f"SELECT f.ID AS id, COALESCE(fa.Name_enUS, '') AS name FROM {dbc}.FactionTemplate AS f "
             f"LEFT JOIN {dbc}.Faction AS fa ON fa.ID = f.Faction {where} ORDER BY f.ID LIMIT %s"
         )
-        return sql, (*(ids or []), *_patterns(words), limit)
+        return sql, (*(ids or []), *like_patterns(words), limit)
 
     # Lock.dbc has no names: one is made from its slots.
     def _locks(self, ids: list[int] | None) -> dict[int, str]:
@@ -200,28 +201,12 @@ class ReferenceOwner:
         rows = fetch_all(
             self._pool,
             f"SELECT DISTINCT l.entry AS id FROM {world}.gameobject_loot_template AS l "
-            f"JOIN {world}.item_template AS i ON i.entry = l.item WHERE {_like('i.name', words)} "
+            f"JOIN {world}.item_template AS i ON i.entry = l.item WHERE {like_condition('i.name', words)} "
             "ORDER BY l.entry LIMIT %s",
-            (*_patterns(words), limit),
+            (*like_patterns(words), limit),
         )
         labels = self._loot_labels([int(row["id"]) for row in rows])
         return [Reference(id, label) for id, label in labels.items()]
-
-
-def _patterns(words: list[str]) -> list[str]:
-    return [
-        f"%{w.replace(chr(92), chr(92) * 2).replace('%', chr(92) + '%').replace('_', chr(92) + '_')}%"
-        for w in words
-    ]
-
-
-def _like(column: str, words: list[str]) -> str:
-    return " AND ".join(f"{column} LIKE %s" for _ in words)
-
-
-def _matches(label: str, words: list[str]) -> bool:
-    lower = label.lower()
-    return all(word.lower() in lower for word in words)
 
 
 def _short(kind: str, name: object) -> str:

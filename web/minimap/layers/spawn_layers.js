@@ -21,6 +21,7 @@ const NO_REACTION = '#b0b0b0';
 const GROUPS = [['Chest', '#d9a441'], ['Door', '#b48cff'], ['Quest object', '#ff7ad9'], ['Object', GO_COLOR]];
 const QUEST_COLOR = '#ffd200';
 const DIMMED = 0.4;
+const OTHERS = 0.25;   // the non-matches while a search is active and "show others dimmed" is on
 
 export function registerSpawnLayers(layers) {
   layers.register({ id: 'spawns.gameobjects', group: 'Spawns', label: 'Game objects', initial: false,
@@ -40,7 +41,7 @@ export function registerSpawnLayers(layers) {
   layers.register({ id: 'spawns.ignored', group: 'Spawns', label: 'Ignored spawns, dimmed', initial: false });
 }
 
-function describe(point, color) {
+export function describe(point, color) {
   const parts = [];
   if (point.kind === 'creature') {
     if (point.subname) parts.push(`<${point.subname}>`);
@@ -58,7 +59,7 @@ function describe(point, color) {
 }
 
 // point -> its colour, under the options of this draw.
-function colouring(frame, kind) {
+export function colouring(frame, kind) {
   if (kind === 'creatures') {
     if (frame.option('spawns.reaction') !== true) return () => NPC_COLOR;
     return (point) => (point.code >= 0 ? REACTIONS[point.code][1] : NO_REACTION);
@@ -82,7 +83,14 @@ export function visiblePoints(frame, kind) {
 }
 
 function drawDots(frame, kind) {
-  const points = visiblePoints(frame, kind);
+  // While a search is active its matches are drawn by the search layer (minimap/map_search.js); the others only
+  // when "show others dimmed" is on.
+  const search = frame.owner.search;
+  const searching = search && search.active !== null;
+  if (searching && !search.showOthers) return;
+  const type = kind === 'creatures' ? 'npc' : 'go';
+  const points = searching ? visiblePoints(frame, kind).filter((point) => !search.matches(type, point.id))
+    : visiblePoints(frame, kind);
   const size = Math.min(Math.max(2.5 + frame.pixelsPerYard * 1.2, frame.small ? 3.5 : 3), 7);
   const colorOf = colouring(frame, kind);
   const hover = (point) => describe(point, colorOf(point));
@@ -100,7 +108,7 @@ function drawDots(frame, kind) {
   context.lineWidth = 1;   // a dark rim, so a dot reads on any tile
   context.strokeStyle = 'rgba(0, 0, 0, .7)';
   for (const [index, byColor] of paths.entries()) {
-    context.globalAlpha = index === 1 ? DIMMED : 1;
+    context.globalAlpha = (index === 1 ? DIMMED : 1) * (searching ? OTHERS : 1);
     for (const [color, path] of byColor) {
       context.stroke(path);
       context.fillStyle = color;
@@ -124,7 +132,10 @@ function drawQuestMarks(frame) {
     const dots = frame.option(layer) === true;
     // The mark: a click on it lists the spawn's quests (minimap_layers.js showQuests).
     const hover = (point) => ({ ...describe(point, colorOf(point)), quests: point });
+    const search = frame.owner.search;
+    const type = kind === 'creatures' ? 'npc' : 'go';
     for (const point of visiblePoints(frame, kind)) {
+      if (search && search.active !== null && !search.matches(type, point.id)) continue;   // searching: matches only
       if (point.quests === 0) continue;
       const mark = (point.quests & 1 ? '!' : '') + (point.quests & 2 ? '?' : '');
       const [sx, sy] = frame.toScreen(point.x, point.y);

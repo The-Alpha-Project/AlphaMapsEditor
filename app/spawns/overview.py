@@ -37,6 +37,7 @@ class MapPoint:
     quests: int = 0
     faction: int | None = None  # an NPC's template faction (FactionTemplate id)
     group: str | None = None  # a game object's group (app/spawns/gameobjects/types.py map_group)
+    map_id: int = -1
 
 
 def quest_entries(pool: ConnectionPool, db: str, starter: str, finisher: str) -> tuple[set[int], set[int]]:

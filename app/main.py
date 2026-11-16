@@ -20,6 +20,7 @@ from app.edits.routes import build_edits_blueprint
 from app.events.routes import build_events_blueprint
 from app.locations.routes import build_locations_blueprint
 from app.references.routes import build_references_blueprint
+from app.search.routes import build_search_blueprint
 from app.settings.routes import build_settings_blueprint
 from app.spawns.routes import build_spawns_blueprint
 from app.status.routes import build_status_blueprint
@@ -47,6 +48,7 @@ def register_routes(flask_app: Flask, services: Services) -> None:
     flask_app.register_blueprint(build_spawns_blueprint(services.spawns))
     flask_app.register_blueprint(build_locations_blueprint(services.locations))
     flask_app.register_blueprint(build_areas_blueprint(services.areas))
+    flask_app.register_blueprint(build_search_blueprint(services.search))
     flask_app.register_blueprint(build_edits_blueprint(services.edits))
     flask_app.register_blueprint(build_references_blueprint(services.spawns.references))
     flask_app.register_error_handler(pymysql.MySQLError, database_unavailable)

@@ -19,6 +19,7 @@ Read `main.py` top-down: `create_app()` → `load_config()` → `bootstrap()` �
 | `references/` | `ReferenceOwner`: names for the numbers the editor shows and its lazy searches (quests, spells, factions, displays, traps; made-up names for locks, loot templates, events and page texts), `GET /api/references/<kind>`. Read only. |
 | `locations/` | `LocationOwner`: alpha-core's worldports for `.tel` (exact, prefix, fuzzy) and `.tel search`, `GET /api/locations/find` and `/search`, and a map's locations for the minimap, `GET /api/locations?map=`. Read only. |
 | `areas/` | `AreaOwner`: AreaTable's names placed where the terrain cache's chunks name them, for the minimap, `GET /api/areas?map=`. Read only. |
+| `search/` | `SearchOwner`: the one search of the world's objects, `GET /api/search` (`owner.py`); the query language (`query.py`) and the name matching every search uses (`matching.py`: .tel tiers, word searches, guarded regexes). Read only. |
 | `factions/` | `FactionOwner`: FactionTemplate and ChrRaces, an NPC's reaction (hostile, neutral, friendly) by alpha-core's check against every playable race. Read only. |
 | `lookups/` | `LookupOwner`, the one owner of display lookups: display id → model, textures, geosets, worn items and attachment points, and emote id → animation (from the extractor's lookup files). |
 | `cache/` | `CacheWarmer`: optional warming of the OS page cache with `cache/` at start (`cache.warm_on_start`). |

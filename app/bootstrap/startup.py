@@ -30,6 +30,7 @@ from app.factions.owner import FactionOwner
 from app.locations.owner import LocationOwner
 from app.lookups.owner import LookupOwner
 from app.references.owner import ReferenceOwner
+from app.search.owner import SearchOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
 from app.spawns.creatures.equipment import CreatureEquipment
@@ -58,6 +59,7 @@ class Services:
     spawns: SpawnServices
     locations: LocationOwner
     areas: AreaOwner
+    search: SearchOwner
     edits: EditService
 
 
@@ -90,6 +92,7 @@ def bootstrap(config: AppConfig) -> Services:
     )
     locations = LocationOwner(alpha_pool, settings)
     areas = AreaOwner(alpha_pool, settings, config.cache_dir)
+    search = SearchOwner(alpha_pool, settings, spawns.creatures, gameobjects, locations)
     # Saving edits (step 4.3): the one way in for writing alpha-core's data, with the change log in our
     # database on the same server, on its own pool (one transaction per save).
     edits_pool = ConnectionPool(config.database, database=None, max_size=2)
@@ -127,5 +130,6 @@ def bootstrap(config: AppConfig) -> Services:
         spawns=spawns,
         locations=locations,
         areas=areas,
+        search=search,
         edits=edits,
     )

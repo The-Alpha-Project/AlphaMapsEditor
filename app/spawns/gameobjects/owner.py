@@ -4,7 +4,7 @@
 
     owner = GameObjectSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[GameObjectSpawn]
-    owner.overview(map_id) -> list[MapPoint]   every spawn of the map as a point (the full-screen minimap)
+    owner.overview(map_id) -> list[MapPoint]   every spawn of the map (None: of every map) as a point
     owner.quests(entry) -> (starts, ends)       the QuestLinks of a template (the minimap's quest list)
     owner.new_detail(entry, map_id, temp_id) -> GameObjectDetail | None
         a spawn not saved yet: its template and quests, the spawn columns at NEW_SPAWN_DEFAULTS (the page's
@@ -71,11 +71,11 @@ ORDER BY s.spawn_id
 """
 
 _OVERVIEW_SQL = """
-SELECT s.spawn_id, s.spawn_positionX, s.spawn_positionY, s.spawn_positionZ, s.ignored,
+SELECT s.spawn_id, s.spawn_map, s.spawn_positionX, s.spawn_positionY, s.spawn_positionZ, s.ignored,
        t.entry, t.type, t.name, t.data1, t.data8
 FROM {db}.spawns_gameobjects AS s
 LEFT JOIN {db}.gameobject_template AS t ON t.entry = s.spawn_entry
-WHERE s.spawn_map = %s
+{where}
 ORDER BY s.spawn_id
 """
 
@@ -265,10 +265,11 @@ class GameObjectSpawns:
         )
         return [_spawn(row) for row in rows]
 
-    def overview(self, map_id: int) -> list[MapPoint]:
-        """Every spawn of the map as a point (the full-screen minimap), read only."""
+    def overview(self, map_id: int | None) -> list[MapPoint]:
+        """Every spawn of a map as a point (the minimap), or of every map with None (the search)."""
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
-        rows = fetch_all(self._pool, _OVERVIEW_SQL.format(db=database), (map_id,))
+        where, params = ("WHERE s.spawn_map = %s", (map_id,)) if map_id is not None else ("", ())
+        rows = fetch_all(self._pool, _OVERVIEW_SQL.format(db=database, where=where), params)
         starts, ends = quest_entries(
             self._pool, database, "gameobject_quest_starter", "gameobject_quest_finisher"
         )
@@ -293,6 +294,7 @@ class GameObjectSpawns:
                     ignored=bool(row["ignored"]),
                     quests=quests,
                     group=group,
+                    map_id=int(row["spawn_map"]),
                 )
             )
         return points

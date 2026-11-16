@@ -130,6 +130,28 @@ body {
   background: rgba(18, 21, 26, .94); border: 1px solid var(--border); border-radius: 4px; font-size: 12px;
 }
 .minimap-tooltip-detail { color: var(--muted); }
+/* The search (minimap/map_search.js): the results at the left. */
+.search-results {
+  position: fixed; left: .5rem; top: 3.3rem; z-index: 6; width: 21rem; max-height: calc(100vh - 22rem);
+  overflow: auto; scrollbar-color: #3a4350 transparent; scrollbar-width: thin; padding: .4rem .7rem .6rem; background: rgba(18, 21, 26, .95); border: 1px solid var(--border);
+  border-radius: 6px; font-size: 13px;
+}
+.search-results header { display: flex; align-items: baseline; gap: .5rem; }
+.search-results-query { flex: 1; overflow: hidden; color: #ffd479; text-overflow: ellipsis; white-space: nowrap; }
+.search-results header button {
+  background: none; border: 0; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.search-results-others { display: flex; align-items: center; gap: .35rem; margin-top: .2rem; color: var(--muted); }
+.search-results-row {
+  display: grid; grid-template-columns: 1fr auto auto; gap: .6rem; width: 100%; padding: .08rem .3rem;
+  margin: 0 -.3rem; background: none; border: 0; border-radius: 3px; color: var(--text); font: inherit;
+  text-align: left; cursor: pointer;
+}
+.search-results-row:hover { background: var(--panel); }
+.search-results-ids { color: var(--muted); font-variant-numeric: tabular-nums; }
+.search-results-map { color: #9bc4ff; font-size: 12px; }
+.search-results-more { color: var(--muted); padding-left: .3rem; }
+
 /* A spawn's quests, from a click on its quest mark (minimap/quest_list.js). */
 .minimap-quests {
   position: fixed; z-index: 21; width: 22rem; max-height: 60vh; overflow: auto; padding: .4rem .7rem .6rem;
@@ -213,7 +235,7 @@ tr.invalid input { border-color: var(--error); }
   position: fixed;
   left: .5rem;
   bottom: .5rem;
-  z-index: 3;
+  z-index: 7;   /* over the full-screen map too: it is also the map's search */
   width: min(36rem, calc(100vw - 1rem));
   display: flex;
   flex-direction: column;
@@ -239,6 +261,9 @@ tr.invalid input { border-color: var(--error); }
 .command-echo { color: var(--muted); }
 .command-welcome { color: #ffd479; }
 .command-error { color: #ff8a80; }
+.command-caret { margin: 0; color: #ff8a80; font: inherit; white-space: pre; }
+.command-link { color: #9bc4ff; cursor: pointer; pointer-events: auto; }
+.command-link:hover { text-decoration: underline; }
 .command-input {
   width: 100%;
   padding: .3rem .6rem;

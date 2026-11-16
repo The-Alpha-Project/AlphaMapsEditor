@@ -267,8 +267,13 @@ export class MinimapLayers {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
+  // The map's own buttons and menus, whose clicks are not the map's.
+  ownControl(target) {
+    return this.bar.contains(target);
+  }
+
   onPointerMove(event) {
-    if (this.bar.contains(event.target)) return;
+    if (this.ownControl(event.target)) return;
     this.pointer = this.local(event);
     this.pointerClient = { x: event.clientX, y: event.clientY };
     this.showHover();
@@ -338,7 +343,7 @@ export class MinimapLayers {
     const pressed = this.pressed;
     this.pressed = null;
     if (pressed === null || pressed === undefined || event.button !== 0 || pressed.button !== 0) return;
-    if (this.bar.contains(event.target)) return;
+    if (this.ownControl(event.target)) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PX) return;   // a drag
     this.pointer = this.local(event);
     const first = this.near()[0];
@@ -351,7 +356,7 @@ export class MinimapLayers {
   }
 
   onContextMenu(event) {
-    if (this.bar.contains(event.target)) return;
+    if (this.ownControl(event.target)) return;
     event.preventDefault();
     if (!this.view.full) return;
     this.go(this.local(event));
@@ -402,7 +407,8 @@ export class MinimapLayers {
       menu.className = 'minimap-menu';
       menu.hidden = true;
       const entry = { button, menu, build };
-      button.addEventListener('click', () => this.setMenuOpen(entry, menu.hidden));
+      // Blurred after the click: a focused button would keep Enter from opening the command box (the search).
+      button.addEventListener('click', () => { this.setMenuOpen(entry, menu.hidden); button.blur(); });
       holder.append(button, menu);
       bar.append(holder);
       this.dropdowns.push(entry);

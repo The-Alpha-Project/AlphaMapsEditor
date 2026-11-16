@@ -26,17 +26,16 @@ return first. The table is read at most every CACHE_SECONDS: it is small, and
 the fuzzy tier needs all names anyway.
 """
 
-import difflib
 import threading
 import time
 from dataclasses import dataclass
 
 from app.database.pool import ConnectionPool
 from app.database.queries import fetch_all, quote_identifier
+from app.search.matching import tiers
 from app.settings.owner import SettingsOwner
 
 WORLD_DATABASE_SETTING = "alpha_core.world_database"
-FUZZY_CUTOFF = 0.7  # PyPandariaEmu's (and its legacy find_teleport's) cutoff
 CACHE_SECONDS = 30.0
 
 
@@ -100,18 +99,7 @@ class LocationOwner:
 
 
 def find_location(locations: list[Location], name: str) -> LocationMatch | None:
-    """PyPandariaEmu's three tiers over `locations` (alphabetical, as all() returns them)."""
-    wanted = name.strip().casefold()
-    if not wanted:
-        return None
-    for location in locations:
-        if location.name.casefold() == wanted:
-            return LocationMatch(location, "exact")
-    for location in locations:
-        if location.name.casefold().startswith(wanted):
-            return LocationMatch(location, "prefix")
-    by_name: dict[str, Location] = {}
-    for location in locations:
-        by_name.setdefault(location.name.casefold(), location)
-    close = difflib.get_close_matches(wanted, list(by_name), n=1, cutoff=FUZZY_CUTOFF)
-    return LocationMatch(by_name[close[0]], "fuzzy") if close else None
+    """PyPandariaEmu's three tiers over `locations` (alphabetical, as all() returns them): the first match of
+    the first tier that matches (app/search/matching.py tiers)."""
+    tier, found = tiers(locations, lambda location: location.name, name)
+    return LocationMatch(found[0], tier) if found else None

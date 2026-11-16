@@ -1,5 +1,5 @@
-// The command box in the lower left corner: Enter opens it, Enter sends the
-// line to the Commands owner (and closes the box, as a game chat does), Esc
+// The command box in the lower left corner, on the 3D view and over the full-screen map alike: Enter opens it,
+// Enter sends the line to the Commands owner (a line without a dot is a search: search/search_commands.js) (and closes the box, as a game chat does), Esc
 // closes it. While open, the input has the focus, so every other key handler
 // ignores the keys (they all skip events typed into an input). Up and down
 // walk the history of sent lines. Output lines show above the box for
@@ -26,7 +26,7 @@ export class CommandBox {
     this.input.spellcheck = false;
     this.input.autocomplete = 'off';
     this.input.setAttribute('aria-label', 'Command (Enter sends, Esc closes)');
-    this.input.placeholder = '.help';
+    this.input.placeholder = '.help — or type to search (? for the syntax)';
     this.box = element('div', 'command-box');
     this.box.append(this.output, this.input);
     this.input.hidden = true;
@@ -44,7 +44,10 @@ export class CommandBox {
   onWindowKey(event) {
     if (this.isOpen || event.key !== 'Enter' || event.ctrlKey || event.altKey || event.metaKey) return;
     const tag = event.target && event.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // A focused button takes Enter itself, except the map's and the search list's (they only show things).
+    if (tag === 'BUTTON' && !event.target.closest('.minimap, .search-results, .minimap-quests')) return;
+    if (event.defaultPrevented) return;
     event.preventDefault();
     this.open();
   }
@@ -93,8 +96,9 @@ export class CommandBox {
   show(lines) {
     const seconds = this.settings.value('ui.command_output_seconds');
     for (const line of lines) {
-      const row = element('div', `command-line command-${line.kind}`);
+      const row = element(line.kind === 'caret' ? 'pre' : 'div', `command-line command-${line.kind}`);
       row.textContent = line.text;
+      if (line.action) row.addEventListener('click', () => line.action());
       this.output.append(row);
       setTimeout(() => row.remove(), seconds * 1000);
     }

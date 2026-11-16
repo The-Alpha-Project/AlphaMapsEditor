@@ -28,6 +28,10 @@ import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
 import { Toolbar } from './toolbar/toolbar.js';
 import { registerBuildingMaps } from './minimap/layers/building_maps.js';
+import { MapSearch } from './minimap/map_search.js';
+import { SearchState } from './search/search_state.js';
+import { registerSearchCommands } from './search/search_commands.js';
+import { SearchIn3D } from './search/search_3d.js';
 import { registerTopDownPrototype } from './minimap/layers/topdown_prototype.js';
 import { registerMovementLayers } from './minimap/layers/movement_layers.js';
 import { registerPlaceLayers } from './minimap/layers/place_layers.js';
@@ -120,6 +124,9 @@ async function startWorld(settings, { changes, toolbar }) {
     // The minimap's layers (minimap/minimap_layers.js): each kind registers itself, in menu order.
     registerBuildingMaps(view.minimapLayers);
     window.alphaMapsTopDown = registerTopDownPrototype(view.minimapLayers);   // prototype, off by default
+    // The one active search, shared by the map and the 3D view (search/search_state.js); typed in the command box.
+    const search = new SearchState({ world: view });
+    window.alphaMapsSearch = search;
     registerSpawnLayers(view.minimapLayers);
     registerWorkLayers(view.minimapLayers, { inspector, changes, settings });
     registerMovementLayers(view.minimapLayers);
@@ -128,7 +135,10 @@ async function startWorld(settings, { changes, toolbar }) {
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });
     commands.addHelp(() => keyHelp(settings));
+    registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);
+    new MapSearch({ layers: view.minimapLayers, search, box: output.box });
+    window.alphaMapsSearch3d = new SearchIn3D({ view, search, settings, layers: view.minimapLayers });
   } catch (error) {
     message.textContent = `The 3D view could not start: ${error.message || error}`;
     message.hidden = false;
@@ -158,6 +168,7 @@ function keyHelp(settings) {
     '  Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) / Ctrl+S - undo / redo / save',
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map (right-click there: teleport) / hide minimap`,
+    '  Enter, then a line without a dot - search the world (? shows the syntax; .find too)',
     `  ${upper('render.stats_toggle_key')} - stats box`,
     `  ${upper('render.play_key')} - play / stop all motion (${key('render.play_mode')} mode)`,
     `  ${upper('render.paths_key')} - show / hide NPC paths, wander circles and formations`,

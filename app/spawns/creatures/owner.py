@@ -4,7 +4,7 @@
 
     owner = CreatureSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[CreatureSpawn]
-    owner.overview(map_id) -> list[MapPoint]   every spawn of the map as a point (the full-screen minimap)
+    owner.overview(map_id) -> list[MapPoint]   every spawn of the map (None: of every map) as a point
     owner.quests(entry) -> (starts, ends)       the quests a template starts and ends (QuestLink), read only
 
 Queried per map (the table's only index) and filtered on x/y without an
@@ -62,14 +62,15 @@ ORDER BY s.spawn_id
 """
 
 _OVERVIEW_SQL = """
-SELECT s.spawn_id, s.position_x, s.position_y, s.position_z, s.ignored, t.entry, t.name, t.subname, t.faction
+SELECT s.spawn_id, s.map, s.position_x, s.position_y, s.position_z, s.ignored, t.entry, t.name, t.subname,
+       t.faction
 FROM {db}.spawns_creatures AS s
 LEFT JOIN {db}.creature_template AS t ON t.entry = CASE
     WHEN s.spawn_entry1 <> 0 THEN s.spawn_entry1
     WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2
     WHEN s.spawn_entry3 <> 0 THEN s.spawn_entry3
     ELSE s.spawn_entry4 END
-WHERE s.map = %s
+{where}
 ORDER BY s.spawn_id
 """
 
@@ -141,9 +142,11 @@ class CreatureSpawns:
         ]
         return found[0], found[1]
 
-    def overview(self, map_id: int) -> list[MapPoint]:
+    def overview(self, map_id: int | None) -> list[MapPoint]:
+        """Every spawn of a map as a point (the minimap), or of every map with None (the search)."""
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
-        rows = fetch_all(self._pool, _OVERVIEW_SQL.format(db=database), (map_id,))
+        where, params = ("WHERE s.map = %s", (map_id,)) if map_id is not None else ("", ())
+        rows = fetch_all(self._pool, _OVERVIEW_SQL.format(db=database, where=where), params)
         starts, ends = quest_entries(
             self._pool, database, "creature_quest_starter", "creature_quest_finisher"
         )
@@ -162,6 +165,7 @@ class CreatureSpawns:
                     ignored=bool(row["ignored"]),
                     quests=quest_bits(entry, starts, ends),
                     faction=None if row["faction"] is None else int(row["faction"]),
+                    map_id=int(row["map"]),
                 )
             )
         return points

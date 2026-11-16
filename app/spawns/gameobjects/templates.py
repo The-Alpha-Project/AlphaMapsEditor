@@ -18,6 +18,7 @@ from typing import Any
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, Transaction, fetch_all, fetch_one, quote_identifier
 from app.edits.sql import update_statements
+from app.search.matching import escape_like
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
 
@@ -82,7 +83,7 @@ class GameObjectTemplates:
             if found is not None:
                 hits.append(found)
         conditions = " AND ".join("name LIKE %s" for _ in words)
-        patterns = [f"%{_escape_like(word)}%" for word in words]
+        patterns = [f"%{escape_like(word)}%" for word in words]
         rows = fetch_all(
             self._pool,
             f"SELECT {_COLUMNS} FROM {self._database()}.gameobject_template WHERE {conditions} "
@@ -180,7 +181,3 @@ def _hit(row: Row) -> TemplateHit:
         display_id=int(row["displayId"]),
         size=float(row["size"]),
     )
-
-
-def _escape_like(word: str) -> str:
-    return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

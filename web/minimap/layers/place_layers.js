@@ -53,8 +53,13 @@ function drawLocations(frame) {
   const locations = frame.data('locations');
   if (locations === null) return;
   const context = frame.context;
+  const search = frame.owner.search;
+  const searching = search && search.active !== null;
+  if (searching && !search.showOthers) return;   // the matches are the search layer's
+  context.globalAlpha = searching ? 0.25 : 1;
   for (const place of locations) {
     if (!frame.inView(place.x, place.y)) continue;
+    if (searching && search.matches('tel', place.entry)) continue;
     const [sx, sy] = frame.toScreen(place.x, place.y);
     context.beginPath();
     context.arc(sx, sy, 3.5, 0, Math.PI * 2);
