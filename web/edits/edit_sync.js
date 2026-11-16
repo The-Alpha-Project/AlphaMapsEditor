@@ -29,7 +29,7 @@ export class EditSync {
     this.client = `page-${Math.random().toString(36).slice(2, 10)}`;
     this.seen = seen;            // the newest batch handled; the first SSE event only sets it
     this.handled = new Set();
-    changes.saver = (pending) => saveChanges(pending, this.client);
+    changes.saver = (pending) => saveChanges(foldRows(pending), this.client);
   }
 
   async save() {
@@ -37,6 +37,14 @@ export class EditSync {
     if (question !== null && !this.confirm(question)) return { cancelled: true };
     const result = await this.changes.save();
     if (result.saved !== undefined) {
+      // New spawns: shown under their real ids at once, and an open panel follows (the reload brings the rest).
+      for (const [temp, columns] of Object.entries(result.saved.rows.gameobject || {})) {
+        const row = columns[ROW];
+        if (Number(temp) < 0 && row && typeof row === 'object') {
+          this.draft.adopt(Number(temp), row);
+          this.inspector.rekey(Number(temp), row.spawn_id);
+        }
+      }
       this.draft.hold(result.saved.rows);
       this.onSaved(result.saved);
       await this.reload(result.saved.affected);
@@ -117,4 +125,34 @@ export class EditSync {
     for (const entry of entries) this.draft.releaseEntry(entry);
     this.inspector.reload([...keys], entries);
   }
+}
+
+// What the server takes (app/edits/service.py): a new spawn (a negative key) as one change of its existence,
+// false -> {column: value} with every column it has; a deleted one as its existence alone, true -> false. Columns
+// of a new spawn no longer to be added, and other columns of a spawn to be deleted, are left out.
+const ROW = '__exists';
+
+export function foldRows(pending) {
+  const rows = new Map();   // 'owner|key' -> {exists, columns}
+  const out = [];
+  for (const field of pending) {
+    if (field.owner !== 'gameobject') { out.push(field); continue; }
+    const id = `${field.owner}|${field.key}`;
+    if (!rows.has(id)) rows.set(id, { owner: field.owner, key: field.key, exists: undefined, columns: [] });
+    const row = rows.get(id);
+    if (field.field === ROW) row.exists = field;
+    else row.columns.push(field);
+  }
+  for (const row of rows.values()) {
+    if (row.key < 0) {
+      if (row.exists === undefined || row.exists.value !== true) continue;
+      out.push({ owner: row.owner, key: row.key, field: ROW, loaded: false,
+        value: Object.fromEntries(row.columns.map((field) => [field.field, field.value])) });
+    } else if (row.exists !== undefined && row.exists.value === false) {
+      out.push({ owner: row.owner, key: row.key, field: ROW, loaded: true, value: false });
+    } else {
+      out.push(...row.columns);
+    }
+  }
+  return out;
 }

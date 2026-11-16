@@ -21,6 +21,12 @@
 // an outline shows whenever its object is on the current map and shown (found again a few times a second).
 // Go: from the camera's side when the object is on this map and near, else in front of it by its orientation;
 // on another map the map switches as .tel does; the page address follows.
+// Adding, copying, deleting (step 4.5a): a panel can show a spawn not saved yet (a negative key: its detail from
+// GET /api/gameobject-templates/<entry>/new-spawn, the draft holds its columns); Copy (the panel's action or
+// Ctrl+D on the focused panel) starts the placement with the spawn's draft columns; Delete (the action or the
+// Delete key) asks first, naming what refers to the spawn (GET /api/gameobjects/<id>/references), and offers
+// "Ignore instead" (alpha-core's soft delete); a reference in a MyISAM table leaves only that. After a save a
+// new spawn's panel moves to its real id (rekey). The tools come with setTools({ placement, dialogs }).
 // Editing (step 4.3): a panel's editable rows (inspector/go_sections.js) go through editorFor, which turns them
 // into change set steps; the panel shows the draft's values. An orientation edit also turns the stored rotation
 // (spawn_rotation0..3) by the same angle around the up axis when it is set; when its z and w are 0, alpha-core
@@ -41,12 +47,18 @@ const GO_SIZE_FACTOR = 2.2;
 const GO_NEAR_YARDS = 300;      // within this the camera keeps its side of the object
 const GO_LIFT = 0.35;           // the camera this much of the distance above the object's centre
 const OWNER = 'gameobject';
+const COPIED = ['spawn_entry', 'spawn_orientation', 'spawn_rotation0', 'spawn_rotation1', 'spawn_rotation2',
+  'spawn_rotation3', 'spawn_spawntimemin', 'spawn_spawntimemax', 'spawn_animprogress', 'spawn_state', 'spawn_flags',
+  'spawn_visibility_mod', 'ignored'];
 const TURN = 2 * Math.PI;
 
 export class GoInspector {
   constructor({ view, panels, settings, changes = null, templates = new Map(), entryCounts = new Map() }) {
     Object.assign(this, { view, panels, settings, changes, templates, entryCounts });
     this.labels = new Map();   // 'kind|id' -> name, from the reference searches
+    this.placement = null;
+    this.dialogs = null;
+    window.addEventListener('keydown', (event) => this.onKey(event));
     if (changes !== null) changes.onChange(() => this.showAll());
     this.picker = new GoPicker();
     this.open = new Map();     // spawn id -> {id, key, map, detail, outline, hovered}
@@ -96,9 +108,21 @@ export class GoInspector {
     return panel;
   }
 
+  setTools({ placement, dialogs }) {
+    Object.assign(this, { placement, dialogs });
+  }
+
+  // A new spawn (negative id) has no row yet: its template's detail, the draft holds its columns.
+  detailUrl(id) {
+    if (id >= 0) return `/api/gameobjects/${id}`;
+    const entry = this.draftValue({ id }, 'spawn_entry', 0);
+    const map = this.draftValue({ id }, 'spawn_map', this.view.map.id);
+    return `/api/gameobject-templates/${entry}/new-spawn?map=${map}&id=${id}`;
+  }
+
   load(item, panel, spawn) {
     const id = item.id;
-    return fetch(`/api/gameobjects/${id}`)
+    return fetch(this.detailUrl(id))
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
@@ -130,6 +154,8 @@ export class GoInspector {
         button.title = String(error.message || error);
       }),
       edit: this.changes === null ? null : this.editorFor(item),
+      onCopy: this.placement === null ? null : () => this.copySpawn(item.id),
+      onDelete: this.dialogs === null ? null : () => this.deleteSpawn(item.id),
     }));
     panel.body.scrollTop = scroll;
   }
@@ -211,6 +237,73 @@ export class GoInspector {
 
   clear() {
     for (const id of [...this.open.keys()]) this.panels.close(panelId(id));
+  }
+
+  // After a save: a new spawn's panel under its real id.
+  rekey(temp, real) {
+    if (!this.open.has(temp)) return;
+    this.panels.close(panelId(temp));
+    this.openPanel(real);
+  }
+
+  onKey(event) {
+    if (this.changes === null || event.altKey) return;
+    const tag = event.target && event.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (document.querySelector('.dialog-backdrop') !== null) return;
+    const id = this.selected === null ? null : this.selected.id;
+    if (id === null) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
+      event.preventDefault();   // not the browser's bookmark
+      this.copySpawn(id);
+    } else if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      this.deleteSpawn(id);
+    }
+  }
+
+  // Copy: the placement with this spawn's columns as the draft has them (but its map and place).
+  async copySpawn(id) {
+    const item = this.open.get(id);
+    if (item === undefined || item.detail === null || this.placement === null) return;
+    const edit = this.editorFor(item);
+    const value = (column) => edit.field(OWNER, id, column, baseColumns(item.detail)[column]).value;
+    const entry = value('spawn_entry');
+    let hit = this.templates.get(entry);
+    if (hit === undefined) hit = (await searchTemplates(String(entry))).find((found) => found.entry === entry);
+    if (hit === undefined) return;
+    const columns = {};
+    for (const column of COPIED) columns[column] = value(column);
+    this.placement.start({ hit, columns, name: `copy of ${hit.name}` });
+  }
+
+  // Delete: asked first; references in MyISAM tables refuse it ("Ignore instead" stays).
+  async deleteSpawn(id) {
+    const item = this.open.get(id);
+    if (item === undefined || item.detail === null || this.dialogs === null) return;
+    const name = item.detail.template === null ? 'game object' : item.detail.template.name;
+    const references = id < 0 ? [] : await (await fetch(`/api/gameobjects/${id}/references`)).json();
+    const blocking = references.filter((ref) => ref.blocks);
+    const items = references.map((ref) => `${ref.table} (${ref.engine}) ${ref.row}: ${ref.why}`);
+    const ignore = { label: 'Ignore instead', value: 'ignore', kind: 'primary' };
+    const cancel = { label: 'Cancel', value: 'cancel' };
+    const answer = await this.dialogs.ask(blocking.length > 0 ? {
+      title: `${name} ${id} cannot be deleted`,
+      message: 'A MyISAM table refers to it; those tables cannot take part in the save\'s transaction, and the reference '
+        + 'would point at nothing. Ignore it instead (alpha-core\'s soft delete: the server does not spawn it).',
+      items, buttons: [ignore, cancel],
+    } : {
+      title: `Delete ${name} ${id}?`,
+      message: (id < 0 ? 'It is not saved yet: it leaves the draft.' : 'It is removed from the world database when you '
+        + 'save; Undo brings it back before that.') + (references.length > 0 ? '\nThese keep referring to its id:' : ''),
+      items, buttons: [{ label: 'Delete', value: 'delete', kind: 'danger' }, ...(id < 0 ? [] : [ignore]), cancel],
+    });
+    if (answer === 'delete') {
+      this.changes.edit([{ owner: OWNER, key: id, field: '__exists', from: true, to: false }], `delete ${name} ${id}`);
+      this.panels.close(panelId(id));
+    } else if (answer === 'ignore') {
+      this.editorFor(item).set(OWNER, id, { ignored: 1 }, 'ignore');
+    }
   }
 
   closed(id) {

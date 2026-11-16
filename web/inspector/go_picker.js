@@ -39,7 +39,7 @@ export class GoPicker {
     const invisibles = view.settings.value('render.show_invisible_objects') === true;
     let best = null;
     for (const entry of spawns.entries.values()) {
-      if (entry.type !== 'gameobject' || !spawns.showsType('gameobject', entry.ignored)) continue;
+      if (entry.type !== 'gameobject' || entry.preview || !spawns.showsType('gameobject', entry.ignored)) continue;
       const hit = entry.building ? this.hitBuilding(view, entry)
         : entry.instance !== null && entry.instance.drawn && !entry.instance.hidden ? this.hitModel(spawns, entry)
           : this.hitMarker(spawns, entry, effects, invisibles);

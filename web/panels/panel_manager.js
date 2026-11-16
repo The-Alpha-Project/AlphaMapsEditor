@@ -17,6 +17,8 @@
 //   panel.show(sections)  panel.showMessage(text, kind, sections?)  panel.setTitle(text)
 //   panel.setCollapsed(collapsed), panel.focus(), panel.close()
 //   panels.get(id), panels.close(id), panels.focused (id or null), panels.applySettings()
+//   panels.onEscape(handler)   handler(event) -> true when it took the Esc: asked first, newest first (placement
+//                              mode and dialogs, step 4.5a), before anything inside a panel
 //
 // Esc works in layers: inside a value being edited it closes an open result list first, then cancels the edit
 // (panels/panel_sections.js); an edit open in the focused panel while the keyboard is elsewhere is cancelled
@@ -33,6 +35,7 @@ export class PanelManager {
     Object.assign(this, { settings, dock, minimap });
     this.panels = new Map();   // id -> Panel, in the order opened
     this.focused = null;
+    this.escapes = [];
     dock.classList.add('panel-dock');
     this.applySettings();
     // The minimap changes size (minimap.size_px) and is hidden, shown or made full-screen by style and class.
@@ -121,8 +124,16 @@ export class PanelManager {
     if (panel.handlers.onClose !== null) panel.handlers.onClose();
   }
 
+  onEscape(handler) {
+    this.escapes.push(handler);
+  }
+
   onKey(event) {
-    if (event.key !== 'Escape' || this.focused === null) return;
+    if (event.key !== 'Escape') return;
+    for (const handler of [...this.escapes].reverse()) {
+      if (handler(event)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    }
+    if (this.focused === null) return;
     const tag = event.target && event.target.tagName;
     if (event.target && event.target.closest && event.target.closest('.inline-editor')) return;   // its own Esc
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

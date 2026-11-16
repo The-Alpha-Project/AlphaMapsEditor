@@ -105,3 +105,24 @@ test('the draft and its stacks survive a snapshot and a restore (a page reload)'
   again.redo();
   assert.deepEqual(again.valueOf('gameobject', 26242, 'spawn_state'), { value: 2 });
 });
+
+test('a new row has a temporary key, counts once, and leaves the count when undone', () => {
+  const changes = new ChangeSet();
+  const key = changes.newKey();
+  assert.equal(key, -1);
+  changes.edit([
+    { owner: 'gameobject', key, field: '__exists', from: false, to: true },
+    { owner: 'gameobject', key, field: 'spawn_entry', from: null, to: 3658 },
+    { owner: 'gameobject', key, field: 'spawn_positionX', from: null, to: -9462 },
+  ], 'add');
+  assert.equal(changes.count, 1);
+  assert.equal(changes.newKey(), -2);
+  changes.edit([{ owner: 'gameobject', key: 26242, field: '__exists', from: true, to: false }], 'delete');
+  assert.equal(changes.count, 2);
+  changes.edit([{ owner: 'gameobject', key, field: '__exists', from: true, to: false }], 'delete the new one');
+  assert.equal(changes.count, 1);   // the new row is no longer added; its columns do not count
+  changes.undo();
+  changes.undo();
+  changes.undo();
+  assert.equal(changes.count, 0);
+});

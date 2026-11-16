@@ -51,6 +51,13 @@ GET /api/gameobject-templates?search=<text>&limit=<n>   (the lazy search of a sp
     [{entry, name, type, type_name, display, size, display_doc: {model, wmo, effect_only, invisible}}]
     by entry (a number) or by the words of the name; display_doc is as in the tile document.
 
+GET /api/gameobject-templates/<entry>/new-spawn?map=<map>&id=<temporary id>
+    the detail document of a spawn not saved yet (step 4.5a): the template and its quests, the spawn
+    columns at their defaults (owner.py NEW_SPAWN_DEFAULTS), "new": true; the page's draft holds the rest
+GET /api/gameobjects/<spawn id>/references
+    [{table, engine, row, why, blocks}]: what names this spawn by its id (rows.py); blocks: a MyISAM table,
+    so a delete is refused
+
 GET /api/gameobject-displays/<display id>
     a display as the tile document has it (a template's display in the draft)
 
@@ -115,37 +122,9 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
 
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
 
-    def templates() -> tuple[Response, int]:
-        text = request.args.get("search", "")
-        try:
-            limit = int(request.args.get("limit", "20"))
-        except ValueError:
-            return jsonify({"error": "limit is a number"}), 400
-        hits = services.gameobject_templates.search(text, limit)
-        return jsonify(
-            [
-                {
-                    "entry": hit.entry,
-                    "name": hit.name,
-                    "type": hit.type,
-                    "type_name": type_name(hit.type),
-                    "display": hit.display_id,
-                    "size": hit.size,
-                    "display_doc": _gameobject_display(
-                        hit.display_id, services.lookups.gameobject_display(hit.display_id)
-                    ),
-                }
-                for hit in hits
-            ]
-        ), 200
-
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
+    _add_editor_routes(blueprint, services)
 
-    def display(display_id: int) -> tuple[Response, int]:
-        return jsonify(_gameobject_display(display_id, services.lookups.gameobject_display(display_id))), 200
-
-    blueprint.add_url_rule("/api/gameobject-templates", view_func=templates, methods=["GET"])
-    blueprint.add_url_rule("/api/gameobject-displays/<int:display_id>", view_func=display, methods=["GET"])
     blueprint.add_url_rule(
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
     )
@@ -252,6 +231,75 @@ def _template_document(
 
 def _quests(links: tuple[QuestLink, ...]) -> list[dict[str, Any]]:
     return [{"quest": q.quest, "title": q.title, "ignored": q.ignored} for q in links]
+
+
+def _add_editor_routes(blueprint: Blueprint, services: SpawnServices) -> None:
+    """The editor's game object routes: template search, a new spawn's detail, references, displays."""
+
+    def templates() -> tuple[Response, int]:
+        text = request.args.get("search", "")
+        try:
+            limit = int(request.args.get("limit", "20"))
+        except ValueError:
+            return jsonify({"error": "limit is a number"}), 400
+        hits = services.gameobject_templates.search(text, limit)
+        return jsonify(
+            [
+                {
+                    "entry": hit.entry,
+                    "name": hit.name,
+                    "type": hit.type,
+                    "type_name": type_name(hit.type),
+                    "display": hit.display_id,
+                    "size": hit.size,
+                    "display_doc": _gameobject_display(
+                        hit.display_id, services.lookups.gameobject_display(hit.display_id)
+                    ),
+                }
+                for hit in hits
+            ]
+        ), 200
+
+    def display(display_id: int) -> tuple[Response, int]:
+        return jsonify(_gameobject_display(display_id, services.lookups.gameobject_display(display_id))), 200
+
+    def new_spawn(entry: int) -> tuple[Response, int]:
+        try:
+            map_id = int(request.args.get("map", "0"))
+            temp_id = int(request.args.get("id", "-1"))
+        except ValueError:
+            return jsonify({"error": "map and id are numbers"}), 400
+        found = services.gameobjects.new_detail(entry, map_id, temp_id)
+        if found is None:
+            return jsonify({"error": f"no gameobject_template {entry}"}), 404
+        count = services.gameobject_templates.spawn_count(entry)
+        document = gameobject_detail_document(found, services.lookups, services.references, count)
+        document["new"] = True
+        return jsonify(document), 200
+
+    def references(spawn_id: int) -> tuple[Response, int]:
+        found = services.gameobjects.references(spawn_id)
+        return jsonify(
+            [
+                {
+                    "table": r.table,
+                    "engine": r.engine,
+                    "row": r.row,
+                    "why": r.why,
+                    "blocks": r.engine.lower() != "innodb",
+                }
+                for r in found
+            ]
+        ), 200
+
+    blueprint.add_url_rule("/api/gameobject-templates", view_func=templates, methods=["GET"])
+    blueprint.add_url_rule(
+        "/api/gameobject-templates/<int:entry>/new-spawn", view_func=new_spawn, methods=["GET"]
+    )
+    blueprint.add_url_rule(
+        "/api/gameobjects/<int:spawn_id>/references", view_func=references, methods=["GET"]
+    )
+    blueprint.add_url_rule("/api/gameobject-displays/<int:display_id>", view_func=display, methods=["GET"])
 
 
 def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> dict[str, Any]:

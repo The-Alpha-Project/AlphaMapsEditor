@@ -14,6 +14,8 @@
 //                                       conflict check at Save)
 //   changes.valueOf(owner, key, field) -> {value} | undefined   the draft's value of a pending field
 //   changes.isPending(owner, key, field)
+//   changes.newKey() -> a temporary key (negative) for a row not saved yet (a new spawn, step 4.5a); a new row is
+//   its '__exists' field false -> true and every column from null; it counts as one change
 //   changes.undoLabel, changes.redoLabel    what the next undo or redo does, or null
 //   changes.onChange(listener)          after every change of the draft, the stacks or the conflicts
 //   changes.save() -> Promise<result>   all pending fields at once; saved fields leave the draft and both stacks
@@ -28,6 +30,7 @@
 // Plain data only (no DOM, no three.js), so it is tested in Node (tests/web/change_set.test.mjs).
 
 const MAX_UNDO = 500;   // undo steps kept; older ones are dropped (their changes stay in the draft)
+const ROW = '__exists';   // a row's existence (app/edits/service.py ROW_FIELD)
 
 export class ChangeSet {
   constructor({ saver = null, storage = null } = {}) {
@@ -42,8 +45,21 @@ export class ChangeSet {
     this.saving = false;
   }
 
+  // Pending fields; a new row (a negative key) counts once, and only while it is to be added.
   get count() {
-    return this.fields.size;
+    let count = 0;
+    const rows = new Set();
+    for (const field of this.fields.values()) {
+      if (field.key >= 0) count += 1;
+      else if (field.field === ROW && field.value === true) rows.add(`${field.owner}|${field.key}`);
+    }
+    return count + rows.size;
+  }
+
+  newKey() {
+    let low = 0;
+    for (const id of this.loaded.keys()) low = Math.min(low, Number(id.split('|')[1]));
+    return low - 1;
   }
 
   get canUndo() {

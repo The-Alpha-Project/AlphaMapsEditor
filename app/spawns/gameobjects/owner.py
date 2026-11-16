@@ -4,6 +4,11 @@
 
     owner = GameObjectSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[GameObjectSpawn]
+    owner.new_detail(entry, map_id, temp_id) -> GameObjectDetail | None
+        a spawn not saved yet: its template and quests, the spawn columns at NEW_SPAWN_DEFAULTS (the page's
+        draft holds the rest; step 4.5a)
+    owner.references(spawn_id) -> [Reference]
+        what names the spawn by its id (rows.py), for the delete dialog
     owner.detail(spawn_id) -> GameObjectDetail | None
         every column of the spawn and its template, the quests it starts and ends and its pools (GO inspector)
 
@@ -11,6 +16,9 @@ Editing (step 4.3; through app/edits/service.py only, inside its transaction; th
     EDIT_OWNER "gameobject", key the spawn id; edit_value(column, value) -> the value as stored, or raises
     EditRefused (EDITABLE_COLUMNS only); lock_row (SELECT ... FOR UPDATE); check_row (rules across columns
     and tables); update_row; affects (the spawn and its tiles, before and after); patch_statements.
+    Adding and deleting (step 4.5a, app/spawns/gameobjects/rows.py): the pseudo-column ROW_FIELD, False -> a
+    row {column: value} for a new spawn (its key a temporary negative id; the database gives the real one),
+    True -> False to delete one (refused while a MyISAM table refers to it: references_to).
 
 Queried per map and filtered on x/y without an index, like the creatures.
 
@@ -28,9 +36,20 @@ from typing import Any
 
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, Transaction, fetch_all, fetch_one, quote_identifier
-from app.edits.sql import update_statements
+from app.edits.sql import sql_literal, table_name, update_statements
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
+from app.spawns.gameobjects.rows import (
+    REQUIRED_COLUMNS,
+    ROW_COLUMNS,
+    ROW_FIELD,
+    Reader,
+    Reference,
+    delete_row,
+    full_row,
+    insert_row,
+    references_to,
+)
 from app.spawns.tiles import tile_bounds
 from libs.wdt.geometry import tile_of
 
@@ -150,6 +169,24 @@ class GameObjectSpawn:
     stored_rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # spawn_rotation0..3 as stored
 
 
+# A new spawn's columns before it is placed: the most common values of alpha-core's spawns (2026-11-16:
+# respawn 300 s for 9 198 of 23 839 spawns not ignored, anim progress 100, state 1 Ready, flags 0,
+# visibility 0).
+NEW_SPAWN_DEFAULTS: dict[str, Any] = {
+    "spawn_spawntimemin": 300,
+    "spawn_spawntimemax": 300,
+    "spawn_animprogress": 100,
+    "spawn_state": 1,
+    "spawn_flags": 0,
+    "spawn_visibility_mod": 0.0,
+    "ignored": 0,
+    "spawn_rotation0": 0.0,
+    "spawn_rotation1": 0.0,
+    "spawn_rotation2": 0.0,
+    "spawn_rotation3": 0.0,
+}
+
+
 class EditRefused(ValueError):
     """An edit the owner does not accept: unknown field, wrong type or out of range."""
 
@@ -237,6 +274,46 @@ class GameObjectSpawns:
         pools = fetch_all(self._pool, _POOLS_SQL.format(db=database), (spawn_id, entry))
         return _detail(row, quests["gameobject_quest_starter"], quests["gameobject_quest_finisher"], pools)
 
+    def new_detail(self, entry: int, map_id: int, temp_id: int) -> GameObjectDetail | None:
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        template = fetch_one(
+            self._pool,
+            f"SELECT entry, type, displayId, name, faction, flags, size, data0, data1, data2, data3, data4, "
+            f"data5, data6, data7, data8, data9, mingold, maxgold, script_name "
+            f"FROM {database}.gameobject_template "
+            "WHERE entry = %s",
+            (entry,),
+        )
+        if template is None:
+            return None
+        row: Row = {
+            **template,
+            **NEW_SPAWN_DEFAULTS,
+            "spawn_id": temp_id,
+            "spawn_entry": entry,
+            "spawn_map": map_id,
+            "spawn_positionX": 0.0,
+            "spawn_positionY": 0.0,
+            "spawn_positionZ": 0.0,
+            "spawn_orientation": 0.0,
+        }
+        quests = {
+            table: fetch_all(
+                self._pool, _QUESTS_SQL.format(db=database, table=quote_identifier(table)), (entry,)
+            )
+            for table in ("gameobject_quest_starter", "gameobject_quest_finisher")
+        }
+        return _detail(row, quests["gameobject_quest_starter"], quests["gameobject_quest_finisher"], [])
+
+    def references(self, spawn_id: int) -> list[Reference]:
+        pool = self._pool
+
+        class _PoolReader:
+            def fetch_all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Row]:
+                return fetch_all(pool, sql, params)
+
+        return self.references_to(_PoolReader(), spawn_id)
+
     # --- Editing --------------------------------------------------------------------------
 
     def edit_tables(self) -> list[tuple[str, str]]:
@@ -245,8 +322,10 @@ class GameObjectSpawns:
     def log_table(self, column: str) -> tuple[str, str]:
         return self.edit_tables()[0]
 
-    def edit_value(self, column: str, value: object) -> int | float | None:
+    def edit_value(self, column: str, value: object) -> int | float | bool | dict[str, Any] | None:
         """The value as it is stored, for the draft's and the database's values alike."""
+        if column == ROW_FIELD:
+            return self._row_value(value)
         if column not in EDITABLE_COLUMNS:
             raise EditRefused(f"{column} cannot be edited here")
         if column == "spawn_visibility_mod":  # nullable; alpha-core does not read it
@@ -274,7 +353,39 @@ class GameObjectSpawns:
             raise EditRefused(f"{column}: {rule}")
         return number
 
+    def _row_value(self, value: object) -> bool | dict[str, Any]:
+        """A row's existence: False, True, or the row itself with every column checked."""
+        if isinstance(value, bool):
+            return value
+        if not isinstance(value, dict):
+            raise EditRefused(f"{ROW_FIELD} is a row or true/false")
+        row: dict[str, Any] = {}
+        for column, item in value.items():
+            if column == "spawn_id":
+                row[column] = int(item)
+            elif column == "spawn_map":
+                if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item < 2**16:
+                    raise EditRefused("spawn_map is a map id")
+                row[column] = item
+            elif column in ROW_COLUMNS:
+                row[column] = self.edit_value(column, item)
+            else:
+                raise EditRefused(f"a spawn has no column {column}")
+        return row
+
+    def references_to(self, reader: Reader, spawn_id: int) -> list[Reference]:
+        return references_to(reader, str(self._settings.get_value(WORLD_DATABASE_SETTING)), spawn_id)
+
     def lock_row(self, tx: Transaction, spawn_id: int, columns: list[str]) -> Row | None:
+        if ROW_FIELD in columns:
+            if len(columns) > 1:
+                raise EditRefused(f"{ROW_FIELD} goes alone: a new row carries its columns")
+            if spawn_id < 0:  # a temporary id: the row is not there yet
+                return {ROW_FIELD: False}
+            found = full_row(tx, str(self._settings.get_value(WORLD_DATABASE_SETTING)), spawn_id)
+            return None if found is None else {**found, ROW_FIELD: dict(found)}
+        if spawn_id < 0:
+            raise EditRefused("a spawn not saved yet is edited with its row")
         for column in columns:
             if column not in EDITABLE_COLUMNS:
                 raise EditRefused(f"{column} cannot be edited here")
@@ -286,7 +397,9 @@ class GameObjectSpawns:
         return tx.fetch_one(_LOCK_SQL.format(db=database, columns=listed), (spawn_id,))
 
     def check_row(self, tx: Transaction, spawn_id: int, values: dict[str, Any], current: Row) -> None:
-        del spawn_id
+        if ROW_FIELD in values:
+            self._check_existence(tx, spawn_id, values[ROW_FIELD])
+            return
         if "spawn_entry" in values:
             database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
             if tx.fetch_one(_TEMPLATE_EXISTS_SQL.format(db=database), (values["spawn_entry"],)) is None:
@@ -305,7 +418,33 @@ class GameObjectSpawns:
             if int(low) > int(high):
                 raise EditRefused("spawntimemin is above spawntimemax")
 
-    def update_row(self, tx: Transaction, spawn_id: int, values: dict[str, Any], current: Row) -> None:
+    def _check_existence(self, tx: Transaction, spawn_id: int, wanted: object) -> None:
+        if isinstance(wanted, dict):
+            if spawn_id >= 0:
+                raise EditRefused("a new spawn has a temporary (negative) id")
+            missing = [column for column in REQUIRED_COLUMNS if column not in wanted]
+            if missing:
+                raise EditRefused(f"a new spawn needs {', '.join(missing)}")
+            self.check_row(tx, spawn_id, {k: v for k, v in wanted.items() if k != "spawn_map"}, wanted)
+        elif wanted is False:
+            refused = [r for r in self.references_to(tx, spawn_id) if r.engine.lower() != "innodb"]
+            if refused:
+                listed = "; ".join(f"{r.table} ({r.engine}) {r.row}: {r.why}" for r in refused)
+                raise EditRefused(
+                    f"spawn {spawn_id} cannot be deleted: {listed}. Those tables cannot take part in "
+                    "the transaction; ignore the spawn instead"
+                )
+        else:
+            raise EditRefused(f"{ROW_FIELD}: a new row, or false to delete")
+
+    def update_row(self, tx: Transaction, spawn_id: int, values: dict[str, Any], current: Row) -> int | None:
+        """Writes the row; answers the new spawn id when a row was added."""
+        if ROW_FIELD in values:
+            database_name = str(self._settings.get_value(WORLD_DATABASE_SETTING))
+            if isinstance(values[ROW_FIELD], dict):
+                return insert_row(tx, database_name, values[ROW_FIELD])
+            delete_row(tx, database_name, spawn_id)
+            return None
         del current
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
         assignments = ", ".join(f"{quote_identifier(column)} = %s" for column in values)
@@ -313,14 +452,31 @@ class GameObjectSpawns:
             f"UPDATE {database}.spawns_gameobjects SET {assignments} WHERE spawn_id = %s",
             (*values.values(), spawn_id),
         )
+        return None
 
     def affects(self, spawn_id: int, row: Row) -> dict[str, dict[str, list[Any]]]:
         """The spawn, and the tile it stands in (asked before and after a save: a move touches both)."""
+        if "spawn_positionX" not in row:  # a row not there (not added yet, or deleted)
+            return {}
         tile_row, tile_col = tile_of(float(row["spawn_positionX"]), float(row["spawn_positionY"]))
         return {EDIT_OWNER: {"keys": [spawn_id], "tiles": [[int(row["spawn_map"]), tile_row, tile_col]]}}
 
     def patch_statements(self, rows: list[dict[str, Any]]) -> list[str]:
-        return update_statements(rows)
+        """UPDATEs by spawn id; an added row as an INSERT, a deleted one as a DELETE (and back, reversed)."""
+        lines = update_statements([row for row in rows if row["column"] != ROW_FIELD])
+        for row in rows:
+            if row["column"] != ROW_FIELD:
+                continue
+            table = table_name(row["database"], row["table"])
+            if isinstance(row["value"], dict):
+                columns = list(row["value"])
+                lines.append(
+                    f"INSERT INTO {table} ({', '.join(f'`{c}`' for c in columns)}) VALUES "
+                    f"({', '.join(sql_literal(row['value'][c]) for c in columns)});"
+                )
+            elif isinstance(row["was"], dict):
+                lines.append(f"DELETE FROM {table} WHERE `spawn_id` = {sql_literal(row['was']['spawn_id'])};")
+        return lines
 
 
 def sent_rotation(

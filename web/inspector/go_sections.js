@@ -56,7 +56,7 @@ export function goTitle(source, id) {
   return `${name} · ${id}`;
 }
 
-export function goSections(detail, { issues, onGo, edit = null }) {
+export function goSections(detail, { issues, onGo, edit = null, onCopy = null, onDelete = null }) {
   const id = detail.id;
   const template = detail.template;
   const entry = detail.entry;
@@ -85,6 +85,11 @@ export function goSections(detail, { issues, onGo, edit = null }) {
     ['Display id', template === null ? '—' : { text: displayText(detail.display), readOnly: WHY.template }],
     ['Model', detail.display === null || detail.display.model === null ? '—'
       : { text: detail.display.source || detail.display.model, path: true, readOnly: WHY.model }],
+    ...(edit === null || (onCopy === null && onDelete === null) ? [] : [['Spawn', { text: detail.new ? 'not saved yet'
+      : '', muted: true, actions: [
+        ...(onCopy === null ? [] : [{ label: 'Copy', title: 'Place a copy of this spawn (Ctrl+D)', run: onCopy }]),
+        ...(onDelete === null ? [] : [{ label: 'Delete…', title: 'Delete this spawn, or ignore it (Delete)', run: onDelete }]),
+      ] }]]),
   ] };
 
   // --- Position -----------------------------------------------------------------------------

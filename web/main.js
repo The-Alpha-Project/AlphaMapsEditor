@@ -16,6 +16,9 @@ import { DraftView } from './edits/draft_view.js';
 import { patchUrl } from './edits/edit_api.js';
 import { showSaved, wireEditControls } from './edits/edit_controls.js';
 import { EditSync } from './edits/edit_sync.js';
+import { AddPanel } from './edits/add_panel.js';
+import { Placement } from './edits/placement.js';
+import { Dialogs } from './panels/dialog.js';
 import { EventStream } from './events/event_stream.js';
 import { GoInspector } from './inspector/go_inspector.js';
 import { PanelManager } from './panels/panel_manager.js';
@@ -88,6 +91,13 @@ async function startWorld(settings, { changes, toolbar }) {
     const inspector = new GoInspector({ view, panels, settings, changes, templates, entryCounts });
     const draft = new DraftView({ changes, view, templates });
     new ConflictPanel({ changes, panels });
+    // Adding, copying and deleting game objects (step 4.5a).
+    const placement = new Placement({ view, changes, templates, panels });
+    inspector.setTools({ placement, dialogs: new Dialogs(panels) });
+    const adder = new AddPanel({ panels, placement, view });
+    toolbar.addButton({ id: 'add', label: 'Add', title: 'Add a game object: search its template, then place it',
+      run: () => adder.open() });
+    window.alphaMapsPlacement = placement;
     editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version, entryCounts,
       onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
     window.alphaMapsEditSync = editing.sync;

@@ -8,7 +8,12 @@
 //   draft.hold(rows)        after a save: the saved values stay shown until the store has the saved spawn
 //                           (edits/edit_sync.js calls release(id) and releaseEntry(entry) then)
 //   draft.release(id), draft.releaseEntry(entry)
-//   draft.effective(id, spawn) -> spawn as edited (also what view.spawnDraft answers)
+//   draft.effective(id, spawn) -> spawn as edited, or null when the draft deletes it (view.spawnDraft)
+//   draft.adopt(temp, row)  after a save: a new spawn's saved row shown under its real id at once
+//
+// New spawns (step 4.5a: a negative key whose '__exists' is true in the draft) are put into the spawn store under
+// their temporary ids while they are on the current map (spawn_map), built from the template and the draft's
+// columns, and taken out again when the draft no longer adds them (undo); a spawn the draft deletes is not shown.
 //
 // Columns to fields: spawn_positionX/Y/Z -> position, spawn_orientation -> orientation, spawn_rotation0..3 ->
 // rotation_stored and the rotation sent (z and w from the orientation when both are 0, as alpha-core sends it,
@@ -23,6 +28,7 @@ import { fetchDisplay, searchTemplates } from './edit_api.js';
 const OWNER = 'gameobject';
 const TEMPLATE = 'gameobject_template';
 const TEMPLATE_SEEN = ['displayId', 'size', 'type'];
+const ROW = '__exists';   // a row's existence in the draft (app/edits/service.py ROW_FIELD)
 const COLUMNS = ['spawn_positionX', 'spawn_positionY', 'spawn_positionZ', 'spawn_orientation', 'spawn_rotation0',
   'spawn_rotation1', 'spawn_rotation2', 'spawn_rotation3', 'spawn_state', 'ignored', 'spawn_entry'];
 
@@ -35,12 +41,15 @@ export class DraftView {
     this.heldTemplates = new Map();   // entry -> {column: saved value}
     this.displays = new Set();        // display ids fetched or being fetched
     this.asked = new Set();    // entries looked up
+    this.synthetic = new Set();   // temporary ids put into the spawn store
     view.spawnDraft = (id, spawn) => this.effective(id, spawn);
     changes.onChange(() => this.apply());
   }
 
   hold(rows) {
-    for (const [key, columns] of Object.entries(rows[OWNER] || {})) this.held.set(Number(key), { ...columns });
+    for (const [key, columns] of Object.entries(rows[OWNER] || {})) {
+      if (Number(key) >= 0) this.held.set(Number(key), { ...columns });
+    }
     for (const [key, columns] of Object.entries(rows[TEMPLATE] || {})) {
       this.heldTemplates.set(Number(key), { ...columns });
     }
@@ -55,7 +64,25 @@ export class DraftView {
     this.heldTemplates.delete(entry);
   }
 
+  // A saved new spawn under its real id, from its row, until the reload brings the stored one.
+  adopt(temp, row) {
+    const store = this.view.spawnStore;
+    if (!this.view.map.ids.includes(row.spawn_map)) return;
+    const stored = [row.spawn_rotation0, row.spawn_rotation1, row.spawn_rotation2, row.spawn_rotation3];
+    const orientation = row.spawn_orientation;
+    store.gameobjects.set(row.spawn_id, {
+      id: row.spawn_id, entry: null, exists: true, name: '', type: 5,
+      position: [row.spawn_positionX, row.spawn_positionY, row.spawn_positionZ], orientation,
+      rotation: stored[2] === 0 && stored[3] === 0
+        ? [stored[0], stored[1], Math.sin(orientation / 2), Math.cos(orientation / 2)] : stored,
+      rotation_stored: stored, display: null, scale: 1, state: row.spawn_state, ignored: Boolean(row.ignored),
+      ...this.template(row.spawn_entry, null),
+    });
+    this.view.spawns.refreshGameObject(row.spawn_id);
+  }
+
   apply() {
+    this.applyNewRows();
     const now = new Set(this.held.keys());
     const entries = new Set(this.heldTemplates.keys());
     for (const field of this.changes.pending()) {
@@ -71,6 +98,30 @@ export class DraftView {
     for (const id of new Set([...now, ...this.shown])) this.view.spawns.refreshGameObject(id);
     this.shown = now;
     this.shownEntries = entries;
+  }
+
+  // The draft's new spawns into the store (on this map), and the ones it no longer adds out of it.
+  applyNewRows() {
+    const store = this.view.spawnStore;
+    const adding = new Set();
+    for (const field of this.changes.pending()) {
+      if (field.owner === OWNER && field.key < 0 && field.field === ROW && field.value === true) adding.add(field.key);
+    }
+    for (const id of adding) {
+      if (!this.view.map.ids.includes(this.value(id, 'spawn_map', -1))) continue;
+      if (!store.gameobjects.has(id)) {
+        store.gameobjects.set(id, { id, entry: null, exists: true, name: '', type: 5, position: [0, 0, 0],
+          orientation: 0, rotation: [0, 0, 0, 1], rotation_stored: [0, 0, 0, 0], display: null, scale: 1, state: 1,
+          ignored: false, temporary: true });
+      }
+      this.synthetic.add(id);
+    }
+    for (const id of [...this.synthetic]) {
+      if (adding.has(id) && store.gameobjects.has(id)) continue;
+      store.gameobjects.delete(id);
+      this.synthetic.delete(id);
+      this.view.spawns.refreshGameObject(id);
+    }
   }
 
   templateValue(entry, column) {
@@ -110,6 +161,7 @@ export class DraftView {
   }
 
   effective(id, spawn) {
+    if (id >= 0 && this.changes.valueOf(OWNER, id, ROW)?.value === false) return null;   // deleted in the draft
     const edited = COLUMNS.some((column) => this.changes.isPending(OWNER, id, column)) || this.held.has(id);
     const entry = this.value(id, 'spawn_entry', spawn.entry);
     const fromTemplate = this.templateDraft(entry, spawn);
@@ -124,6 +176,7 @@ export class DraftView {
       state: this.value(id, 'spawn_state', spawn.state),
       ignored: Boolean(this.value(id, 'ignored', spawn.ignored ? 1 : 0)) };
     if (entry !== spawn.entry) Object.assign(next, this.template(entry, spawn));
+    if (spawn.temporary && next.display === null) return null;   // its template is still being looked up
     return { ...next, ...fromTemplate };
   }
 

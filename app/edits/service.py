@@ -12,7 +12,10 @@ through its owner (the GO spawn owner, the GO template owner, the GO quest relat
                                     "edits" event is a baseline, not a batch
 
 A change is {owner, key, field, loaded, value}: loaded is the value the page was shown, value the one to
-write. A value is a number, a text, or (quest relations) a list of numbers.
+write. A value is a number, a text, (quest relations) a list of numbers, or (ROW_FIELD, "__exists") a row's
+existence: False -> {column: value} adds a row under a temporary negative key (the owner's update answers the
+real key; the saved rows are answered under the temporary key, so the page can swap them), True -> False
+deletes one. Existence is compared as present or absent; the log keeps the whole row, for the patches.
 
 Save, in one transaction on one connection (alpha-core's world database and our own log database are on the
 same MariaDB server, so one transaction spans both):
@@ -40,13 +43,15 @@ from app.edits.sql import sql_literal
 from app.events.hub import EventHub
 
 TOPIC = "edits"
+ROW_FIELD = "__exists"
 _ENGINE_SQL = "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
 
 __all__ = ["Change", "Conflict", "EditError", "EditService", "Saved", "save_or_conflicts", "sql_literal"]
 
 
-# A column's value: a number, a text, a list of ids (a quest list) or NULL.
-type EditValue = int | float | str | list[int] | None
+# A column's value: a number, a text, a list of ids (a quest list) or NULL; a row's existence
+# (ROW_FIELD): true, false or the row itself.
+type EditValue = int | float | str | list[int] | bool | dict[str, Any] | None
 
 
 class EditOwner(Protocol):
@@ -59,7 +64,7 @@ class EditOwner(Protocol):
     def edit_value(self, column: str, value: object) -> EditValue: ...
     def lock_row(self, tx: Transaction, key: int, columns: list[str]) -> Row | None: ...
     def check_row(self, tx: Transaction, key: int, values: dict[str, Any], current: Row) -> None: ...
-    def update_row(self, tx: Transaction, key: int, values: dict[str, Any], current: Row) -> None: ...
+    def update_row(self, tx: Transaction, key: int, values: dict[str, Any], current: Row) -> int | None: ...
     def affects(self, key: int, row: Row) -> dict[str, dict[str, list[Any]]]: ...
     def patch_statements(self, rows: list[dict[str, Any]]) -> list[str]: ...
 
@@ -190,6 +195,7 @@ class EditService:
                 raise _Rollback(conflicts)
             stored: dict[str, dict[str, dict[str, Any]]] = {}
             affected: dict[str, dict[str, list[Any]]] = {}
+            keys: dict[tuple[str, int], int] = {}  # a temporary key -> the row's real key
             for (owner_name, key), wanted in rows.items():
                 owner = self._owners[owner_name]
                 before = current[(owner_name, key)]
@@ -198,14 +204,17 @@ class EditService:
                 }
                 owner.check_row(tx, key, values, before)
                 _merge(affected, owner.affects(key, before))
-                owner.update_row(tx, key, values, before)
-                after = owner.lock_row(tx, key, list(values))
+                real = owner.update_row(tx, key, values, before)
+                keys[(owner_name, key)] = key if real is None else real
+                after = owner.lock_row(tx, keys[(owner_name, key)], list(values))
+                if after is None and values.get(ROW_FIELD) is False:
+                    after = {ROW_FIELD: False}  # deleted
                 assert after is not None
-                _merge(affected, owner.affects(key, after))
+                _merge(affected, owner.affects(keys[(owner_name, key)], after))
                 stored.setdefault(owner_name, {})[str(key)] = {
                     column: owner.edit_value(column, after[column]) for column in values
                 }
-            batch = self._write_log(tx, rows, current, stored, affected, client)
+            batch = self._write_log(tx, rows, current, stored, affected, client, keys)
         self._hub.publish(TOPIC, batch)
         return Saved(batch=batch, rows=stored, affected=affected)
 
@@ -239,7 +248,10 @@ class EditService:
             current[(owner_name, key)] = row
             for column, change in wanted.items():
                 now = owner.edit_value(column, row[column])
-                if not _same(now, self._value(owner, column, change.loaded)):
+                loaded = self._value(owner, column, change.loaded)
+                if column == ROW_FIELD:
+                    now, loaded = bool(now), bool(loaded)  # present or absent
+                if not _same(now, loaded):
                     conflicts.append(
                         Conflict(owner_name, key, column, change.loaded, now, change.value, "changed")
                     )
@@ -272,6 +284,7 @@ class EditService:
         stored: Mapping[str, Mapping[str, Mapping[str, Any]]],
         affected: dict[str, dict[str, list[Any]]],
         client: str,
+        keys: Mapping[tuple[str, int], int],
     ) -> int:
         tx.execute(
             f"INSERT INTO {self._log}.edit_batch (client, affected) VALUES (%s, %s)",
@@ -282,7 +295,7 @@ class EditService:
         batch = int(found["id"])
         for (owner_name, key), wanted in rows.items():
             owner = self._owners[owner_name]
-            row_key = json.dumps({owner.EDIT_KEY_COLUMN: key})
+            row_key = json.dumps({owner.EDIT_KEY_COLUMN: keys[(owner_name, key)]})
             for column in wanted:
                 database, table = owner.log_table(column)
                 old = owner.edit_value(column, current[(owner_name, key)][column])

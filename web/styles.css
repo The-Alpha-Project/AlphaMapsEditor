@@ -277,3 +277,21 @@ tr.invalid input { border-color: var(--error); }
   border-radius: 4px; padding: .1rem .3rem; font: inherit; }
 .inline-list { display: flex; flex-direction: column; gap: .15rem; width: 100%; }
 .inline-list-item { display: flex; justify-content: space-between; align-items: center; gap: .3rem; }
+
+/* Modal dialogs (panels/dialog.js). */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .45); }
+.dialog { width: min(32rem, calc(100vw - 2rem)); padding: .8rem 1rem 1rem; background: rgba(18, 21, 26, .97);
+  border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 18px rgba(0, 0, 0, .6); }
+.dialog h2 { margin: 0 0 .5rem; font-size: 1rem; }
+.dialog p { margin: 0 0 .5rem; white-space: pre-line; }
+.dialog ul { margin: 0 0 .6rem; padding-left: 1.2rem; color: var(--muted); font-size: .85rem; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: .5rem; }
+.dialog-buttons button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: .25rem .8rem; font: inherit; cursor: pointer; }
+.dialog-buttons button.dialog-danger { border-color: #8a3b35; }
+.dialog-buttons button.dialog-primary { border-color: #5a7fae; }
+/* The placement hint (edits/placement.js) while placing a game object. */
+.placement-hint { position: fixed; top: 3.3rem; left: 50%; transform: translateX(-50%); z-index: 3; margin: 0;
+  padding: .25rem .8rem; background: rgba(18, 21, 26, .85); border: 1px solid var(--border); border-radius: 4px;
+  font-size: 13px; pointer-events: none; }
