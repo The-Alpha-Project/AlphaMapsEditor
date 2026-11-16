@@ -193,6 +193,11 @@ tr.invalid input { border-color: var(--error); }
 .preload-track { width: min(28rem, calc(100% - 2rem)); height: .5rem; background: var(--panel);
   border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
 .preload-bar { width: 0; height: 100%; background: var(--ok); transition: width .2s; }
+.preload-skip {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: .15rem .9rem; font: inherit; cursor: pointer;
+}
+.preload-skip:hover { border-color: #5a7fae; }
 
 /* Panels docked on the right, below the minimap (panels/panel_manager.js sets top and width). */
 .panel-dock {

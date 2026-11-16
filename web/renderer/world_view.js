@@ -9,7 +9,7 @@
 // off and nothing is converted on output.
 
 import { streamingBudget } from '../streaming/streaming_budget.js';
-import { StartPreload } from './start_preload.js';
+import { StartPreload, cappedSettings } from './start_preload.js';
 import { ColorManagement, LinearSRGBColorSpace, Scene, Vector2, WebGLRenderer } from 'three';
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
@@ -72,7 +72,9 @@ export class WorldView {
   }
 
   constructor(elements, settings, loader, catalog, map, start) {
-    this.settings = settings;
+    // The settings as every part of the view reads them: while the start-up preload runs its radius caps the
+    // streaming radii (renderer/start_preload.js cappedSettings).
+    this.settings = cappedSettings(settings, () => this.preload);
     this.loader = loader;
     this.map = map;
     this.canvas = elements.canvas;

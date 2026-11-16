@@ -16,7 +16,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `renderer/coordinates.js` | World axes ↔ three.js axes, tiles and distances (the same numbers as `libs/wdt/geometry.py`). |
 | `renderer/map_catalog.js` | What the cache has: the manifest's paths, the maps' tiles and lights. |
 | `renderer/scene_uniforms.js` | Light and fog values every material shares, and the fog's GLSL. |
-| `renderer/start_preload.js` | The start-up preload: the area around the camera is loaded and drawn once behind a progress bar. |
+| `renderer/start_preload.js` | The start-up preload (`streaming.startup_preload`, off by default): the area around the camera, within `streaming.preload_radius` when set, is loaded and drawn once behind a progress bar with Skip (or Esc). |
 | `renderer/texture_pool.js` | Textures as layers of texture-array pages (creating a texture costs 3-60 ms under ANGLE/Vulkan). |
 | `renderer/first_draw_budget.js` | How much new geometry may reach the GPU per frame. |
 | `renderer/gpu_uploader.js` | Draws every shader program variant once at start-up (new meshes are not pre-drawn: that stalled, see the file). |
