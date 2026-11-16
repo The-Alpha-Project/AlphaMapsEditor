@@ -103,6 +103,7 @@ body {
   border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
 }
 .minimap-menu label { display: flex; align-items: center; gap: .4rem; padding: .08rem 0; cursor: pointer; }
+.minimap-menu .minimap-menu-under { padding-left: 1.3rem; }
 .minimap-menu-heading {
   margin-top: .45rem; color: var(--muted); font-size: .72rem; letter-spacing: .05em; text-transform: uppercase;
 }

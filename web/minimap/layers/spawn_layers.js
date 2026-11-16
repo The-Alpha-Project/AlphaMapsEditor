@@ -1,10 +1,13 @@
 // The minimap's spawn layers (minimap/minimap_layers.js): every NPC and game object spawn of the map as a dot,
 // from the overview the spawn owners give (GET /api/spawns/<map>/overview), with their options:
 //   NPCs, game objects             the dots (off at first)
-//   Colour NPCs by reaction        hostile / neutral / friendly, by alpha-core's check against every playable
-//                                  race (app/factions/owner.py); off: one colour
+//   Hostile, neutral, friendly     which NPCs are shown, by alpha-core's check against every playable race
+//                                  (app/factions/owner.py); NPCs without a reaction (no template or faction
+//                                  template) count as neutral. Also for the quest marks. All on.
+//   Colour NPCs by reaction        hostile / neutral / friendly; off: one colour
 //   Colour game objects by group   chests (herbs and ore too), doors, quest objects, other (types.py map_group)
-//   Quest givers and enders        ! over a spawn that starts a quest, ? over one that ends one (both: !?)
+//   Quest givers and enders        ! at a spawn that starts a quest, ? at one that ends one (both: !?): NPCs and
+//                                  game objects, on their own, whether their dots are shown or not
 //   Ignored spawns, dimmed         spawns alpha-core ignores, at 40 %; off: not drawn
 // Hover: name, kind, entry and spawn id; a click goes to the spawn as the Go button does.
 
@@ -23,8 +26,14 @@ export function registerSpawnLayers(layers) {
     swatch: GO_COLOR, draw: (frame) => drawDots(frame, 'gameobjects') });
   layers.register({ id: 'spawns.creatures', group: 'Spawns', label: 'NPCs', initial: false, swatch: NPC_COLOR,
     draw: (frame) => drawDots(frame, 'creatures') });
-  layers.register({ id: 'spawns.reaction', group: 'Spawns', label: 'Colour NPCs by reaction', initial: true });
-  layers.register({ id: 'spawns.groups', group: 'Spawns', label: 'Colour game objects by group', initial: true });
+  for (const [index, [name, color]] of REACTIONS.entries()) {
+    layers.register({ id: `spawns.${name}`, group: 'Spawns', label: `${capital(name)} NPCs`, initial: true,
+      swatch: color, under: 'spawns.creatures', reaction: index });
+  }
+  layers.register({ id: 'spawns.reaction', group: 'Spawns', label: 'Colour NPCs by reaction', initial: true,
+    under: 'spawns.creatures' });
+  layers.register({ id: 'spawns.groups', group: 'Spawns', label: 'Colour game objects by group', initial: true,
+    under: 'spawns.gameobjects' });
   layers.register({ id: 'spawns.quests', group: 'Spawns', label: 'Quest givers (!) and enders (?)', initial: true,
     draw: drawQuestMarks });
   layers.register({ id: 'spawns.ignored', group: 'Spawns', label: 'Ignored spawns, dimmed', initial: false });
@@ -57,12 +66,18 @@ function colouring(frame, kind) {
   return (point) => (GROUPS[point.code] || GROUPS[3])[1];
 }
 
-// The visible points of a kind, drawn one colour at a time (one path per colour).
+function capital(text) {
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+// The visible points of a kind that the options let through (ignored ones, NPCs by reaction).
 export function visiblePoints(frame, kind) {
   const overview = frame.data('overview');
   if (overview === null) return [];
   const ignored = frame.option('spawns.ignored') === true;
-  return pointsInView(frame, overview[kind]).filter((point) => ignored || !point.ignored);
+  const reactions = REACTIONS.map(([name]) => frame.option(`spawns.${name}`) === true);
+  return pointsInView(frame, overview[kind]).filter((point) => (ignored || !point.ignored)
+    && (kind !== 'creatures' || reactions[point.code >= 0 ? point.code : 1]));
 }
 
 function drawDots(frame, kind) {
@@ -94,23 +109,28 @@ function drawDots(frame, kind) {
   context.globalAlpha = 1;
 }
 
+// On their own: the mark stands on the spawn (over its dot when the dots are shown) and names it on hover.
 function drawQuestMarks(frame) {
   const context = frame.context;
   context.font = `bold ${frame.small ? 12 : 14}px system-ui, sans-serif`;
   context.textAlign = 'center';
-  context.textBaseline = 'bottom';
+  context.textBaseline = 'middle';
   context.lineWidth = 3;
   context.strokeStyle = 'rgba(0, 0, 0, .9)';
   context.fillStyle = QUEST_COLOR;
   for (const [kind, layer] of [['creatures', 'spawns.creatures'], ['gameobjects', 'spawns.gameobjects']]) {
-    if (frame.option(layer) !== true) continue;
+    const colorOf = colouring(frame, kind);
+    const dots = frame.option(layer) === true;
+    const hover = (point) => describe(point, colorOf(point));
     for (const point of visiblePoints(frame, kind)) {
       if (point.quests === 0) continue;
       const mark = (point.quests & 1 ? '!' : '') + (point.quests & 2 ? '?' : '');
       const [sx, sy] = frame.toScreen(point.x, point.y);
+      const y = dots ? sy - 9 : sy;
       context.globalAlpha = point.ignored ? DIMMED : 1;
-      context.strokeText(mark, sx, sy - 3);
-      context.fillText(mark, sx, sy - 3);
+      context.strokeText(mark, sx, y);
+      context.fillText(mark, sx, y);
+      if (!dots) frame.hoverable(sx, sy, point, hover);
     }
   }
   context.globalAlpha = 1;

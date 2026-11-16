@@ -3,6 +3,11 @@
 // tiles of the visible area only while that area is small enough (MAX_RADIUS: about 9 x 9 tiles), in each NPC's
 // own colour, as in 3D:
 //   Waypoint paths          the route through its points (round and round: closed), script-only ones dashed
+//     Nodes                 each point as a node; hover names the node (its number and wait) and its NPC, a click
+//                           goes there (on)
+//     Node numbers          each node numbered as in 3D ("5", "5 · 3s" with its wait, "5 / 15" for a spot passed
+//                           twice) once the map is close enough to read them (off: hover tells)
+//     NPC names             a dashed link from the NPC's spawn point to its nearest node, and its name there
 //   Wander radii            the circle an NPC wanders in
 //   Formation links         a line from each member to its leader
 // Ignored NPCs follow "Ignored spawns, dimmed". All off at first.
@@ -10,11 +15,19 @@
 const MAX_RADIUS = 2400;     // yards from the visible area's centre to its corner
 const GOLDEN = 0.61803398875;   // paths/path_view.js colorOf
 const DIMMED = 0.4;
+const NUMBERS_PX_PER_YARD = 0.8;   // node numbers once the map is this close (the small map at its usual zoom too)
+const NUMBER_FONT = '11px system-ui, sans-serif';
 
 export function registerMovementLayers(layers) {
   const version = (context) => context.world.movementStore.version;
   layers.register({ id: 'movement.paths', group: 'Movement', label: 'Waypoint paths', initial: false, version,
     draw: (frame) => draw(frame, drawPaths) });
+  layers.register({ id: 'movement.nodes', group: 'Movement', label: 'Nodes', initial: true,
+    under: 'movement.paths' });
+  layers.register({ id: 'movement.numbers', group: 'Movement', label: 'Node numbers', initial: false,
+    under: 'movement.paths' });
+  layers.register({ id: 'movement.owners', group: 'Movement', label: 'NPC names', initial: true,
+    under: 'movement.paths' });
   layers.register({ id: 'movement.wander', group: 'Movement', label: 'Wander radii', initial: false, version,
     draw: (frame) => draw(frame, drawWander) });
   layers.register({ id: 'movement.formations', group: 'Movement', label: 'Formation links', initial: false,
@@ -52,21 +65,101 @@ function draw(frame, each) {
   context.setLineDash([]);
 }
 
+function formatWait(ms) {
+  const seconds = ms / 1000;
+  return seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60}m` : `${Math.round(seconds * 10) / 10}s`;
+}
+
+// The NPC a path belongs to, from the map's overview (null until it arrives).
+function npcOf(frame, spawn) {
+  const overview = frame.data('overview');
+  return overview === null ? null : overview.byId.creature.get(spawn) || null;
+}
+
+function npcText(npc, spawn) {
+  if (npc === null) return { name: `NPC spawn ${spawn}`, ids: `spawn ${spawn}` };
+  return { name: npc.name || '(no template)', ids: `entry ${npc.entry}, spawn ${spawn}` };
+}
+
 function drawPaths(frame, document, ignored, context) {
+  const nodes = frame.option('movement.nodes') === true;
+  const owners = frame.option('movement.owners') === true;
+  const numbers = nodes && frame.option('movement.numbers') === true && frame.pixelsPerYard >= NUMBERS_PX_PER_YARD;
+  const radius = frame.small ? 2.5 : 3.5;
   for (const path of document.paths) {
     if (path.ignored && !ignored) continue;
     const screen = path.points.map(([, x, y]) => frame.toScreen(x, y));
     if (screen.length === 0) continue;
+    const color = colorOf(path.spawn);
+    const npc = npcOf(frame, path.spawn);
+    const who = npcText(npc, path.spawn);
     context.globalAlpha = path.ignored ? DIMMED : 1;
-    context.strokeStyle = colorOf(path.spawn);
+    context.strokeStyle = color;
+    context.lineWidth = frame.small ? 1.25 : 1.5;
     context.setLineDash(path.script_only ? [3, 3] : []);
     context.beginPath();
     context.moveTo(...screen[0]);
     for (const point of screen.slice(1)) context.lineTo(...point);
     if (!path.script_only && screen.length > 2) context.closePath();
     context.stroke();
-    context.fillStyle = context.strokeStyle;
-    for (const [sx, sy] of screen) context.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+    context.setLineDash([]);
+    // The NPC: a dashed link from its spawn point to the nearest node, its name at the spawn point.
+    const [px, py] = path.position;
+    const [ox, oy] = frame.toScreen(px, py);
+    if (owners) {
+      let nearest = 0;
+      path.points.forEach(([, x, y], index) => {
+        const [, bx, by] = path.points[nearest];
+        if (Math.hypot(x - px, y - py) < Math.hypot(bx - px, by - py)) nearest = index;
+      });
+      context.setLineDash([2, 3]);
+      context.beginPath();
+      context.moveTo(ox, oy);
+      context.lineTo(...screen[nearest]);
+      context.stroke();
+      context.setLineDash([]);
+      context.beginPath();
+      context.arc(ox, oy, radius + 1, 0, Math.PI * 2);
+      context.lineWidth = 2;
+      context.stroke();
+      frame.label(who.name, ox, oy, { color: '#f2f2f2', priority: 2 });   // readable on any tile; the ring has the colour
+      frame.hoverable(ox, oy, path, () => ({ color, name: who.name,
+        detail: `NPC with a waypoint path of ${path.points.length} nodes · ${who.ids}`
+          + (path.script_only ? ' · script only' : '') + (path.ignored ? ' · ignored' : ''),
+        go: { x: px, y: py, z: path.position[2], how: 'near' } }));
+    }
+    if (!nodes) {
+      context.fillStyle = color;
+      for (const [sx, sy] of screen) context.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+      continue;
+    }
+    // Nodes: one per spot; a spot passed twice (out and back) is numbered "5 / 15", as in 3D.
+    const spots = new Map();
+    path.points.forEach(([number, x, y, z, , wait], index) => {
+      const key = `${Math.round(x * 2)},${Math.round(y * 2)},${Math.round(z * 2)}`;
+      if (!spots.has(key)) spots.set(key, { parts: [], numbers: [], waits: [], at: screen[index], world: { x, y, z } });
+      const spot = spots.get(key);
+      spot.parts.push(wait > 0 ? `${number} · ${formatWait(wait)}` : `${number}`);
+      spot.numbers.push(number);
+      if (wait > 0) spot.waits.push(formatWait(wait));
+    });
+    context.lineWidth = 1.5;
+    context.strokeStyle = 'rgba(0, 0, 0, .8)';
+    context.fillStyle = color;
+    for (const spot of spots.values()) {
+      const [sx, sy] = spot.at;
+      context.beginPath();
+      context.arc(sx, sy, radius, 0, Math.PI * 2);
+      context.stroke();
+      context.fill();
+      const text = spot.parts.join(' / ');
+      if (numbers) frame.label(text, sx + 1, sy, { font: NUMBER_FONT, color: '#f2f2f2', priority: 1 });
+      frame.hoverable(sx, sy, spot, () => ({ color, name: who.name,
+        detail: `Node ${spot.numbers.join(' / ')} of ${path.points.length}`
+          + (spot.waits.length > 0 ? ` · waits ${spot.waits.join(' / ')}` : '') + ` · ${who.ids}`
+          + (path.script_only ? ' · script only' : ''),
+        go: { ...spot.world, how: 'near' } }));
+    }
   }
 }
 

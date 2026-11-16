@@ -12,6 +12,7 @@
 // A layer: { id, group, label, initial, draw(frame), live?, version?(), menu? }
 //   group     the menu heading: 'Spawns', 'Work', 'Movement', 'Orientation' or 'Map behaviour'
 //   initial   on or off before the viewer chose; choices: { kind: 'choice', options: [[value, label]] }
+//   under     the id of the layer this one refines: indented under it in the menu
 //   draw      draws into frame.context (see Frame); a layer only for its choice (an option for another layer, or
 //             map behaviour) has no draw
 //   live      drawn every frame on its own canvas (the camera, the selection); the others are drawn again only
@@ -390,7 +391,12 @@ export class MinimapLayers {
   buildMenu() {
     const parts = [];
     for (const group of GROUPS) {
-      const members = this.layers.filter((layer) => layer.group === group);
+      // In registration order, each refining option ("under") right after the layer it refines.
+      const all = this.layers.filter((layer) => layer.group === group);
+      const members = [];
+      for (const layer of all.filter((one) => !one.under || !all.some((other) => other.id === one.under))) {
+        members.push(layer, ...all.filter((one) => one.under === layer.id));
+      }
       if (members.length === 0) continue;
       const heading = document.createElement('div');
       heading.className = 'minimap-menu-heading';
@@ -419,6 +425,7 @@ export class MinimapLayers {
         box.type = 'checkbox';
         box.checked = this.option(layer.id) === true;
         box.addEventListener('change', () => this.setOption(layer.id, box.checked));
+        if (layer.under) label.classList.add('minimap-menu-under');
         label.append(box);
         if (layer.swatch) {
           const swatch = document.createElement('span');
