@@ -231,6 +231,10 @@ export class SpawnStreamer {
     const effect = display !== undefined && display.effect_only === true;
     const invisible = display !== undefined && display.invisible === true;
     const building = display !== undefined && display.model !== null && display.wmo === true;
+    if (!spawn.exists) dataIssues.note('gameobject_without_template', `g${id}`, { entry: spawn.entry });
+    else if (display !== undefined && display.model === null && !invisible) {
+      dataIssues.note('gameobject_display_missing', `g${id}`, { display: spawn.display });
+    }
     if (building && !spawn.ignored) this.addBuilding(id, spawn, display, position);
     if (display !== undefined && display.model !== null && !display.wmo && !effect) {
       // World axes to three.js axes, as positions: (x, y, z) -> (-y, z, -x); w stays.

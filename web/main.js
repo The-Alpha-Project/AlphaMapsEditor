@@ -10,6 +10,8 @@ import { Commands } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
 import { registerTimeCommands } from './commands/time_commands.js';
 import { EventStream } from './events/event_stream.js';
+import { GoInspector } from './inspector/go_inspector.js';
+import { PanelManager } from './panels/panel_manager.js';
 import { WorldView } from './renderer/world_view.js';
 import { LiveSettings } from './settings/live_settings.js';
 import { SettingsTable } from './settings/settings_table.js';
@@ -49,8 +51,18 @@ async function startWorld(settings) {
       settings,
       readStart(),
     );
-    settings.onChange(() => view.applySettings());
+    // Panels dock on the right below the minimap (panels/panel_manager.js); the first is the GO inspector.
+    const panels = new PanelManager(settings, { dock: document.querySelector('#panel-dock'),
+      minimap: document.querySelector('#minimap') });
+    const inspector = new GoInspector({ view, panels, settings });
+    view.camera.onRightClick = (event) => inspector.inspect(event.clientX, event.clientY);
+    settings.onChange(() => {
+      view.applySettings();
+      panels.applySettings();
+      inspector.applySettings();
+    });
     window.alphaMapsView = view;
+    window.alphaMapsInspector = inspector;
     const commands = new Commands();
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });
@@ -81,6 +93,7 @@ function keyHelp(settings) {
   return [
     'Keys:',
     '  WASD - move (hold the right mouse button to look)',
+    '  Right-click (no drag) - inspect a game object; Esc - close the panel',
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map / hide minimap`,
     `  ${upper('render.stats_toggle_key')} - stats box`,

@@ -8,8 +8,11 @@
 //
 // Keys: W/S forward/back along the view, A/D sideways, camera.up_key (Q) or Space up,
 // camera.down_key (E) or C down.
-// Hold the right mouse button and move to look around. Keys typed into form
-// fields (the settings panel) are not camera keys.
+// Hold the right mouse button and move to look around. A right-click that moves no more than
+// inspector.click_tolerance_px pixels before it is let go turns nothing: it is a click, handed to
+// onRightClick(event) (the inspector, inspector/go_inspector.js); the camera turns only once the
+// pointer has moved further, by all of the way it moved. Keys typed into form fields (the settings
+// panel) are not camera keys.
 //
 // The start comes from the settings (world.start_*) unless `start` names
 // other values (main.js reads them from the page address).
@@ -31,6 +34,8 @@ export class FlyCamera {
     this.level = settings.value('camera.speed_level');
     this.held = new Set();
     this.looking = false;
+    this.press = null;          // the right button's press: {x, y, dx, dy, dragging}
+    this.onRightClick = null;   // (pointer event) => void, a right-click without a drag
     this.moved = true;
     this.listen(canvas);
     this.place();
@@ -117,20 +122,38 @@ export class FlyCamera {
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 2) return;
       this.looking = true;
+      this.press = { x: event.clientX, y: event.clientY, dx: 0, dy: 0, dragging: false };
       canvas.setPointerCapture(event.pointerId);
     });
     canvas.addEventListener('pointerup', (event) => {
       if (event.button !== 2) return;
       this.looking = false;
       canvas.releasePointerCapture(event.pointerId);
+      const press = this.press;
+      this.press = null;
+      if (press !== null && !press.dragging && this.onRightClick !== null) this.onRightClick(event);
     });
     canvas.addEventListener('pointermove', (event) => {
-      if (!this.looking) return;
-      const radians = (this.settings.value('camera.mouse_sensitivity') * Math.PI) / 180;
-      this.facing -= event.movementX * radians;
-      this.pitch = Math.min(Math.max(this.pitch - event.movementY * radians, -MAX_PITCH), MAX_PITCH);
-      this.place();
+      if (!this.looking || this.press === null) return;
+      const press = this.press;
+      if (!press.dragging) {
+        press.dx += event.movementX;
+        press.dy += event.movementY;
+        const tolerance = this.settings.value('inspector.click_tolerance_px');
+        if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= tolerance) return;
+        press.dragging = true;
+        this.turn(press.dx, press.dy);
+        return;
+      }
+      this.turn(event.movementX, event.movementY);
     });
+  }
+
+  turn(dx, dy) {
+    const radians = (this.settings.value('camera.mouse_sensitivity') * Math.PI) / 180;
+    this.facing -= dx * radians;
+    this.pitch = Math.min(Math.max(this.pitch - dy * radians, -MAX_PITCH), MAX_PITCH);
+    this.place();
   }
 }
 

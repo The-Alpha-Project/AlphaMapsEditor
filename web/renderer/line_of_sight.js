@@ -4,6 +4,11 @@
 //
 //   const sight = new LineOfSight({ terrain, wmos, doodads, tiles })
 //   sight.blocked(origin, direction, reach) -> boolean   three.js axes; reach in yards
+//   sight.pickBlocked(origin, direction, reach, skip) -> boolean   the same for picking (inspector/go_picker.js),
+//       with the terrain blocking only where the ray goes into it from above, through its drawn face: in a cave
+//       under a mountain everything is below the ground and nothing there is hidden by it, and from below the
+//       terrain is not drawn (one-sided). A step over a terrain hole (no ground under it: a
+//       cave mouth) starts the side anew. skip: a placed building's unique_id left out (the picked WMO itself).
 //
 //   terrain    stepped along the ray (2 yards, growing with distance) with the height under each step
 //              (TerrainStreamer.groundBelow); stops once the ray is above the highest terrain of the map's tiles
@@ -40,6 +45,33 @@ export class LineOfSight {
       || this.doodadsBlock(origin, direction, reach);
   }
 
+  pickBlocked(origin, direction, reach, skip = null) {
+    return this.terrainCrossed(origin, direction, reach) || this.buildingsBlock(origin, direction, reach, skip)
+      || this.doodadsBlock(origin, direction, reach);
+  }
+
+  terrainCrossed(origin, direction, reach) {
+    let side = null;   // true above the ground, false below, null not known yet (or over a hole)
+    let distance = 0;
+    for (let steps = 0; steps < 2000; steps += 1) {
+      this.point.copy(origin).addScaledVector(direction, Math.min(distance, reach));
+      const { row, col } = tileOf(-this.point.z, -this.point.x);   // three.js -> world x, y
+      const tile = this.tiles.get(tileKey(row, col));
+      let above = null;
+      if (tile === undefined || this.point.y > tile.maxZ) above = true;
+      else {
+        this.down.set(this.origin.set(this.point.x, this.point.y + PROBE_HEIGHT, this.point.z), this.downward);
+        const hit = this.terrain.groundBelow(this.down);
+        if (hit !== undefined) above = this.point.y >= hit.point.y;
+      }
+      if (side === true && above === false) return true;   // into the ground through its face (drawn one-sided)
+      side = above;
+      if (distance >= reach) return false;
+      distance += FIRST_STEP + distance * STEP_GROWTH;
+    }
+    return false;
+  }
+
   terrainBlocks(origin, direction, reach) {
     let distance = FIRST_STEP;
     for (let steps = 0; distance <= reach && steps < 2000; steps += 1) {
@@ -56,12 +88,13 @@ export class LineOfSight {
     return false;
   }
 
-  buildingsBlock(origin, direction, reach) {
+  buildingsBlock(origin, direction, reach, skip = null) {
     this.raycaster.set(origin, direction);
     this.raycaster.far = reach;
     const ray = this.raycaster.ray;
     for (const instance of this.wmos.instances.values()) {
       if (instance.group === null || !instance.group.visible || !instance.parts) continue;
+      if (skip !== null && instance.placement.unique_id === skip) continue;
       for (const part of instance.parts) {
         if (!ray.intersectsSphere(part.sphere)) continue;
         for (const mesh of part.object.children) {

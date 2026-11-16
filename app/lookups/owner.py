@@ -74,6 +74,7 @@ class GameObjectDisplay:
     model: str | None
     wmo: bool  # the model is a WMO (ships, a moonwell), not an MDX
     effect_only: bool = False  # the model has no geometry (particle emitters, ribbons)
+    source: str | None = None  # the client's model path (GameObjectDisplayInfo), e.g. World\\...\\Chest02.mdx
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,11 @@ class LookupOwner:
         model = f"{tables.models_dir}/{row['model']}" if row.get("model") else None
         wmo = str(row.get("source", "")).lower().endswith(".wmo")
         return GameObjectDisplay(
-            display_id=display_id, model=model, wmo=wmo, effect_only=bool(row.get("effect_only"))
+            display_id=display_id,
+            model=model,
+            wmo=wmo,
+            effect_only=bool(row.get("effect_only")),
+            source=str(row["source"]) if row.get("source") else None,
         )
 
     def item_model(self, display_id: int) -> ItemModel | None:

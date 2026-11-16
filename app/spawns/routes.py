@@ -34,6 +34,19 @@ only (marked when render.show_effect_markers is on), and invisible, display 0:
 a real object with no model at all, such as a trap or trigger (marked, faint,
 when render.show_invisible_objects is on).
 
+GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no such spawn)
+    {"id", "entry", "map", "position", "orientation",
+     "rotation": {"stored": [spawn_rotation0..3], "sent": [x, y, z, w]},
+     "spawn":    {"respawn_min", "respawn_max", "anim_progress", "state", "state_name", "flags",
+                  "flag_names", "visibility_mod", "ignored",
+                  "pools": [{kind ("spawn" | "entry"), pool, chance, description, flags}]},
+     "template": null | {"entry", "name", "type", "type_name", "display", "faction", "flags", "flag_names",
+                  "size", "data": [{index, value, label | null}], "min_gold", "max_gold", "script_name"},
+     "display":  null | {"id", "model", "source", "wmo", "effect_only", "invisible"},
+     "quests":   {"starts": [{quest, title | null, ignored}], "ends": [...]}}
+Names and data labels are alpha-core's (app/spawns/gameobjects/types.py). template is null when
+gameobject_template lacks the entry; display is null without a template.
+
 GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
     {"map", "row", "col",
      "paths":      [{spawn, position, orientation, source ("guid" | "entry" | "special"), script_only,
@@ -51,7 +64,8 @@ from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, W
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn
-from app.spawns.gameobjects.owner import GameObjectSpawn
+from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn, QuestLink
+from app.spawns.gameobjects.types import data_labels, flag_names, spawn_flag_names, state_name, type_name
 from app.spawns.services import SpawnServices
 
 EMOTE_NEVER_AS_STATE = 0x2  # EmoteFlags: Unit_C.cpp PlayEmoteAnimation returns without playing it
@@ -77,11 +91,94 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
             return jsonify({"error": str(error)}), 400
         return jsonify(movement_document(map_id, row, col, found)), 200
 
+    def gameobject(spawn_id: int) -> tuple[Response, int]:
+        found = services.gameobjects.detail(spawn_id)
+        if found is None:
+            return jsonify({"error": f"no game object spawn {spawn_id}"}), 404
+        return jsonify(gameobject_detail_document(found, services.lookups)), 200
+
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
+    blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
     blueprint.add_url_rule(
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
     )
     return blueprint
+
+
+def gameobject_detail_document(detail: GameObjectDetail, lookups: LookupOwner) -> dict[str, Any]:
+    template = detail.template
+    display = None
+    if template is not None:
+        found = lookups.gameobject_display(template.display_id)
+        display = {
+            "id": template.display_id,
+            "model": found.model if found is not None else None,
+            "source": found.source if found is not None else None,
+            "wmo": found.wmo if found is not None else False,
+            "effect_only": found.effect_only if found is not None else False,
+            "invisible": template.display_id == 0,
+        }
+    return {
+        "id": detail.spawn_id,
+        "entry": detail.entry,
+        "map": detail.map_id,
+        "position": list(detail.position),
+        "orientation": detail.orientation,
+        "rotation": {"stored": list(detail.rotation_columns), "sent": list(detail.rotation)},
+        "spawn": {
+            "respawn_min": detail.respawn_min,
+            "respawn_max": detail.respawn_max,
+            "anim_progress": detail.anim_progress,
+            "state": detail.state,
+            "state_name": state_name(detail.state),
+            "flags": detail.spawn_flags,
+            "flag_names": spawn_flag_names(detail.spawn_flags),
+            "visibility_mod": detail.visibility_mod,
+            "ignored": detail.ignored,
+            "pools": [
+                {
+                    "kind": p.kind,
+                    "pool": p.pool,
+                    "chance": p.chance,
+                    "description": p.description,
+                    "flags": p.flags,
+                }
+                for p in detail.pools
+            ],
+        },
+        "template": _template_document(detail),
+        "display": display,
+        "quests": {"starts": _quests(detail.starts), "ends": _quests(detail.ends)},
+    }
+
+
+def _template_document(detail: GameObjectDetail) -> dict[str, Any] | None:
+    template = detail.template
+    if template is None:
+        return None
+    labels = data_labels(template.type)
+    return {
+        "entry": template.entry,
+        "name": template.name,
+        "type": template.type,
+        "type_name": type_name(template.type),
+        "display": template.display_id,
+        "faction": template.faction,
+        "flags": template.flags,
+        "flag_names": flag_names(template.flags),
+        "size": template.size,
+        "data": [
+            {"index": index, "value": value, "label": labels.get(index)}
+            for index, value in enumerate(template.data)
+        ],
+        "min_gold": template.min_gold,
+        "max_gold": template.max_gold,
+        "script_name": template.script_name,
+    }
+
+
+def _quests(links: tuple[QuestLink, ...]) -> list[dict[str, Any]]:
+    return [{"quest": q.quest, "title": q.title, "ignored": q.ignored} for q in links]
 
 
 def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> dict[str, Any]:

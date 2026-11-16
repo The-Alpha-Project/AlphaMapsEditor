@@ -34,6 +34,8 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `movement/` | NPC movement while playing: the movement data per tile, routes (waypoints, wandering, formations) and the walkers. |
 | `paths/path_view.js` | NPC paths, wander circles and formation links (O). |
 | `spawns/spawn_markers.js` | Markers for spawns drawn without a model. |
+| `panels/panel_manager.js` | The one owner of floating panels: a column docked on the right below the minimap (`ui.panel_width_px`), each panel with a title bar, collapse and close; Esc closes the last one opened. Detaching comes later. |
+| `inspector/` | The game object inspector (step 4, read only): a right-click without a drag picks a game object (`go_picker.js`: drawn models by their triangles, WMO game objects, markers; nothing behind terrain, buildings or doodads), outlines it (`selection_outline.js`, `inspector.highlight_color`) and shows `GET /api/gameobjects/<spawn id>` in a panel (`go_inspector.js`). |
 | `issues/data_issues.js` | The log of data problems the renderer meets, and those the extractor found (`window.alphaMapsIssues()`). |
 | `commands/` | The command box (Enter, lower left), the command owner (`.help`), `.tel` (teleport by name, search, coords, jump; across maps) and `.time`. |
 | `stats/` | The stats box (hidden by default, I toggles it; shows the camera position), the GPU time (`EXT_disjoint_timer_query_webgl2`) and the GPU memory count. |

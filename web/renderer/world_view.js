@@ -81,6 +81,7 @@ export class WorldView {
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
+    this.mapListeners = [];
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
     // frame with Stormwind and its doodads in the scene. Everything placed computes its world
@@ -216,6 +217,7 @@ export class WorldView {
       try {
         this.disposeMap();
         this.buildMap(next);
+        for (const listener of this.mapListeners) listener(next);
         await this.streamer.start();
         this.applySettings();
       } finally {
@@ -229,6 +231,11 @@ export class WorldView {
     this.camera.place();
     this.map.id = mapId;
     return map;
+  }
+
+  // listener(map) after a switch to another map, once its parts are built (the GO inspector drops its selection).
+  onMapChange(listener) {
+    this.mapListeners.push(listener);
   }
 
   // Every setting is live: called with the changed keys whenever the settings change.
