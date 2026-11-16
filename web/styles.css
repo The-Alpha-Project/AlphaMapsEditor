@@ -241,3 +241,27 @@ tr.invalid input { border-color: var(--error); }
 .inspector-copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem .4rem; }
 .inspector-copy button { padding: .1rem .4rem; font-size: .75rem; }
 .inspector-error { color: #ff8a80; margin: .5rem 0 0; }
+
+/* Editing in place (panels/panel_sections.js): an editable value is underlined with dots; a draft value not saved
+   yet is amber with a dot before it. */
+.editable { display: inline-block; cursor: pointer; text-decoration: underline dotted rgba(138, 150, 166, .6); text-underline-offset: 3px; }
+.editable:hover, .editable:focus { color: #fff; outline: none; }
+.editable.pending { color: #ffd479; }
+.editable.pending::before { content: "● "; font-size: .7em; vertical-align: .15em; }
+.inline-editor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem; }
+.inline-editor input[type="number"], .inline-editor input[type="search"], .inline-editor select {
+  width: 6.2rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: .1rem .3rem; font: inherit;
+}
+.inline-editor input[type="search"] { width: 100%; }
+.inline-editor[data-error] input { border-color: var(--error); }
+.inline-flag { display: block; width: 100%; }
+.inline-warning { display: block; width: 100%; color: var(--waiting); font-size: .75rem; }
+.inline-results { display: flex; flex-direction: column; gap: .15rem; width: 100%; max-height: 12rem; overflow-y: auto; }
+.inspector-copy button.inline-result, button.inline-result { text-align: left; padding: .15rem .4rem; }
+.inline-button, .inline-result {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; font-size: .75rem; line-height: 1.2; padding: .1rem .45rem; cursor: pointer;
+}
+.toolbar-link { color: #9bc4ff; font-size: .8rem; text-decoration: none; }
+.toolbar-link:hover { text-decoration: underline; }

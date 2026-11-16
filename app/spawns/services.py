@@ -9,6 +9,7 @@ from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
 from app.spawns.gameobjects.owner import GameObjectSpawns
+from app.spawns.gameobjects.templates import GameObjectTemplates
 
 
 @dataclass(frozen=True)
@@ -16,5 +17,6 @@ class SpawnServices:
     creatures: CreatureSpawns
     equipment: CreatureEquipment
     gameobjects: GameObjectSpawns
+    gameobject_templates: GameObjectTemplates
     lookups: LookupOwner
     movement: CreatureMovement

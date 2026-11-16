@@ -10,7 +10,7 @@ GET /api/spawns/<map>/<row>_<col>
                       weapons: [{attachment, model, texture}], stand_state,
                       emote: null | {state, animation, problem}, mount: null | {display, exists}}],
      "gameobjects": [{id, entry, exists, name, type, position, rotation, orientation, display, scale,
-                      state, ignored}],
+                      state, ignored, rotation_stored}],
      "creature_displays":   {id: {model, textures: {slot: path}, geosets, humanoid,
                                   equipment: [{attachment, model, texture}],
                                   attachments: {id: [x, y, z]}, alpha,
@@ -47,6 +47,10 @@ GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no su
 Names and data labels are alpha-core's (app/spawns/gameobjects/types.py). template is null when
 gameobject_template lacks the entry; display is null without a template.
 
+GET /api/gameobject-templates?search=<text>&limit=<n>   (the lazy search of a spawn's entry, read only)
+    [{entry, name, type, type_name, display, size, display_doc: {model, wmo, effect_only, invisible}}]
+    by entry (a number) or by the words of the name; display_doc is as in the tile document.
+
 GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
     {"map", "row", "col",
      "paths":      [{spawn, position, orientation, source ("guid" | "entry" | "special"), script_only,
@@ -58,7 +62,7 @@ for the NPC spawns in the tile.
 
 from typing import Any
 
-from flask import Blueprint, Response, jsonify
+from flask import Blueprint, Response, jsonify, request
 
 from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
@@ -98,7 +102,33 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
         return jsonify(gameobject_detail_document(found, services.lookups)), 200
 
     blueprint.add_url_rule("/api/spawns/<int:map_id>/<int:row>_<int:col>", view_func=tile, methods=["GET"])
+
+    def templates() -> tuple[Response, int]:
+        text = request.args.get("search", "")
+        try:
+            limit = int(request.args.get("limit", "20"))
+        except ValueError:
+            return jsonify({"error": "limit is a number"}), 400
+        hits = services.gameobject_templates.search(text, limit)
+        return jsonify(
+            [
+                {
+                    "entry": hit.entry,
+                    "name": hit.name,
+                    "type": hit.type,
+                    "type_name": type_name(hit.type),
+                    "display": hit.display_id,
+                    "size": hit.size,
+                    "display_doc": _gameobject_display(
+                        hit.display_id, services.lookups.gameobject_display(hit.display_id)
+                    ),
+                }
+                for hit in hits
+            ]
+        ), 200
+
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
+    blueprint.add_url_rule("/api/gameobject-templates", view_func=templates, methods=["GET"])
     blueprint.add_url_rule(
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
     )
@@ -365,6 +395,7 @@ def _gameobject(spawn: GameObjectSpawn) -> dict[str, Any]:
         "scale": spawn.scale,
         "state": spawn.state,
         "ignored": spawn.ignored,
+        "rotation_stored": list(spawn.stored_rotation),
     }
 
 

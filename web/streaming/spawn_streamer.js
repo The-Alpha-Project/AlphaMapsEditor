@@ -31,6 +31,8 @@
 // buildings (addBuilding); displays the client data lacks are shown as markers.
 // An NPC's stand and emote states (creature_addon, step 3.8d) pick what it plays while it stands, frozen or
 // playing (unitState); its Stand varies while playing by the client's pick (mdx/mdx_tracks.js StandSchedule).
+// Edits (step 4.3): a game object is shown as the draft has it (draft(id, spawn) -> the spawn as edited, from
+// edits/draft_view.js), and refreshGameObject(id) builds it again after the draft or the stored spawn changed.
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
@@ -50,8 +52,8 @@ const RIDING = Object.freeze({ name: 'Mount', mode: 'loop' });   // ANIM_STATE_M
 
 export class SpawnStreamer {
   constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
-    spawns, placements }) {
-    Object.assign(this, { settings, spawns, placements });
+    spawns, placements, draft = (id, spawn) => spawn }) {
+    Object.assign(this, { settings, spawns, placements, draft });
     this.worn = [];        // worn items still at their bind-pose points: {key, hostKey, hostMatrix, attachment}
     this.wornAll = [];     // every worn item, to follow its creature's animation while playing
     this.seenReady = -1;
@@ -223,7 +225,26 @@ export class SpawnStreamer {
     return instance;
   }
 
-  addGameObject(id, spawn) {
+  // A game object built again: its instance, marker and entry go, and it is added as the draft and the store have it
+  // now (or not at all when the store no longer holds it). A WMO game object is left as it is (none is spawned).
+  refreshGameObject(id) {
+    const key = `g${id}`;
+    const entry = this.entries.get(key);
+    if (entry !== undefined && entry.building) return;
+    if (entry !== undefined) {
+      this.entries.delete(key);
+      const cell = this.grid.get(cellKey(Math.floor(entry.position.x / GRID_CELL), Math.floor(entry.position.z / GRID_CELL)));
+      if (cell !== undefined) cell.splice(cell.indexOf(entry), 1);
+    }
+    this.models.removeInstance(key);
+    const spawn = this.spawns.gameobjects.get(id);
+    if (spawn !== undefined) this.addGameObject(id, spawn);
+    this.lastMarkers = null;
+    this.models.invalidate();
+  }
+
+  addGameObject(id, stored) {
+    const spawn = this.draft(id, stored);
     const [x, y, z] = spawn.position;
     const position = worldToThree(x, y, z, new Vector3());
     const display = spawn.display === null ? undefined : this.spawns.gameobjectDisplays.get(spawn.display);

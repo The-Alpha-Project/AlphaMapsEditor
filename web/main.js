@@ -10,7 +10,12 @@ import { Commands } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
 import { registerTimeCommands } from './commands/time_commands.js';
 import { ChangeSet } from './edits/change_set.js';
-import { wireEditControls } from './edits/edit_controls.js';
+import { ConflictPanel } from './edits/conflict_panel.js';
+import { DraftStorage } from './edits/draft_storage.js';
+import { DraftView } from './edits/draft_view.js';
+import { patchUrl } from './edits/edit_api.js';
+import { showSaved, wireEditControls } from './edits/edit_controls.js';
+import { EditSync } from './edits/edit_sync.js';
 import { EventStream } from './events/event_stream.js';
 import { GoInspector } from './inspector/go_inspector.js';
 import { PanelManager } from './panels/panel_manager.js';
@@ -20,8 +25,10 @@ import { SettingsTable } from './settings/settings_table.js';
 import { StatusPanel } from './status/status_panel.js';
 import { Toolbar } from './toolbar/toolbar.js';
 
-// Messages for the command box's output, once it exists (the edit controls report there).
+// Messages for the command box's output, once it exists (the edit controls report there); the edit sync, once the
+// view exists (Save waits for it).
 const output = { box: null };
+const editing = { sync: null, version: null };   // version: the newest batch id heard before the sync existed
 
 function main() {
   const events = new EventStream('/api/events');
@@ -38,20 +45,29 @@ function main() {
   });
 
   // Edits: the one change set (draft, undo, redo) and its toolbar buttons; every panel's edits go through it.
-  const changes = new ChangeSet();
+  // The draft comes back from this browser's storage (checked against the database once the view runs).
+  const storage = new DraftStorage();
+  const changes = new ChangeSet({ storage });
+  changes.restore(storage.load());
   window.alphaMapsChanges = changes;
-  wireEditControls(changes, new Toolbar(document.querySelector('#toolbar')), {
+  const toolbar = new Toolbar(document.querySelector('#toolbar'));
+  wireEditControls(changes, toolbar, {
     report: (text, kind = 'info') => { if (output.box !== null) output.box.show([{ text, kind }]); },
+    save: () => (editing.sync === null ? Promise.reject(new Error('the 3D view has not started')) : editing.sync.save()),
+  });
+  events.on('edits', (version) => {
+    if (editing.sync !== null) editing.sync.onEditsVersion(version);
+    else editing.version = version;   // the baseline sent on connect, before the view started
   });
 
   wirePanel();
   wireEvents(events, settings, status);
   events.connect();
-  startWorld(settings);
+  startWorld(settings, { changes, toolbar });
 }
 
 // The 3D view needs the settings; until the settings database answers, the status panel says why.
-async function startWorld(settings) {
+async function startWorld(settings, { changes, toolbar }) {
   const message = document.querySelector('#view-message');
   await settingsLoaded(settings);
   try {
@@ -67,7 +83,15 @@ async function startWorld(settings) {
     // Panels dock on the right below the minimap (panels/panel_manager.js); the first is the GO inspector.
     const panels = new PanelManager(settings, { dock: document.querySelector('#panel-dock'),
       minimap: document.querySelector('#minimap') });
-    const inspector = new GoInspector({ view, panels, settings });
+    const templates = new Map();   // template hits from the entry search, shared by the panels and the draft view
+    const inspector = new GoInspector({ view, panels, settings, changes, templates });
+    const draft = new DraftView({ changes, view, templates });
+    new ConflictPanel({ changes, panels });
+    editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version,
+      onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
+    window.alphaMapsEditSync = editing.sync;
+    draft.apply();
+    editing.sync.checkRestored().catch(() => {});
     view.camera.onRightClick = (event) => inspector.inspect(event.clientX, event.clientY);
     settings.onChange(() => {
       view.applySettings();

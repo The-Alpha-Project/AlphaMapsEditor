@@ -1,31 +1,43 @@
 // The one owner of edits (step 4): the draft of every pending change, with undo and redo. Every edit from any
 // panel comes in here (one way in); panels never write anywhere themselves. Nothing reaches alpha-core before
-// Save, and Save goes through the app's owners in one transaction (not built yet: docs/ARKITEKTUR.md, step 4,
-// "Saving").
+// Save, and Save goes through the app's owners in one transaction (app/edits/service.py).
 //
-//   const changes = new ChangeSet()
+//   const changes = new ChangeSet({ saver, storage })
+//       saver(pending) -> Promise<{saved: {batch, rows, affected}} | {conflicts: [...]}>   (edits/edit_api.js)
+//       storage        {load() -> state | null, save(state)}: the draft kept across reloads (edits/draft_storage.js)
 //   changes.edit([{owner, key, field, from, to}], label)   one undo step; owner: 'gameobject', ...; key: the
-//                                       row's id (a spawn id); from: the field's value before this edit
+//                                       row's id (a spawn id); field: its column; from: the value before this edit
 //   changes.undo(), changes.redo()      true when something was undone or redone
 //   changes.canUndo, changes.canRedo, changes.canSave, changes.count   count: fields that differ from their loaded
 //                                       value (a field edited back to it is not pending)
 //   changes.pending() -> [{owner, key, field, loaded, value}]   loaded: the value when first edited (for the
 //                                       conflict check at Save)
 //   changes.valueOf(owner, key, field) -> {value} | undefined   the draft's value of a pending field
+//   changes.isPending(owner, key, field)
 //   changes.undoLabel, changes.redoLabel    what the next undo or redo does, or null
-//   changes.onChange(listener)          after every change of the draft or the stacks
-//   changes.save() -> Promise           not built yet: rejects, and the draft stays
+//   changes.onChange(listener)          after every change of the draft, the stacks or the conflicts
+//   changes.save() -> Promise<result>   all pending fields at once; saved fields leave the draft and both stacks
+//                                       are emptied; on conflicts nothing leaves the draft and `conflicts` is set
+//   changes.conflicts                   [{owner, key, field, loaded, current, mine, reason}] from the last save or
+//                                       check (setConflicts)
+//   changes.resolve(conflict, 'theirs' | 'mine')
+//       theirs: the field leaves the draft (the database's value stands); mine: its loaded value becomes the
+//       database's, so the next save writes it over theirs (only on this explicit choice). Both empty the stacks.
+//   changes.snapshot(), changes.restore(state)   plain data for storage
 //
 // Plain data only (no DOM, no three.js), so it is tested in Node (tests/web/change_set.test.mjs).
 
 const MAX_UNDO = 500;   // undo steps kept; older ones are dropped (their changes stay in the draft)
 
 export class ChangeSet {
-  constructor() {
+  constructor({ saver = null, storage = null } = {}) {
+    this.saver = saver;
+    this.storage = storage;
     this.fields = new Map();   // 'owner|key|field' -> {owner, key, field, loaded, value}: pending ones only
     this.loaded = new Map();   // 'owner|key|field' -> its value when first edited, kept while it is in the stacks
     this.undoStack = [];       // [{label, changes: [{owner, key, field, from, to}]}]
     this.redoStack = [];
+    this.conflicts = [];
     this.listeners = [];
     this.saving = false;
   }
@@ -35,15 +47,15 @@ export class ChangeSet {
   }
 
   get canUndo() {
-    return this.undoStack.length > 0;
+    return this.undoStack.length > 0 && !this.saving;
   }
 
   get canRedo() {
-    return this.redoStack.length > 0;
+    return this.redoStack.length > 0 && !this.saving;
   }
 
   get canSave() {
-    return this.fields.size > 0 && !this.saving;
+    return this.fields.size > 0 && !this.saving && this.saver !== null;
   }
 
   get undoLabel() {
@@ -59,6 +71,7 @@ export class ChangeSet {
   }
 
   edit(changes, label) {
+    if (this.saving) return;
     const real = changes.filter((change) => !same(change.from, change.to));
     if (real.length === 0) return;
     for (const change of real) this.set(change, change.to);
@@ -69,6 +82,7 @@ export class ChangeSet {
   }
 
   undo() {
+    if (this.saving) return false;
     const step = this.undoStack.pop();
     if (step === undefined) return false;
     for (const change of [...step.changes].reverse()) this.set(change, change.from);
@@ -78,6 +92,7 @@ export class ChangeSet {
   }
 
   redo() {
+    if (this.saving) return false;
     const step = this.redoStack.pop();
     if (step === undefined) return false;
     for (const change of step.changes) this.set(change, change.to);
@@ -95,8 +110,70 @@ export class ChangeSet {
     return found === undefined ? undefined : { value: found.value };
   }
 
-  save() {
-    return Promise.reject(new Error('Saving is not built yet: changes stay in the draft'));
+  isPending(owner, key, field) {
+    return this.fields.has(fieldKey(owner, key, field));
+  }
+
+  async save() {
+    if (!this.canSave) throw new Error(this.saver === null ? 'saving is not available' : 'nothing to save');
+    const sent = this.pending();
+    this.saving = true;
+    this.changed();
+    try {
+      const result = await this.saver(sent);
+      if (result.conflicts !== undefined) {
+        this.conflicts = result.conflicts;
+      } else {
+        for (const field of sent) {
+          const id = fieldKey(field.owner, field.key, field.field);
+          const now = this.fields.get(id);
+          if (now !== undefined && same(now.value, field.value)) this.fields.delete(id);
+        }
+        this.loaded = new Map([...this.loaded].filter(([id]) => this.fields.has(id)));
+        this.undoStack = [];
+        this.redoStack = [];
+        this.conflicts = [];
+      }
+      return result;
+    } finally {
+      this.saving = false;
+      this.changed();
+    }
+  }
+
+  setConflicts(conflicts) {
+    this.conflicts = conflicts;
+    this.changed();
+  }
+
+  resolve(conflict, choice) {
+    const id = fieldKey(conflict.owner, conflict.key, conflict.field);
+    if (choice === 'theirs') {
+      this.fields.delete(id);
+      this.loaded.delete(id);
+    } else {
+      const found = this.fields.get(id);
+      if (found !== undefined) found.loaded = conflict.current;
+      this.loaded.set(id, conflict.current);
+    }
+    this.undoStack = [];
+    this.redoStack = [];
+    this.conflicts = this.conflicts.filter((other) => fieldKey(other.owner, other.key, other.field) !== id);
+    this.changed();
+  }
+
+  snapshot() {
+    return { version: 1, fields: this.pending(), loaded: [...this.loaded], undo: this.undoStack, redo: this.redoStack };
+  }
+
+  restore(state) {
+    if (state === null || state.version !== 1) return false;
+    this.fields = new Map(state.fields.map((field) => [fieldKey(field.owner, field.key, field.field), field]));
+    this.loaded = new Map(state.loaded);
+    this.undoStack = state.undo;
+    this.redoStack = state.redo;
+    this.changed();
+    return true;
   }
 
   // --- inside ---------------------------------------------------------------------------------
@@ -110,6 +187,7 @@ export class ChangeSet {
   }
 
   changed() {
+    if (this.storage !== null) this.storage.save(this.snapshot());
     for (const listener of this.listeners) listener(this);
   }
 }

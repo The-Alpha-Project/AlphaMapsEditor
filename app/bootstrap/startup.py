@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from app.cache.warmer import CacheWarmer
 from app.config import AppConfig
 from app.database.pool import ConnectionPool
+from app.edits.service import EditService
 from app.events.hub import EventHub
 from app.locations.owner import LocationOwner
 from app.lookups.owner import LookupOwner
@@ -29,7 +30,8 @@ from app.settings.watcher import SettingsVersionWatcher
 from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
-from app.spawns.gameobjects.owner import GameObjectSpawns
+from app.spawns.gameobjects.owner import EDIT_OWNER, GameObjectSpawns
+from app.spawns.gameobjects.templates import GameObjectTemplates
 from app.spawns.services import SpawnServices
 from app.status.board import StatusBoard
 from app.status.monitor import StatusMonitor
@@ -49,6 +51,7 @@ class Services:
     settings_watcher: SettingsVersionWatcher
     spawns: SpawnServices
     locations: LocationOwner
+    edits: EditService
 
 
 def bootstrap(config: AppConfig) -> Services:
@@ -65,20 +68,33 @@ def bootstrap(config: AppConfig) -> Services:
     settings_watcher = SettingsVersionWatcher(settings, hub)
     # Spawns are read from alpha-core's world database by schema name, on their own pool.
     alpha_pool = ConnectionPool(config.database, database=None, max_size=8)
+    gameobjects = GameObjectSpawns(alpha_pool, settings)
     spawns = SpawnServices(
         creatures=CreatureSpawns(alpha_pool, settings),
         equipment=CreatureEquipment(alpha_pool, settings),
-        gameobjects=GameObjectSpawns(alpha_pool, settings),
+        gameobjects=gameobjects,
+        gameobject_templates=GameObjectTemplates(alpha_pool, settings),
         lookups=LookupOwner(config.cache_dir),
         movement=CreatureMovement(alpha_pool, settings),
     )
     locations = LocationOwner(alpha_pool, settings)
+    # Saving edits (step 4.3): the one way in for writing alpha-core's data, with the change log in our
+    # database on the same server, on its own pool (one transaction per save).
+    edits_pool = ConnectionPool(config.database, database=None, max_size=2)
+    edits = EditService(edits_pool, config.database.settings_database, {EDIT_OWNER: gameobjects}, hub)
 
     # Steps 2-6 once, synchronously, so the first page load already has a status.
     status_monitor.check_once()
     settings_watcher.poll_once()
     mode = status_board.current()[1].mode
     log.info("startup checks done, mode: %s", mode)
+
+    try:
+        edits.publish_latest()
+    except (
+        Exception
+    ):  # the log tables come with the settings migrations; a page then starts from its first event
+        log.warning("edits: could not read the newest batch", exc_info=True)
 
     status_monitor.start()
     settings_watcher.start()
@@ -93,4 +109,5 @@ def bootstrap(config: AppConfig) -> Services:
         settings_watcher=settings_watcher,
         spawns=spawns,
         locations=locations,
+        edits=edits,
     )

@@ -84,6 +84,7 @@ export class WorldView {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
     this.mapListeners = [];
+    this.spawnDraft = null;   // (id, spawn) -> the game object spawn as the draft has it (edits/draft_view.js)
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
     // frame with Stormwind and its doodads in the scene. Everything placed computes its world
@@ -176,7 +177,8 @@ export class WorldView {
     this.lineOfSight = new LineOfSight({ terrain: this.streamer, wmos: this.wmos, doodads: this.doodads,
       tiles: map.fineTiles });
     this.spawnStore = new SpawnStore({ loader, map });
-    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
+    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore,
+      draft: (id, spawn) => (this.spawnDraft === null ? spawn : this.spawnDraft(id, spawn)) });
     // NPC movement (movement/movement_store.js): the paths view (paths/path_view.js, on or off as it was on the
     // previous map) and the walkers (movement/npc_walkers.js).
     this.movementStore = new MovementStore({ loader, map });

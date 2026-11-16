@@ -7,6 +7,14 @@
     owner.detail(spawn_id) -> GameObjectDetail | None
         every column of the spawn and its template, the quests it starts and ends and its pools (GO inspector)
 
+Editing (step 4.3; through app/edits/service.py only, inside its transaction):
+    owner.EDIT_OWNER, owner.edit_table() -> (database, table)
+    owner.edit_value(column, value) -> the value as stored, or raises EditRefused (the fields below only)
+    owner.lock_row(tx, spawn_id, columns) -> {column: value} | None     SELECT ... FOR UPDATE
+    owner.check_row(tx, spawn_id, values, current)                      rules across columns and tables
+    owner.update_row(tx, spawn_id, values)
+    owner.place_of(row) -> (map, x, y)                                  for the tiles to reload
+
 Queried per map and filtered on x/y without an index, like the creatures.
 
 Rotation as alpha-core sends GAMEOBJECT_ROTATION (GameObjectManager.py):
@@ -17,10 +25,11 @@ that quaternion and scales it by the template's size
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.database.pool import ConnectionPool
-from app.database.queries import Row, fetch_all, fetch_one, quote_identifier
+from app.database.queries import Row, Transaction, fetch_all, fetch_one, quote_identifier
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
 from app.spawns.tiles import tile_bounds
@@ -138,9 +147,63 @@ class GameObjectSpawn:
     scale: float
     state: int
     ignored: bool
+    stored_rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # spawn_rotation0..3 as stored
+
+
+class EditRefused(ValueError):
+    """An edit the owner does not accept: unknown field, wrong type or out of range."""
+
+
+EDIT_OWNER = "gameobject"
+SPAWN_FLAGS_FOR_GAMEOBJECTS = 0x0F  # ObjectSpawnFlags 0x10-0x40 are for creatures only
+SPAWN_STATES = (0, 1, 2)
+FLOAT_COLUMNS = (
+    "spawn_positionX",
+    "spawn_positionY",
+    "spawn_positionZ",
+    "spawn_orientation",
+    "spawn_rotation0",
+    "spawn_rotation1",
+    "spawn_rotation2",
+    "spawn_rotation3",
+)
+COORDINATE_LIMIT = 20000.0  # yards; every 0.5.3 map lies within 17 066 of its centre
+ROTATION_LIMIT = 1.0
+ORIENTATION_LIMIT = 4 * math.pi
+RESPAWN_LIMIT = 2**31 - 1
+EDITABLE_COLUMNS = (
+    *FLOAT_COLUMNS,
+    "spawn_spawntimemin",
+    "spawn_spawntimemax",
+    "spawn_state",
+    "spawn_flags",
+    "ignored",
+    "spawn_entry",
+)
+
+# Whole-number columns: what is accepted, and the rule said when not.
+_INT_RULES: dict[str, tuple[Callable[[int], bool], str]] = {
+    "ignored": (lambda n: n in (0, 1), "0 or 1"),
+    "spawn_state": (lambda n: n in SPAWN_STATES, "0, 1 or 2"),
+    "spawn_flags": (
+        lambda n: n >= 0 and not n & ~SPAWN_FLAGS_FOR_GAMEOBJECTS,
+        "only Active, Disabled, Random and Dynamic respawn (0x0F)",
+    ),
+    "spawn_spawntimemin": (lambda n: abs(n) <= RESPAWN_LIMIT, "out of range"),
+    "spawn_spawntimemax": (lambda n: abs(n) <= RESPAWN_LIMIT, "out of range"),
+    "spawn_entry": (lambda n: 0 < n < 2**24, "a gameobject_template entry"),
+}
+
+_LOCK_SQL = (
+    "SELECT spawn_map, spawn_positionX, spawn_positionY, {columns} FROM {db}.spawns_gameobjects "
+    "WHERE spawn_id = %s FOR UPDATE"
+)
+_TEMPLATE_EXISTS_SQL = "SELECT entry FROM {db}.gameobject_template WHERE entry = %s"
 
 
 class GameObjectSpawns:
+    EDIT_KEY_COLUMN = "spawn_id"
+
     def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
         self._pool = pool
         self._settings = settings
@@ -169,6 +232,75 @@ class GameObjectSpawns:
         }
         pools = fetch_all(self._pool, _POOLS_SQL.format(db=database), (spawn_id, entry))
         return _detail(row, quests["gameobject_quest_starter"], quests["gameobject_quest_finisher"], pools)
+
+    # --- Editing --------------------------------------------------------------------------
+
+    def edit_table(self) -> tuple[str, str]:
+        return str(self._settings.get_value(WORLD_DATABASE_SETTING)), "spawns_gameobjects"
+
+    def edit_value(self, column: str, value: object) -> int | float:
+        """The value as it is stored, for the draft's and the database's values alike."""
+        if column not in EDITABLE_COLUMNS:
+            raise EditRefused(f"{column} cannot be edited here")
+        if column in FLOAT_COLUMNS:
+            number = float(_number(column, value, float))
+            limit = (
+                COORDINATE_LIMIT
+                if column.startswith("spawn_position")
+                else ORIENTATION_LIMIT
+                if column == "spawn_orientation"
+                else ROTATION_LIMIT
+            )
+            if not math.isfinite(number) or abs(number) > limit:
+                raise EditRefused(f"{column} must lie within ±{limit:g}")
+            return number
+        number = int(_number(column, value, int))
+        accepted, rule = _INT_RULES[column]
+        if not accepted(number):
+            raise EditRefused(f"{column}: {rule}")
+        return number
+
+    def lock_row(self, tx: Transaction, spawn_id: int, columns: list[str]) -> Row | None:
+        for column in columns:
+            if column not in EDITABLE_COLUMNS:
+                raise EditRefused(f"{column} cannot be edited here")
+        respawn = ("spawn_spawntimemin", "spawn_spawntimemax")
+        if any(column in respawn for column in columns):  # both, for the min <= max check
+            columns = list(dict.fromkeys([*columns, *respawn]))
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        listed = ", ".join(quote_identifier(column) for column in columns)
+        return tx.fetch_one(_LOCK_SQL.format(db=database, columns=listed), (spawn_id,))
+
+    def check_row(self, tx: Transaction, spawn_id: int, values: dict[str, int | float], current: Row) -> None:
+        del spawn_id
+        if "spawn_entry" in values:
+            database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+            if tx.fetch_one(_TEMPLATE_EXISTS_SQL.format(db=database), (values["spawn_entry"],)) is None:
+                raise EditRefused(f"gameobject_template has no entry {values['spawn_entry']}")
+        if "spawn_spawntimemin" in values or "spawn_spawntimemax" in values:
+            low = (
+                values["spawn_spawntimemin"]
+                if "spawn_spawntimemin" in values
+                else current["spawn_spawntimemin"]
+            )
+            high = (
+                values["spawn_spawntimemax"]
+                if "spawn_spawntimemax" in values
+                else current["spawn_spawntimemax"]
+            )
+            if int(low) > int(high):
+                raise EditRefused("spawntimemin is above spawntimemax")
+
+    def update_row(self, tx: Transaction, spawn_id: int, values: dict[str, int | float]) -> None:
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        assignments = ", ".join(f"{quote_identifier(column)} = %s" for column in values)
+        tx.execute(
+            f"UPDATE {database}.spawns_gameobjects SET {assignments} WHERE spawn_id = %s",
+            (*values.values(), spawn_id),
+        )
+
+    def place_of(self, row: Row) -> tuple[int, float, float]:
+        return int(row["spawn_map"]), float(row["spawn_positionX"]), float(row["spawn_positionY"])
 
 
 def sent_rotation(
@@ -207,6 +339,7 @@ def _spawn(row: Row) -> GameObjectSpawn:
         scale=float(row["size"]) if exists else 1.0,
         state=int(row["spawn_state"]),
         ignored=bool(row["ignored"]),
+        stored_rotation=(columns[0], columns[1], columns[2], columns[3]),
     )
 
 
@@ -267,3 +400,13 @@ def _quest(row: Row) -> QuestLink:
         title=str(title) if title is not None else None,
         ignored=bool(row["quest_ignored"]),
     )
+
+
+def _number(column: str, value: object, kind: type) -> float:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)):
+        if kind is int and isinstance(value, float) and not value.is_integer():
+            raise EditRefused(f"{column} is a whole number")
+        return value
+    raise EditRefused(f"{column} is a number")

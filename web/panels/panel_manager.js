@@ -89,10 +89,11 @@ export class PanelManager {
     }
   }
 
-  focus(id) {
+  // scroll: false for a press inside the panel (scrolling then would move what is being clicked).
+  focus(id, { scroll = true } = {}) {
     const panel = this.panels.get(id);
     if (panel === undefined || this.focused === id) {
-      if (panel !== undefined) panel.element.scrollIntoView({ block: 'nearest' });
+      if (panel !== undefined && scroll) panel.element.scrollIntoView({ block: 'nearest' });
       return;
     }
     const before = this.panels.get(this.focused);
@@ -101,7 +102,7 @@ export class PanelManager {
     panel.setFocused(true);
     if (panel.collapsed) panel.setCollapsed(false);
     this.arrange();
-    panel.element.scrollIntoView({ block: 'nearest' });
+    if (scroll) panel.element.scrollIntoView({ block: 'nearest' });
   }
 
   close(id) {
@@ -122,6 +123,7 @@ export class PanelManager {
     if (event.key !== 'Escape' || this.focused === null) return;
     const tag = event.target && event.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (event.target && event.target.closest && event.target.closest('.inline-editor')) return;   // its own Esc
     if (this.minimap.classList.contains('minimap-full')) return;
     this.close(this.focused);
   }
@@ -142,7 +144,7 @@ class Panel {
     this.body.className = 'dock-panel-body';
     this.element.append(bar, this.body);
     this.collapsed = false;
-    this.element.addEventListener('pointerdown', () => manager.focus(id));
+    this.element.addEventListener('pointerdown', () => manager.focus(id, { scroll: false }));
     this.element.addEventListener('pointerenter', () => this.hover(true));
     this.element.addEventListener('pointerleave', () => this.hover(false));
   }

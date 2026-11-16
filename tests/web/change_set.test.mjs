@@ -6,7 +6,7 @@ import { ChangeSet } from '../../web/edits/change_set.js';
 const state = (from, to) => ({ owner: 'gameobject', key: 26242, field: 'spawn_state', from, to });
 
 test('an edit is pending until undone, and comes back on redo', () => {
-  const changes = new ChangeSet();
+  const changes = new ChangeSet({ saver: async () => ({ saved: {} }) });
   assert.equal(changes.canSave, false);
   changes.edit([state(1, 0)], 'state');
   assert.equal(changes.count, 1);
@@ -56,9 +56,52 @@ test('an edit that changes nothing is not a step; listeners hear every change', 
   assert.equal(heard, 3);
 });
 
-test('save is not built: it rejects and the draft stays', async () => {
+test('without a saver nothing can be saved', async () => {
   const changes = new ChangeSet();
   changes.edit([state(1, 0)], 'state');
+  assert.equal(changes.canSave, false);
   await assert.rejects(changes.save());
   assert.equal(changes.count, 1);
+});
+
+test('a save takes the saved fields out of the draft and empties the stacks', async () => {
+  let sent = null;
+  const changes = new ChangeSet({ saver: async (pending) => { sent = pending; return { saved: { batch: 7 } }; } });
+  changes.edit([state(1, 0)], 'state');
+  const result = await changes.save();
+  assert.equal(result.saved.batch, 7);
+  assert.deepEqual(sent, [{ owner: 'gameobject', key: 26242, field: 'spawn_state', loaded: 1, value: 0 }]);
+  assert.equal(changes.count, 0);
+  assert.equal(changes.canUndo, false);
+  assert.equal(changes.canRedo, false);
+});
+
+test('conflicts keep the draft; theirs drops the field, mine takes the current value as loaded', async () => {
+  const conflict = { owner: 'gameobject', key: 26242, field: 'spawn_state', loaded: 1, current: 2, mine: 0 };
+  const changes = new ChangeSet({ saver: async () => ({ conflicts: [conflict] }) });
+  changes.edit([state(1, 0)], 'state');
+  await changes.save();
+  assert.equal(changes.count, 1);
+  assert.equal(changes.conflicts.length, 1);
+  changes.resolve(conflict, 'mine');
+  assert.deepEqual(changes.pending()[0], { owner: 'gameobject', key: 26242, field: 'spawn_state', loaded: 2, value: 0 });
+  assert.equal(changes.conflicts.length, 0);
+  changes.setConflicts([conflict]);
+  changes.resolve(conflict, 'theirs');
+  assert.equal(changes.count, 0);
+});
+
+test('the draft and its stacks survive a snapshot and a restore (a page reload)', () => {
+  let stored = null;
+  const changes = new ChangeSet({ storage: { save: (state) => { stored = JSON.parse(JSON.stringify(state)); } } });
+  changes.edit([state(1, 0)], 'state');
+  changes.edit([state(0, 2)], 'again');
+  changes.undo();
+  const again = new ChangeSet();
+  assert.equal(again.restore(stored), true);
+  assert.deepEqual(again.valueOf('gameobject', 26242, 'spawn_state'), { value: 0 });
+  assert.equal(again.undoLabel, 'state');
+  assert.equal(again.redoLabel, 'again');
+  again.redo();
+  assert.deepEqual(again.valueOf('gameobject', 26242, 'spawn_state'), { value: 2 });
 });

@@ -3,11 +3,14 @@
 // what alpha-core holds for it, from GET /api/gameobjects/<spawn id> (app/spawns/routes.py), and outlines it
 // (inspector/selection_outline.js). Nothing is written anywhere.
 //
-//   const inspector = new GoInspector({ view, panels, settings })
+//   const inspector = new GoInspector({ view, panels, settings, changes, templates })
+//       changes    the change set (edits/change_set.js): every edit made in a panel goes there, nothing else
+//       templates  Map entry -> template hit, shared with edits/draft_view.js
 //   inspector.inspect(clientX, clientY)   a right-click: opens (or focuses) the panel of the game object there;
 //                                         a click on nothing changes nothing
 //   inspector.goTo(id)                    the camera a few yards from the object, looking at it (the Go button)
 //   inspector.clear()                     every game object panel closed
+//   inspector.reload(ids)                 the open panels of these spawns fetched again (after a save)
 //   inspector.selected                    the focused panel's object, {id, key}, or null
 //   inspector.applySettings()
 //
@@ -17,24 +20,32 @@
 // an outline shows whenever its object is on the current map and shown (found again a few times a second).
 // Go: from the camera's side when the object is on this map and near, else in front of it by its orientation;
 // on another map the map switches as .tel does; the page address follows.
+// Editing (step 4.3): a panel's editable rows (inspector/go_sections.js) go through editorFor, which turns them
+// into change set steps; the panel shows the draft's values. An orientation edit also turns the stored rotation
+// (spawn_rotation0..3) by the same angle around the up axis when it is set; when its z and w are 0, alpha-core
+// sends the rotation made from the orientation, so the orientation alone is changed.
 
 import { writeAddress } from '../camera/address.js';
+import { searchTemplates } from '../edits/edit_api.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { Box3, Vector3 } from 'three';
 import { GoPicker } from './go_picker.js';
 import { goSections, goTitle, tileSections } from './go_sections.js';
 import { SelectionOutline } from './selection_outline.js';
 
-const OUTLINE_CHECK_MS = 300;   // how often outlines not yet shown are looked for
+const OUTLINE_CHECK_MS = 300;   // how often the open outlines are placed again (found, moved by an edit)
 const GO_MIN_YARDS = 4;         // the Go distance: the object's size x GO_SIZE_FACTOR, within these
 const GO_MAX_YARDS = 150;
 const GO_SIZE_FACTOR = 2.2;
 const GO_NEAR_YARDS = 300;      // within this the camera keeps its side of the object
 const GO_LIFT = 0.35;           // the camera this much of the distance above the object's centre
+const OWNER = 'gameobject';
+const TURN = 2 * Math.PI;
 
 export class GoInspector {
-  constructor({ view, panels, settings }) {
-    Object.assign(this, { view, panels, settings });
+  constructor({ view, panels, settings, changes = null, templates = new Map() }) {
+    Object.assign(this, { view, panels, settings, changes, templates });
+    if (changes !== null) changes.onChange(() => this.showAll());
     this.picker = new GoPicker();
     this.open = new Map();     // spawn id -> {id, key, map, detail, outline, hovered}
     view.onMapChange(() => { for (const item of this.open.values()) item.outline.hide(); });
@@ -79,7 +90,13 @@ export class GoInspector {
     });
     this.emphasise();
     panel.showMessage('Loading…');
-    fetch(`/api/gameobjects/${id}`)
+    this.load(item, panel, spawn);
+    return panel;
+  }
+
+  load(item, panel, spawn) {
+    const id = item.id;
+    return fetch(`/api/gameobjects/${id}`)
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
@@ -90,17 +107,73 @@ export class GoInspector {
         item.detail = detail;
         item.map = detail.map;
         panel.setTitle(goTitle(detail.template, id));
-        panel.show(goSections(detail, { issues: issuesOf(detail), onGo: (button) => this.goTo(id).catch((error) => {
-          button.textContent = 'Failed';
-          button.title = String(error.message || error);
-        }) }));
+        this.show(item);
       })
       .catch((error) => {
         if (this.open.get(id) !== item) return;
         panel.showMessage(`Could not read game object ${id}: ${error.message || error}`, 'error',
           spawn === undefined ? [] : tileSections(spawn));
       });
-    return panel;
+  }
+
+  show(item) {
+    const panel = this.panels.get(panelId(item.id));
+    if (panel === undefined || item.detail === null) return;
+    if (panel.body.querySelector('.inline-editor') !== null) return;   // not under an editor in use
+    const scroll = panel.body.scrollTop;
+    panel.show(goSections(item.detail, {
+      issues: issuesOf(item.detail),
+      onGo: (button) => this.goTo(item.id).catch((error) => {
+        button.textContent = 'Failed';
+        button.title = String(error.message || error);
+      }),
+      edit: this.changes === null ? null : this.editorFor(item),
+    }));
+    panel.body.scrollTop = scroll;
+  }
+
+  showAll() {
+    for (const item of this.open.values()) this.show(item);
+  }
+
+  reload(ids) {
+    for (const id of ids) {
+      const item = this.open.get(id);
+      const panel = this.panels.get(panelId(id));
+      if (item !== undefined && panel !== undefined) this.load(item, panel, this.view.spawnStore.gameobjects.get(id));
+    }
+  }
+
+  // The panel's way into the change set for one spawn: values are the draft's, else the loaded detail's.
+  editorFor(item) {
+    const id = item.id;
+    const base = baseColumns(item.detail);
+    const value = (column) => {
+      const found = this.changes.valueOf(OWNER, id, column);
+      return found === undefined ? base[column] : found.value;
+    };
+    const name = item.detail.template === null ? 'game object' : item.detail.template.name;
+    const set = (values, label) => this.changes.edit(Object.entries(values).map(([column, to]) => ({
+      owner: OWNER, key: id, field: column, from: value(column), to })), `${label} of ${name} ${id}`);
+    return {
+      value,
+      pending: (column) => this.changes.isPending(OWNER, id, column),
+      was: (column) => String(base[column]),
+      set,
+      turn: (radians) => {
+        const next = ((radians % TURN) + TURN) % TURN;
+        const stored = [0, 1, 2, 3].map((i) => value(`spawn_rotation${i}`));
+        if (stored[2] === 0 && stored[3] === 0) { set({ spawn_orientation: next }, 'turn'); return; }
+        const [x, y, z, w] = turnAroundUp(stored, next - value('spawn_orientation'));
+        set({ spawn_orientation: next, spawn_rotation0: x, spawn_rotation1: y, spawn_rotation2: z, spawn_rotation3: w },
+          'turn');
+      },
+      searchEntry: async (text) => (await searchTemplates(text)).map((hit) => {
+        this.templates.set(hit.entry, hit);
+        return { value: hit.entry, label: `${hit.entry} ${hit.name} · ${hit.type_name}` };
+      }),
+      entryName: (entry) => (this.templates.has(entry) ? this.templates.get(entry).name : ''),
+    };
   }
 
   clear() {
@@ -121,9 +194,10 @@ export class GoInspector {
     for (const item of this.open.values()) item.outline.setStrong(item.id === focused || item.hovered);
   }
 
+  // Every open outline placed again where its object is shown now (also after an edit moved it).
   findOutlines() {
     for (const item of this.open.values()) {
-      if (item.outline.shown || !this.view.map.ids.includes(item.map)) continue;
+      if (!this.view.map.ids.includes(item.map)) continue;
       const box = this.picker.boxOf(this.view, item.key);
       if (box !== null) item.outline.show(box);
     }
@@ -143,8 +217,9 @@ export class GoInspector {
     let dy = camera.world.y - centre.y;
     const flat = Math.hypot(dx, dy);
     if (!here || flat < 0.01 || Math.hypot(flat, camera.world.z - centre.z) > GO_NEAR_YARDS) {
-      dx = Math.cos(detail.orientation);   // in front of it: facing 0 is north (+x), pi/2 west (+y)
-      dy = Math.sin(detail.orientation);
+      const orientation = this.draftValue(item, 'spawn_orientation', detail.orientation);
+      dx = Math.cos(orientation);   // in front of it: facing 0 is north (+x), pi/2 west (+y)
+      dy = Math.sin(orientation);
     }
     const length = Math.hypot(dx, dy);
     const place = { x: centre.x + (dx / length) * distance, y: centre.y + (dy / length) * distance,
@@ -156,12 +231,18 @@ export class GoInspector {
     writeAddress(detail.map, camera);
   }
 
+  draftValue(item, column, base) {
+    const found = this.changes === null ? undefined : this.changes.valueOf(OWNER, item.id, column);
+    return found === undefined ? base : found.value;
+  }
+
   // The object's centre (world axes) and size in yards: from its shown box when it is on this map, else its spawn
   // point lifted a little.
   targetOf(item, here) {
     const box = here ? this.picker.boxOf(this.view, item.key) : null;
     if (box === null) {
-      const [x, y, z] = item.detail.position;
+      const [x, y, z] = ['X', 'Y', 'Z'].map((axis, i) => this.draftValue(item, `spawn_position${axis}`,
+        item.detail.position[i]));
       return { centre: { x, y, z: z + 1 }, size: 1.5 };
     }
     const world = new Box3(box.min, box.max).applyMatrix4(box.matrix);
@@ -170,6 +251,26 @@ export class GoInspector {
     // three.js (x, y, z) is world (-y, z, -x)
     return { centre: { x: -middle.z, y: -middle.x, z: middle.y }, size: Math.max(extent.x, extent.y, extent.z) };
   }
+}
+
+// The loaded values of the editable columns, as the database stores them (app/spawns/gameobjects/owner.py).
+function baseColumns(detail) {
+  const [x, y, z] = detail.position;
+  const [r0, r1, r2, r3] = detail.rotation.stored;
+  return {
+    spawn_positionX: x, spawn_positionY: y, spawn_positionZ: z, spawn_orientation: detail.orientation,
+    spawn_rotation0: r0, spawn_rotation1: r1, spawn_rotation2: r2, spawn_rotation3: r3,
+    spawn_spawntimemin: detail.spawn.respawn_min, spawn_spawntimemax: detail.spawn.respawn_max,
+    spawn_state: detail.spawn.state, spawn_flags: detail.spawn.flags, ignored: detail.spawn.ignored ? 1 : 0,
+    spawn_entry: detail.entry,
+  };
+}
+
+// The quaternion (x, y, z, w; world axes) turned by `angle` around the world's up axis: q_up(angle) * q.
+function turnAroundUp([x, y, z, w], angle) {
+  const s = Math.sin(angle / 2);
+  const c = Math.cos(angle / 2);
+  return [c * x - s * y, c * y + s * x, c * z + s * w, c * w - s * z].map((v) => Number(v.toFixed(6)));
 }
 
 function panelId(id) {

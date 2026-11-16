@@ -4,6 +4,8 @@
 //   const toolbar = new Toolbar(container)
 //   toolbar.addButton({ id, label, title, run, enabled })   enabled() -> boolean, asked on every refresh()
 //   toolbar.addStatus({ id, text })                         text() -> string, asked on every refresh()
+//   toolbar.addLink({ id, label, title })                   a link, hidden until setLink gives it an address
+//   toolbar.setLink(id, { href, label, title } | null)
 //   toolbar.addSeparator()
 //   toolbar.refresh()                                       after anything the buttons depend on changed
 //   toolbar.button(id) -> HTMLButtonElement
@@ -39,6 +41,27 @@ export class Toolbar {
     this.statuses.push({ element, text });
     this.refresh();
     return element;
+  }
+
+  addLink({ id, label, title }) {
+    const element = document.createElement('a');
+    element.className = 'toolbar-link';
+    element.textContent = label;
+    element.title = title;
+    element.hidden = true;
+    element.setAttribute('download', '');
+    this.container.append(element);
+    (this.links || (this.links = new Map())).set(id, element);
+    return element;
+  }
+
+  setLink(id, link) {
+    const element = this.links.get(id);
+    element.hidden = link === null;
+    if (link === null) return;
+    element.href = link.href;
+    if (link.label) element.textContent = link.label;
+    if (link.title) element.title = link.title;
   }
 
   addSeparator() {
