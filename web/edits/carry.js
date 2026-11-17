@@ -6,7 +6,7 @@
 //   carry.pickUp() -> [command output lines]       the focused panel's spawn onto the stack (its panel closes)
 //   carry.place() -> [command output lines]        the top of the stack follows the mouse; a click puts it down,
 //                                                  Shift+click puts it down and takes the next; Esc keeps it carried
-//   carry.pickUpAt(x, y), carry.placeAt(x, y)      the mouse's way (Alt+right-click, Ctrl+right-click; main.js):
+//   carry.pickUpAt(x, y), carry.placeAt(x, y)      the mouse's way (Ctrl+left-click, Ctrl+right-click; main.js):
 //                                                  the spawn under the pointer picked up; the top of the stack put
 //                                                  down at once on the surface under the pointer
 //   carry.stack() -> [{kind, id, seq, map, name}]  bottom first; carry.count; carry.isCarried(kind, id)
@@ -111,7 +111,7 @@ export class Carry {
   // The top of the stack when it can be put down here, or the command output lines saying why not (an array).
   top() {
     const top = this.stack().at(-1);
-    if (top === undefined) return [error('Nothing is carried: .pickup (or Alt+right-click) picks a spawn up.')];
+    if (top === undefined) return [error('Nothing is carried: .pickup (or Ctrl+left-click) picks a spawn up.')];
     if (!this.view.map.ids.includes(top.map)) {
       return [error(`${top.name} was picked up on map ${top.map}: go there to put it down.`)];
     }

@@ -43,7 +43,8 @@ export class Placement {
     const canvas = view.canvas;
     canvas.addEventListener('pointermove', (event) => { this.mouse = { x: event.clientX, y: event.clientY }; });
     canvas.addEventListener('pointerdown', (event) => {
-      if (event.button === 0 && this.current !== null) this.press = { x: event.clientX, y: event.clientY };
+      // Ctrl+left-click is picking up (edits/carry.js), not placing
+      if (event.button === 0 && !event.ctrlKey && this.current !== null) this.press = { x: event.clientX, y: event.clientY };
     });
     canvas.addEventListener('pointerup', (event) => {
       if (event.button !== 0 || this.current === null || this.press === null) return;
