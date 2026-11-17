@@ -252,6 +252,23 @@ export class SpawnStreamer {
     this.models.invalidate();
   }
 
+  // An NPC's draft moved or turned it (edits/npc_draft.js): its instance moved in place, keeping its scale, so it is
+  // never rebuilt (no marker while its model would be added again); its worn items and rider follow its matrix
+  // (followWorn). Into another grid cell: built again there.
+  placeCreature(id, [x, y, z], orientation) {
+    const key = `c${id}`;
+    const instance = this.models.instances.get(key);
+    if (instance === undefined) { this.refreshCreature(id); return; }
+    const position = worldToThree(x, y, z, new Vector3());
+    const scale = new Vector3().setFromMatrixScale(instance.matrix);
+    const cell = cellKey(Math.floor(position.x / GRID_CELL), Math.floor(position.z / GRID_CELL));
+    if (instance.cell !== cell) { this.refreshCreature(id); return; }
+    this.models.moveInstance(key, new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, orientation),
+      scale));
+    this.moveEntry(key, position);
+    this.followWorn();
+  }
+
   // A game object built again: its instance, marker and entry go, and it is added as the draft and the store have it
   // now (or not at all when the store no longer holds it). A WMO game object is left as it is (none is spawned).
   refreshGameObject(id) {

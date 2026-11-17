@@ -6,6 +6,8 @@
 //   npcs.effective(id, spawn) -> spawn    as edited (view.creatureDraft)
 //   npcs.equipmentUsers = (entry) -> [spawn ids]   which shown NPCs carry an equipment set (their open panels)
 //   npcs.release(id)                  after a save: the stored spawn shows again
+// A change of position or orientation alone moves the NPC's model in place (spawn_streamer.js placeCreature): it is
+// not built again, so no marker shows while it is turned or moved.
 //
 // Owners and keys (edits/change_set.js): 'creature' (spawns_creatures, the spawn id), 'creature_addon' (the spawn
 // id), 'creature_template' (the entry), 'creature_equipment' (the set's entry). Position, orientation and ignored
@@ -29,6 +31,22 @@ export class NpcDraft {
     this.looks = new Map();      // spawn id -> {key, creature} the look of the draft state `key`
     this.asking = new Map();     // spawn id -> the key being asked
     this.equipmentUsers = () => [];
+    this.built = new Map();      // spawn id -> {look, ignored}: what its model was last built with
+  }
+
+  // Built again only when its look or ignored changed (or it has no model yet); else moved in place.
+  show(id, lookKey) {
+    const spawn = this.view.spawnStore.creatures.get(id);
+    const shown = spawn === undefined ? null : this.effective(id, spawn);
+    // a model not yet built from the draft was built from the stored spawn: no look of its own
+    const built = this.built.get(id) ?? { look: 'null', ignored: spawn === undefined ? null : Boolean(spawn.ignored) };
+    if (shown !== null && built !== undefined && built.look === lookKey && built.ignored === shown.ignored
+      && this.view.spawns.models.instances.has(`c${id}`)) {
+      this.view.spawns.placeCreature(id, shown.position, shown.orientation);
+      return;
+    }
+    this.built.set(id, { look: lookKey, ignored: shown === null ? null : shown.ignored });
+    this.view.spawns.refreshCreature(id);
   }
 
   // The draft's edits per owner: {spawn: {id: {column: value}}, addon, template: {entry: ...}, equipment}.
@@ -64,6 +82,7 @@ export class NpcDraft {
     for (const id of new Set([...now, ...this.shown])) {
       if (!now.has(id)) {
         this.looks.delete(id);
+        this.built.delete(id);
         this.view.spawns.refreshCreature(id);
         continue;
       }
@@ -71,10 +90,10 @@ export class NpcDraft {
       const key = JSON.stringify(body.look);
       const look = this.looks.get(id);
       if (body.look === null || (look !== undefined && look.key === key)) {
-        this.view.spawns.refreshCreature(id);
+        this.show(id, key);
       } else {
         this.ask(id, key, body.look);
-        if (look !== undefined || !this.shown.has(id)) this.view.spawns.refreshCreature(id);   // moved meanwhile
+        this.show(id, look === undefined ? 'null' : look.key);   // the last look, moved meanwhile
       }
     }
     this.shown = now;
@@ -106,7 +125,7 @@ export class NpcDraft {
           this.view.spawnStore.creatureDisplays.set(Number(display), doc);
         }
         this.looks.set(id, { key, creature: document.creature });
-        this.view.spawns.refreshCreature(id);
+        this.show(id, key);
       }, () => this.asking.delete(id));
   }
 
@@ -125,5 +144,6 @@ export class NpcDraft {
 
   release(id) {
     this.looks.delete(id);
+    this.built.delete(id);
   }
 }
