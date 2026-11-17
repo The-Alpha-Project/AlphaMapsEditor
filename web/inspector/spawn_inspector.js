@@ -41,6 +41,7 @@
 import { writeAddress } from '../camera/address.js';
 import { searchReferences, searchTemplates } from '../edits/edit_api.js';
 import { dataIssues } from '../issues/data_issues.js';
+import { keymap } from '../input/keymap.js';
 import { escapeInside } from '../panels/panel_sections.js';
 import { Box3, Vector3 } from 'three';
 import { SpawnPicker } from './go_picker.js';
@@ -98,7 +99,9 @@ export class SpawnInspector {
     this.labels = new Map();   // 'kind|id' -> name, from the reference searches
     this.placement = null;
     this.dialogs = null;
-    window.addEventListener('keydown', (event) => this.onKey(event));
+    // Ctrl+D and Delete on the focused panel's game object: the keymap's bindings (input/keymap.js)
+    keymap.on('spawn.copy', () => this.onKey('copy'));
+    keymap.on('spawn.delete', () => this.onKey('delete'));
     this.locked = null;        // the change set's lock last shown (playing)
     if (changes !== null) {
       changes.onChange(() => {
@@ -378,20 +381,16 @@ export class SpawnInspector {
     this.openPanel(`g${real}`);
   }
 
-  onKey(event) {
-    if (this.changes === null || this.changes.locked !== null || event.altKey) return;
-    const tag = event.target && event.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (document.querySelector('.dialog-backdrop') !== null) return;
+  // 'copy' or 'delete' on the focused panel's game object -> whether it was taken (the key consumed: Ctrl+D is
+  // then not the browser's bookmark).
+  onKey(what) {
+    if (this.changes === null || this.changes.locked !== null) return false;
+    if (document.querySelector('.dialog-backdrop') !== null) return false;
     const id = this.selected === null || this.selected.kind !== 'g' ? null : this.selected.id;
-    if (id === null) return;   // game objects only, for now
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
-      event.preventDefault();   // not the browser's bookmark
-      this.copySpawn(id);
-    } else if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      this.deleteSpawn(id);
-    }
+    if (id === null) return false;   // game objects only, for now
+    if (what === 'copy') this.copySpawn(id);
+    else this.deleteSpawn(id);
+    return true;
   }
 
   // Copy: the placement with this spawn's columns as the draft has them (but its map and place).

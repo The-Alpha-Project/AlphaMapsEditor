@@ -17,6 +17,8 @@
 //   cappedSettings(settings, () => preload) -> the settings as the streamers see them: the radii in CAPPED at most
 //                        streaming.preload_radius while the preload runs
 
+import { keymap } from '../input/keymap.js';
+
 const TURN_STEPS = 8;
 const SETTLE_MS = 300;        // nothing outstanding this long (and SETTLE_FRAMES frames) before the next step:
                               // a fetch that is slow to start (a cold disk) leaves short gaps with nothing in flight
@@ -62,7 +64,7 @@ export class StartPreload {
     this.active = true;
     this.overlay = overlay(() => this.skip());
     this.onKey = (event) => {
-      if (event.key !== 'Escape') return;
+      if (!keymap.matches('escape', event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();   // not the minimap's or a panel's Esc as well
       this.skip();

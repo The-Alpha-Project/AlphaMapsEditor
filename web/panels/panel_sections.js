@@ -38,6 +38,8 @@
 //                                   progress is cancelled; false when nothing in root is active (the panel may close)
 //   An open dropdown (<select>) closes on Esc by itself, before the page sees the key.
 
+import { keymap } from '../input/keymap.js';
+
 export function renderSections(sections, { locked = null } = {}) {
   const rendered = sections.map((section) => renderSection(section, locked));
   if (locked === null) return rendered;
@@ -219,7 +221,7 @@ function openEditor(text, edit) {
     finish(undefined);
   };
   form.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); form.escape(); }
+    if (keymap.matches('escape', event)) { event.preventDefault(); event.stopPropagation(); form.escape(); }
     if (event.key === 'Enter' && edit.kind !== 'search' && !(edit.kind === 'list'
       && event.target.type === 'search')) { event.preventDefault(); commit(); }
   });
@@ -480,8 +482,8 @@ function numberInput(value, edit) {
   const step = (direction, event) => {
     const whole = edit.step === 1;
     let size = edit.stepSize ?? (whole ? 1 : 0.1);
-    if (event.shiftKey) size *= 10;
-    if (event.ctrlKey || event.metaKey) size /= 10;
+    if (keymap.modifier('field.coarse', event)) size *= 10;   // Shift (input/keymap.js)
+    if (keymap.modifier('field.fine', event)) size /= 10;     // Ctrl
     if (whole) size = Math.max(1, Math.round(size));
     const current = Number(input.value);
     let next = (Number.isFinite(current) && input.value.trim() !== '' ? current : Number(value)) + direction * size;
@@ -491,9 +493,10 @@ function numberInput(value, edit) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   };
   input.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const up = keymap.keyIs('field.step_up', event);
+    if (!up && !keymap.keyIs('field.step_down', event)) return;
     event.preventDefault();   // not the browser's own step
-    step(event.key === 'ArrowUp' ? 1 : -1, event);
+    step(up ? 1 : -1, event);
   });
   input.addEventListener('wheel', (event) => {
     if (document.activeElement !== input) return;   // the page scrolls unless the field is being edited

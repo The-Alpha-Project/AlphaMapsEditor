@@ -394,3 +394,18 @@ button.inline-result.highlighted, .inspector-copy button.inline-result.highlight
 .placement-hint { position: fixed; top: 3.3rem; left: 50%; transform: translateX(-50%); z-index: 3; margin: 0;
   padding: .25rem .8rem; background: rgba(18, 21, 26, .85); border: 1px solid var(--border); border-radius: 4px;
   font-size: 13px; pointer-events: none; }
+
+/* The cheat sheet (input/cheat_sheet.js): every binding, grouped */
+.cheat-sheet { position: fixed; inset: 3.5rem 1rem 1rem; z-index: 9; overflow: auto; padding: .75rem 1rem;
+  background: rgba(16, 20, 26, .96); border: 1px solid rgba(255, 255, 255, .12); border-radius: 8px; color: #e8f0e0; }
+.cheat-sheet header { display: flex; justify-content: space-between; align-items: center; }
+.cheat-sheet h2 { margin: 0; font-size: 1.1rem; }
+.cheat-sheet h3 { margin: .5rem 0 .25rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.cheat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: .25rem 1.5rem; }
+.cheat-grid dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .6rem; margin: 0; }
+.cheat-grid dt { text-align: right; }
+.cheat-grid dd { margin: 0; }
+.cheat-sheet kbd { font: 12px ui-monospace, monospace; padding: .05rem .35rem; border-radius: 4px;
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .18); }
+.cheat-clash kbd { border-color: #ff8a80; color: #ff8a80; }
+.cheat-conflict { color: #ff8a80; }

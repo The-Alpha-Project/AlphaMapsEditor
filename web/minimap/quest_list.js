@@ -7,13 +7,15 @@
 //   list.show(item, clientX, clientY)   item: the hover item of a quest mark ({name, detail, color, go, quests})
 //   list.close()
 
+import { keymap } from '../input/keymap.js';
+
 export class QuestList {
   constructor(layers) {
     this.layers = layers;
     this.element = null;
     this.onOutside = (event) => { if (this.element && !this.element.contains(event.target)) this.close(); };
     this.onKey = (event) => {
-      if (event.key !== 'Escape' || this.element === null) return;
+      if (!keymap.matches('escape', event) || this.element === null) return;
       this.close();
       event.stopImmediatePropagation();
       event.preventDefault();

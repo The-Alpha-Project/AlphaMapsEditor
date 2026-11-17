@@ -5,6 +5,8 @@
 //   /#map=0&x=-9464.1&y=72.72&z=76.47&facing=0&pitch=-0.2
 
 import { readStart } from './camera/address.js';
+import { keymap } from './input/keymap.js';
+import { CheatSheet, keyLines } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
@@ -189,18 +191,25 @@ async function startWorld(settings, { changes, toolbar }) {
     const commands = new Commands();
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });
-    commands.addHelp(() => keyHelp(settings));
+    commands.addHelp(() => keyLines());   // from the keymap (input/keymap.js)
     registerCarryCommands(commands, carry);
-    // A right-click inspects; Ctrl+left-click picks the spawn under the pointer up, Ctrl+right-click puts the top
-    // of the carried stack down there (edits/carry.js), answered in the command output.
+    // Clicks on the 3D view, handed to their actions by the keymap's mouse bindings (input/keymap.js): the stack's
+    // pick up and put down (edits/carry.js, answered in the command output) and inspect. Placing and path nodes take
+    // their own clicks through the same keymap (edits/placement.js, paths/path_editor.js).
     const report = (lines) => { if (output.box !== null) output.box.show(lines); };
-    view.camera.onRightClick = (event) => {
-      if (event.ctrlKey) report(carry.placeAt(event.clientX, event.clientY));
-      else inspector.inspect(event.clientX, event.clientY);
-    };
-    onCtrlClick(view.canvas, settings, (event) => report(carry.pickUpAt(event.clientX, event.clientY)));
+    onCanvasClick(view.canvas, settings, (event) => {
+      if (keymap.mouse('stack.pickup', event, 'click')) report(carry.pickUpAt(event.clientX, event.clientY));
+      else if (keymap.mouse('stack.place', event, 'click')) report(carry.placeAt(event.clientX, event.clientY));
+      else if (keymap.mouse('inspect', event, 'click')) inspector.inspect(event.clientX, event.clientY);
+    });
     registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);
+    // Every binding in one place (input/keymap.js): read from the settings, a conflict said in the command output,
+    // the cheat sheet on "?".
+    keymap.onConflict = (a, b) => report([{ kind: 'error', text: `Key conflict: ${a.binding} is both "${a.label}" `
+      + `(${a.setting}) and "${b.label}" (${b.setting}).` }]);
+    keymap.useSettings(settings);
+    new CheatSheet({ panels });
     new MapSearch({ layers: view.minimapLayers, search, box: output.box });
     window.alphaMapsSearch3d = new SearchIn3D({ view, search, settings, layers: view.minimapLayers });
   } catch (error) {
@@ -211,17 +220,15 @@ async function startWorld(settings, { changes, toolbar }) {
   }
 }
 
-// A Ctrl+left-click on the canvas that moved no more than inspector.click_tolerance_px (as a right-click).
-function onCtrlClick(canvas, settings, run) {
-  let press = null;
-  canvas.addEventListener('pointerdown', (event) => {
-    press = event.button === 0 && event.ctrlKey ? { x: event.clientX, y: event.clientY } : null;
-  });
+// A click on the canvas: a press of any button let go within inspector.click_tolerance_px of where it began.
+function onCanvasClick(canvas, settings, run) {
+  const presses = new Map();   // button -> where it went down
+  canvas.addEventListener('pointerdown', (event) => presses.set(event.button, { x: event.clientX, y: event.clientY }));
   canvas.addEventListener('pointerup', (event) => {
-    if (event.button !== 0 || press === null) return;
-    const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
-    press = null;
-    if (event.ctrlKey && moved <= settings.value('inspector.click_tolerance_px')) run(event);
+    const press = presses.get(event.button);
+    presses.delete(event.button);
+    if (press === undefined) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= settings.value('inspector.click_tolerance_px')) run(event);
   });
 }
 
@@ -233,28 +240,6 @@ function settingsLoaded(settings) {
     settings.onChange(check);
     settings.reload().then(check, showError(document.querySelector('#settings-message')));
   });
-}
-
-// The keys, for .help: letters that are settings are read now, so the list follows them.
-function keyHelp(settings) {
-  const key = (name) => String(settings.value(name));
-  const upper = (name) => key(name).toUpperCase();
-  return [
-    'Keys:',
-    '  WASD - move (hold the right mouse button to look)',
-    '  Right-click (no drag) - inspect a game object (one panel each); Esc - close the focused panel',
-    '  Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) / Ctrl+S - undo / redo / save',
-    '  Ctrl+left-click - pick up the spawn or path node under the pointer; Ctrl+right-click - put the last one picked up down there',
-    '  With the paths on (O): click a node to select it; N - a new node after it (click drops, Shift+click goes on, Esc cancels);',
-    '    N with an NPC panel focused and no node selected - add to its path, or start one (movement type waypoints)',
-    `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
-    `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map (right-click there: teleport) / hide minimap`,
-    '  Enter, then a line without a dot - search the world (? shows the syntax; .find too)',
-    `  ${upper('render.stats_toggle_key')} - stats box`,
-    `  ${upper('render.play_key')} - play / stop all motion (${key('render.play_mode')} mode)`,
-    `  ${upper('render.paths_key')} - show / hide NPC paths, wander circles and formations`,
-    '  Enter - command box',
-  ];
 }
 
 function wirePanel() {

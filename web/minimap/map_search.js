@@ -11,6 +11,7 @@
 // the map); so does the list's ×.
 
 import { colouring, describe } from './layers/spawn_layers.js';
+import { keymap } from '../input/keymap.js';
 
 const GROUPS = [['npc', 'NPCs'], ['go', 'Game objects'], ['tel', 'Teleport locations']];
 const MATCH_RING = '#ffffff';
@@ -37,7 +38,7 @@ export class MapSearch {
   }
 
   onWindowKey(event) {
-    if (event.key !== 'Escape' || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!keymap.matches('escape', event)) return;
     const tag = event.target && event.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const view = this.layers.view;

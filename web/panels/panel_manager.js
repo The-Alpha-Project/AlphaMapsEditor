@@ -26,6 +26,7 @@
 // the full-screen minimap is open (its Esc closes it) or another form field has the keyboard.
 
 import { escapeInside, renderMessage, renderSections } from './panel_sections.js';
+import { keymap } from '../input/keymap.js';
 
 const GAP_PX = 8;
 const SHRUNK = '7.5rem';   // the height an unfocused panel shrinks to (styles.css .dock-panel min-height)
@@ -129,7 +130,7 @@ export class PanelManager {
   }
 
   onKey(event) {
-    if (event.key !== 'Escape') return;
+    if (!keymap.matches('escape', event)) return;   // the keymap's binding (input/keymap.js); the layers are here
     for (const handler of [...this.escapes].reverse()) {
       if (handler(event)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     }

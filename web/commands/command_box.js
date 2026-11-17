@@ -9,6 +9,8 @@
 //
 //   new CommandBox(document.body, commands, settings)
 
+import { keymap } from '../input/keymap.js';
+
 const HISTORY = 100;
 const WELCOME = [
   'Welcome to AlphaMapsEdit.',
@@ -32,7 +34,7 @@ export class CommandBox {
     this.box.append(this.output, this.input);
     this.input.hidden = true;
     parent.append(this.box);
-    window.addEventListener('keydown', (event) => this.onWindowKey(event));
+    keymap.on('command.open', (event) => this.onWindowKey(event));   // Enter (input/keymap.js)
     this.input.addEventListener('keydown', (event) => this.onInputKey(event));
     this.input.addEventListener('blur', () => this.close());
     this.show(WELCOME.map((text) => ({ text, kind: 'welcome' })));
@@ -42,29 +44,30 @@ export class CommandBox {
     return !this.input.hidden;
   }
 
+  // The keymap's command.open (not while typing: input/keymap.js) -> whether it opened the box.
   onWindowKey(event) {
-    if (this.isOpen || event.key !== 'Enter' || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (this.isOpen) return false;
     const tag = event.target && event.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     // A focused button takes Enter itself, except the map's and the search list's (they only show things).
-    if (tag === 'BUTTON' && !event.target.closest('.minimap, .search-results, .minimap-quests')) return;
-    if (event.defaultPrevented) return;
-    event.preventDefault();
+    if (tag === 'BUTTON' && !event.target.closest('.minimap, .search-results, .minimap-quests')) return false;
     this.open();
+    return true;
   }
 
+  // Keys inside the box: Enter sends (the box's own: an input's Enter), the keymap's escape closes, its
+  // command.history_back / _on walk the history.
   onInputKey(event) {
     if (event.key === 'Enter') {
       event.preventDefault();
       const line = this.input.value;
       this.close();
       if (line.trim() !== '') this.send(line);
-    } else if (event.key === 'Escape') {
+    } else if (keymap.matches('escape', event)) {
       event.preventDefault();
       this.close();
-    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    } else if (keymap.matches('command.history_back', event) || keymap.matches('command.history_on', event)) {
       event.preventDefault();
-      this.walk(event.key === 'ArrowUp' ? -1 : 1);
+      this.walk(keymap.matches('command.history_back', event) ? -1 : 1);
     }
   }
 

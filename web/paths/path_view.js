@@ -32,6 +32,7 @@ import {
   Points, PointsMaterial, Raycaster, Sprite, SpriteMaterial, Vector3,
 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
+import { keymap } from '../input/keymap.js';
 
 const NODE_PICK_PX = 9;         // how near the pointer a node must be to be picked
 const PATH_REACH = 1100;        // yards beyond render.paths_radius whose movement tiles are fetched (about two tiles)
@@ -74,15 +75,13 @@ export class PathView {
       ghost: new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false,
         depthWrite: false }),
     };
-    this.onKey = (event) => {
-      const tag = event.target && event.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key !== this.settings.value('render.paths_key')) return;
+    // render.paths_key, through the keymap (input/keymap.js); taken away again in dispose()
+    this.offKey = keymap.on('view.paths', () => {
       this.shown = !this.shown;
       this.group.visible = this.shown;
       this.lastCheck = 0;
-    };
-    window.addEventListener('keydown', this.onKey);
+      return true;
+    });
   }
 
   update(eye) {
@@ -335,7 +334,7 @@ export class PathView {
   }
 
   dispose() {
-    window.removeEventListener('keydown', this.onKey);
+    this.offKey();
     this.scene.remove(this.group);
     this.group.traverse((object) => {
       if (object.geometry) object.geometry.dispose();

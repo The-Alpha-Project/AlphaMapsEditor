@@ -21,6 +21,7 @@
 //   lat = -(row in zoom-0 pixels)  = -(X_MAX - x) / yards per pixel / 2^native
 
 import { CRS, DomUtil, GridLayer, Map as LeafletMap } from 'leaflet';
+import { keymap } from '../input/keymap.js';
 
 const MAX_ZOOM = 10;
 const INSTANCE_ZOOM = 8;   // the full-screen map of a map that is not a continent opens this close (instances are small)
@@ -75,7 +76,7 @@ export class MinimapView {
   // A map switch: the Leaflet map, its element and the key handler go; the container is reused by the next map's view.
   dispose() {
     if (this.layers !== null) this.layers.detach(this);
-    window.removeEventListener('keydown', this.onKey);
+    for (const off of this.offKeys) off();
     this.map.remove();
     this.inner.remove();
     DomUtil.removeClass(this.container, 'minimap-full');
@@ -186,16 +187,18 @@ export class MinimapView {
     if (this.layers !== null) this.layers.modeChanged(this);
   }
 
+  // minimap.toggle_key, minimap.hide_key and Esc (the full map's layer of it), through the keymap
+  // (input/keymap.js); taken away again in dispose().
   listenForKeys() {
-    this.onKey = (event) => {
-      const tag = event.target && event.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === String(this.settings.value('minimap.toggle_key'))) this.setFull(!this.full);
-      else if (event.key === String(this.settings.value('minimap.hide_key'))) this.setHidden(!this.userHidden);
-      else if (event.key === 'Escape') this.setFull(false);
-    };
-    window.addEventListener('keydown', this.onKey);
+    this.offKeys = [
+      keymap.on('view.map', () => { this.setFull(!this.full); return true; }),
+      keymap.on('view.minimap', () => { this.setHidden(!this.userHidden); return true; }),
+      keymap.on('escape', () => {
+        if (!this.full) return false;
+        this.setFull(false);
+        return true;
+      }),
+    ];
     for (const handler of [this.map.dragging, this.map.scrollWheelZoom, this.map.doubleClickZoom,
       this.map.touchZoom, this.map.boxZoom]) {
       handler.disable();

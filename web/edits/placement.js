@@ -21,6 +21,7 @@
 // place each frame the mouse moved (SpawnStreamer.placeGameObject).
 
 import { Vector2 } from 'three';
+import { keymap } from '../input/keymap.js';
 
 const OWNER = 'gameobject';
 const CARRIED = '~carried';   // edits/carry.js
@@ -42,18 +43,19 @@ export class Placement {
     this.hint = null;
     const canvas = view.canvas;
     canvas.addEventListener('pointermove', (event) => { this.mouse = { x: event.clientX, y: event.clientY }; });
+    // place.drop and place.drop_more: the keymap's mouse bindings (input/keymap.js; LeftClick, Shift+LeftClick)
+    const placing = (event) => keymap.mouse('place.drop', event, 'click') || keymap.mouse('place.drop_more', event, 'click');
     canvas.addEventListener('pointerdown', (event) => {
-      // Ctrl+left-click is picking up (edits/carry.js), not placing
-      if (event.button === 0 && !event.ctrlKey && this.current !== null) this.press = { x: event.clientX, y: event.clientY };
+      this.press = this.current !== null && placing(event) ? { x: event.clientX, y: event.clientY } : null;
     });
     canvas.addEventListener('pointerup', (event) => {
-      if (event.button !== 0 || this.current === null || this.press === null) return;
+      if (this.current === null || this.press === null || !placing(event)) return;
       const moved = Math.hypot(event.clientX - this.press.x, event.clientY - this.press.y);
       this.press = null;
       if (moved > CLICK_TOLERANCE) return;
       this.mouse = { x: event.clientX, y: event.clientY };
       this.follow();
-      this.place(event.shiftKey);
+      this.place(keymap.mouse('place.drop_more', event, 'click'));
     });
     panels.onEscape(() => {
       if (this.current === null) return false;

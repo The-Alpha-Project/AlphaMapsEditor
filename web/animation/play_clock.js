@@ -9,8 +9,10 @@
 //   clock.changed                   true in a frame where playing started or stopped
 //   clock.phase(index, count)       0..1: the share of a loop the index-th of `count` phase clocks runs ahead
 //
-// Settings: render.play_key (the key), render.play_mode ('loop': the key starts and stops; 'timed': it plays
+// Settings: render.play_key (the key, through the keymap: input/keymap.js), render.play_mode ('loop': the key starts and stops; 'timed': it plays
 // for render.play_seconds, then stops, which resets too), render.play_clocks (phase clocks per model).
+
+import { keymap } from '../input/keymap.js';
 
 export class PlayClock {
   constructor(settings) {
@@ -20,14 +22,7 @@ export class PlayClock {
     this.left = Infinity;   // timed mode: seconds of play left
     this.changed = false;
     this.pressed = false;
-    window.addEventListener('keydown', (event) => this.onKey(event));
-  }
-
-  onKey(event) {
-    const tag = event.target && event.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.key !== this.settings.value('render.play_key')) return;
-    this.pressed = true;
+    keymap.on('view.play', () => { this.pressed = true; return true; });   // render.play_key (input/keymap.js)
   }
 
   update(frameSeconds) {

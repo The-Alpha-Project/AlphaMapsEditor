@@ -10,6 +10,8 @@
 // command box or any form field; there the browser's own keys apply. Ctrl+S never opens the browser's
 // "save page" dialog over the 3D view. Buttons are disabled while there is nothing to undo, redo or save.
 
+import { keymap } from '../input/keymap.js';
+
 export function wireEditControls(changes, toolbar, { report = () => {}, save: saveAll = () => changes.save() } = {}) {
   const undo = () => changes.undo();
   const redo = () => changes.redo();
@@ -44,20 +46,17 @@ export function wireEditControls(changes, toolbar, { report = () => {}, save: sa
     toolbar.refresh();
     const undoButton = toolbar.button('undo');
     const redoButton = toolbar.button('redo');
-    undoButton.title = changes.undoLabel === null ? 'Undo (Ctrl+Z)' : `Undo ${changes.undoLabel} (Ctrl+Z)`;
-    redoButton.title = changes.redoLabel === null ? 'Redo (Ctrl+Y, Ctrl+Shift+Z)'
-      : `Redo ${changes.redoLabel} (Ctrl+Y, Ctrl+Shift+Z)`;
+    const keys = (id) => keymap.binding(id);
+    undoButton.title = `${changes.undoLabel === null ? 'Undo' : `Undo ${changes.undoLabel}`} (${keys('edit.undo')})`;
+    redoButton.title = `${changes.redoLabel === null ? 'Redo' : `Redo ${changes.redoLabel}`} (${keys('edit.redo')}, `
+      + `${keys('edit.redo_alt')})`;
   });
 
-  window.addEventListener('keydown', (event) => {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || isTyping(event)) return;
-    const key = event.key.toLowerCase();
-    if (key === 'z' && !event.shiftKey) undo();
-    else if (key === 'y' || (key === 'z' && event.shiftKey)) redo();
-    else if (key === 's') save();
-    else return;
-    event.preventDefault();
-  });
+  // Ctrl+Z, Ctrl+Y (Ctrl+Shift+Z), Ctrl+S: the keymap's bindings (input/keymap.js)
+  keymap.on('edit.undo', () => { undo(); return true; });
+  keymap.on('edit.redo', () => { redo(); return true; });
+  keymap.on('edit.redo_alt', () => { redo(); return true; });
+  keymap.on('edit.save', () => { save(); return true; });
 
   window.addEventListener('beforeunload', (event) => {
     if (changes.count === 0) return;
@@ -69,13 +68,6 @@ export function wireEditControls(changes, toolbar, { report = () => {}, save: sa
 function unsavedText(count) {
   if (count === 0) return 'No unsaved changes';
   return count === 1 ? '1 unsaved change' : `${count} unsaved changes`;
-}
-
-function isTyping(event) {
-  const target = event.target;
-  if (!target) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true;
 }
 
 // The last saved batch's patches in the toolbar.

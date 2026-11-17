@@ -8,6 +8,7 @@
 // written again while the pointer is over it or a selection is inside it (the numbers keep being measured).
 
 import { loadFailures } from '../streaming/load_failures.js';
+import { keymap } from '../input/keymap.js';
 
 const REFRESH_MS = 500;
 const MB = 1024 * 1024;
@@ -42,14 +43,13 @@ export class StatsBox {
     this.element.hidden = !visible;
   }
 
-  // The toggle key: settings.value(key) of render.stats_toggle_key, read when pressed.
-  listen(settings) {
-    window.addEventListener('keydown', (event) => {
-      const tag = event.target && event.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.repeat) return;
-      if (event.key.toLowerCase() !== String(settings.value('render.stats_toggle_key')).toLowerCase()) return;
+  // The toggle key: render.stats_toggle_key, through the keymap (input/keymap.js).
+  listen() {
+    keymap.on('view.stats', (event) => {
+      if (event.repeat) return true;
       this.element.hidden = !this.element.hidden;
       if (!this.element.hidden && this.snapshot.fps !== undefined) this.element.textContent = this.format(this.snapshot);
+      return true;
     });
   }
 

@@ -20,6 +20,7 @@
 import { Raycaster, Vector3 } from 'three';
 import { error } from '../commands/commands.js';
 import { MOVED } from '../edits/placement.js';
+import { keymap } from '../input/keymap.js';
 import { worldToThree } from '../renderer/coordinates.js';
 
 const DRAG_PX = 4;
@@ -61,23 +62,30 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
     return draft === undefined ? fallback : draft.value;
   };
 
+  // Every click and drag through the keymap (input/keymap.js): path.drop / path.drop_more while drawing,
+  // stack.pickup, stack.place, map.drag and map.select on an item.
+  const dropping = (event) => editor.drawing !== null
+    && (keymap.mouse('path.drop', event, 'click') || keymap.mouse('path.drop_more', event, 'click'));
   const onDown = (event) => {
-    if (!full() || event.button !== 0 || layers.ownControl(event.target)) return;
-    if (editor.drawing !== null || event.ctrlKey) {   // a click to drop or to pick up: not the map's drag
+    if (!full() || layers.ownControl(event.target)) return;
+    const placing = keymap.mouse('stack.place', event, 'click') && event.button !== 2;   // right: the context menu's
+    if (dropping(event) || keymap.mouse('stack.pickup', event, 'click') || placing) {   // a click: not the map's drag
       state.press = { x: event.clientX, y: event.clientY };
       event.stopPropagation();
       return;
     }
+    if (!keymap.mouse('map.drag', event, 'drag') && !keymap.mouse('map.select', event, 'click')) return;
     const hit = editable(event);
     if (hit === null) return;
-    state.drag = { hit, x: event.clientX, y: event.clientY, moved: false };
+    state.drag = { hit, x: event.clientX, y: event.clientY, moved: false, canDrag: keymap.mouse('map.drag', event, 'drag') };
     event.stopPropagation();   // not the map's own drag
   };
 
   const onMove = (event) => {
     if (!full()) return;
     state.pointer = { x: event.clientX, y: event.clientY, event };
-    if (state.drag !== null && Math.hypot(event.clientX - state.drag.x, event.clientY - state.drag.y) > DRAG_PX) {
+    if (state.drag !== null && state.drag.canDrag
+      && Math.hypot(event.clientX - state.drag.x, event.clientY - state.drag.y) > DRAG_PX) {
       state.drag.moved = true;
     }
     if (editor.drawing !== null) {
@@ -87,7 +95,7 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
   };
 
   const onUp = (event) => {
-    if (!full() || event.button !== 0) return;
+    if (!full()) return;
     const drag = state.drag;
     state.drag = null;
     const press = state.press;
@@ -96,7 +104,7 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
       event.stopPropagation();
       if (drag.moved) {
         report(moveTo(drag.hit, event));
-      } else if (drag.hit.node) {
+      } else if (drag.hit.node && keymap.mouse('map.select', event, 'click')) {
         editor.select(drag.hit.node);
       } else if (layers.option('behaviour.click') === true) {
         layers.go(layers.local(event));   // a plain click on a dot: as before
@@ -105,16 +113,18 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
     }
     if (press === null || Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_PX) return;
     event.stopPropagation();
-    if (editor.drawing !== null) {
+    if (dropping(event)) {
       const reference = editor.selected !== null ? editor.selected.world[2] : view.camera.world.z;
-      report(editor.drop(placeAt(event, reference), event.shiftKey));
+      report(editor.drop(placeAt(event, reference), keymap.mouse('path.drop_more', event, 'click')));
       editor.mapGhost = null;
       return;
     }
-    if (event.ctrlKey) {
+    if (keymap.mouse('stack.pickup', event, 'click')) {
       const hit = editable(event);
       if (hit === null) report([error('Nothing to pick up under the pointer.')]);
       else report(hit.node ? carry.takeNode(hit.node) : carry.takeSpawn(hit.kind, hit.id));
+    } else if (keymap.mouse('stack.place', event, 'click')) {
+      placeTop(event);
     }
   };
 
@@ -132,9 +142,13 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
   };
 
   const onContext = (event) => {
-    if (!full() || !event.ctrlKey) return;
+    if (!full() || !keymap.mouse('stack.place', event, 'click')) return;
     event.preventDefault();
     event.stopPropagation();   // not a teleport
+    placeTop(event);
+  };
+
+  const placeTop = (event) => {
     const top = carry.stack().at(-1);
     let reference = view.camera.world.z;
     if (top !== undefined && top.kind === 'n') {
@@ -151,14 +165,12 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
     report(carry.putDownAtPoint(placeAt(event, reference)));
   };
 
-  const onKey = (event) => {
-    const tag = event.target && event.target.tagName;
-    if (!full() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.altKey
-      || event.metaKey || event.key.toLowerCase() !== 'n') return;
+  keymap.on('path.new_node', () => {
+    if (!full()) return false;   // the 3D view's (paths/path_editor.js)
     report(editor.startNew());
     if (state.pointer !== null && editor.drawing !== null) onMove(state.pointer.event);
-  };
-  window.addEventListener('keydown', onKey);
+    return true;
+  });
 
   layers.register({ id: 'edit.overlay', group: 'Work', label: 'Editing', menu: false, live: true, order: 100,
     attach: (mapView) => {

@@ -38,6 +38,7 @@ import { DomEvent } from 'leaflet';
 import { TILE_SIZE, tileOf } from '../renderer/coordinates.js';
 import { MapMenu } from './map_menu.js';
 import { QuestList } from './quest_list.js';
+import { keymap } from '../input/keymap.js';
 
 const CHOICES_KEY = 'alphamapsedit.minimap.layers';
 const GROUPS = ['Spawns', 'Work', 'Movement', 'Orientation', 'Map behaviour'];
@@ -365,7 +366,9 @@ export class MinimapLayers {
   onPointerUp(event) {
     const pressed = this.pressed;
     this.pressed = null;
-    if (pressed === null || pressed === undefined || event.button !== 0 || pressed.button !== 0) return;
+    if (pressed === null || pressed === undefined || pressed.button !== event.button) return;
+    // the small minimap: any left click; the full-screen map: map.go (input/keymap.js)
+    if (this.view.full ? !keymap.mouse('map.go', event, 'click') : event.button !== 0) return;
     if (this.ownControl(event.target)) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PX) return;   // a drag
     this.pointer = this.local(event);
@@ -390,7 +393,7 @@ export class MinimapLayers {
   onContextMenu(event) {
     if (this.ownControl(event.target)) return;
     event.preventDefault();
-    if (!this.view.full) return;
+    if (!this.view.full || !keymap.mouse('map.teleport', event, 'click')) return;
     this.go(this.local(event));
   }
 
@@ -455,7 +458,7 @@ export class MinimapLayers {
     this.onOutside = (event) => { if (this.menu && !bar.contains(event.target)) this.closeMenu(); };
     document.addEventListener('pointerdown', this.onOutside, true);
     this.onEscape = (event) => {
-      if (event.key === 'Escape' && this.dropdowns.some((one) => !one.menu.hidden)) {
+      if (keymap.matches('escape', event) && this.dropdowns.some((one) => !one.menu.hidden)) {
         this.closeMenu();
         event.stopImmediatePropagation();
         event.preventDefault();
