@@ -5,7 +5,7 @@
 //   goSections(detail, { issues, onGo, edit }) -> sections
 //       issues  [{kind, detail}] noted for it (issues/data_issues.js)
 //       onGo    (button) => void: the Go button beside the .tel line
-//       edit    null (read only) or the inspector's editor (inspector/go_inspector.js editorFor):
+//       edit    null (read only) or the inspector's editor (inspector/spawn_inspector.js editorFor):
 //               field(owner, key, column) -> {value, pending, was}; set(owner, key, {column: value}, label);
 //               turn(radians); search(kind, text); label(kind, id); searchEntry(text); entryName(entry)
 //   tileSections(spawn) -> sections                what the loaded tile says, when the server has no answer

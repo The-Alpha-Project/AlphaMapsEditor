@@ -323,7 +323,7 @@ tr.invalid input { border-color: var(--error); }
 .dock-panel-bar button:hover, .inspector-copy button:hover { border-color: #5a7fae; }
 .dock-panel-body { overflow-y: auto; min-height: 0; padding: .1rem .7rem .7rem; font-size: 13px; }
 
-/* The game object inspector (inspector/go_inspector.js). */
+/* The spawn inspector (inspector/spawn_inspector.js). */
 .inspector-section h3 { margin: .8rem 0 .3rem; font-size: .75rem; }
 .inspector-section dl { display: grid; grid-template-columns: minmax(6.5rem, 38%) 1fr; gap: .15rem .6rem; margin: 0; }
 .inspector-section dt { color: var(--muted); overflow-wrap: anywhere; }

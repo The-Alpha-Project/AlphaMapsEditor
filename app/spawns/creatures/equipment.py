@@ -26,7 +26,7 @@ sheath_state with 0 and 1 swapped, normal without an addon row.
 from dataclasses import dataclass
 
 from app.database.pool import ConnectionPool
-from app.database.queries import fetch_all, quote_identifier
+from app.database.queries import Row, fetch_all, fetch_one, quote_identifier
 from app.settings.owner import SettingsOwner
 
 WORLD_DATABASE_SETTING = "alpha_core.world_database"  # as app/spawns/creatures/owner.py
@@ -88,6 +88,13 @@ class CreatureEquipment:
     def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
         self._pool = pool
         self._settings = settings
+
+    def row(self, entry: int) -> Row | None:
+        """An equipment set's row (creature_equip_template: equipentry1-3), for the NPC panel."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        return fetch_one(
+            self._pool, f"SELECT * FROM {database}.creature_equip_template WHERE entry = %s", (entry,)
+        )
 
     def slots(
         self, equipment: list[tuple[int, int]]

@@ -7,9 +7,12 @@ from dataclasses import dataclass
 from app.factions.owner import FactionOwner
 from app.lookups.owner import LookupOwner
 from app.references.owner import ReferenceOwner
+from app.spawns.creatures.addons import CreatureAddons
 from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
+from app.spawns.creatures.quest_links import CreatureQuestLinks
+from app.spawns.creatures.templates import CreatureTemplates
 from app.spawns.gameobjects.owner import GameObjectSpawns
 from app.spawns.gameobjects.templates import GameObjectTemplates
 
@@ -24,3 +27,6 @@ class SpawnServices:
     lookups: LookupOwner
     movement: CreatureMovement
     factions: FactionOwner
+    creature_templates: CreatureTemplates
+    creature_addons: CreatureAddons
+    creature_quests: CreatureQuestLinks

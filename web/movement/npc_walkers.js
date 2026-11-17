@@ -3,6 +3,9 @@
 //
 //   const walkers = new NpcWalkers({ settings, store, spawns, floorAt, liquidOver, buildings })
 //   walkers.update(clock, eye)     once per frame after the play clock, before the models are animated
+//   walkers.hold(key | null)       this NPC ('c<spawn id>') stands on its spawn point, facing its spawn
+//                                  orientation, until released (its panel is focused: inspector/spawn_inspector.js);
+//                                  then it is where its route has taken it meanwhile
 //
 // A walker's place is a pure function of the play clock's seconds (movement/npc_routes.js): nothing steps from
 // frame to frame, so an NPC coming into view stands where its route has taken it, and stopping play leaves
@@ -60,6 +63,19 @@ export class NpcWalkers {
     this.quaternion = new Quaternion();
     this.scale = new Vector3();
     this.stats = { walkers: 0, placed: 0, floorLookups: 0, ms: 0 };
+    this.held = null;
+  }
+
+  hold(key) {
+    this.held = key;
+  }
+
+  // A held NPC's place: its spawn point (the spawn store's position and orientation), not moving.
+  spawnPoint(key) {
+    const spawn = this.spawns.spawns.creatures.get(Number(key.slice(1)));
+    if (spawn === undefined) return null;
+    const [x, y, z] = spawn.position;
+    return { x, y, z, facing: spawn.orientation, moving: false };
   }
 
   update(clock, eye) {
@@ -81,7 +97,7 @@ export class NpcWalkers {
       const instance = models.instances.get(key);   // undefined: the NPC is drawn as a marker only
       const entry = this.spawns.entries.get(key);
       if (instance === undefined && entry === undefined) continue;
-      const at = walker.route.at(clock.seconds);
+      const at = (key === this.held && this.spawnPoint(key)) || walker.route.at(clock.seconds);
       worldToThree(at.x, at.y, at.z, this.position);
       const near = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z) <= radius;
       let swimming = false;

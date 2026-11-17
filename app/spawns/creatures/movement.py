@@ -181,6 +181,56 @@ class CreatureMovement:
             formations=tuple(self._formations(database, spawns, groups)),
         )
 
+    def for_spawn(self, spawn_id: int, entry: int) -> dict[str, object]:
+        """One spawn's path (by spawn id, else its entry's template or special path: {source, points, waits})
+        and its group (leader, members with distance and angle, whether it moves in formation), for its
+        panel."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        path: dict[str, object] | None = None
+        for source, table, key in (
+            ("guid", "creature_movement", spawn_id),
+            ("entry", "creature_movement_template", entry),
+            ("special", "creature_movement_special", entry),
+        ):
+            found = self._points(
+                database, table, "id" if table != "creature_movement_template" else "entry", [key]
+            )
+            if key and key in found:
+                points = found[key]
+                path = {
+                    "source": source,
+                    "points": len(points),
+                    "waits_ms": sum(p.wait_ms for p in points),
+                    "first": list(points[0].position),
+                }
+                break
+        rows = fetch_all(
+            self._pool,
+            f"SELECT leader_guid, member_guid, dist, angle, flags FROM {database}.creature_groups "
+            f"WHERE leader_guid = (SELECT COALESCE((SELECT leader_guid FROM {database}.creature_groups "
+            f"WHERE member_guid = %s LIMIT 1), (SELECT leader_guid FROM {database}.creature_groups "
+            "WHERE leader_guid = %s LIMIT 1)))",
+            (spawn_id, spawn_id),
+        )
+        group = None
+        if rows:
+            leader = int(rows[0]["leader_guid"])
+            flags = 0
+            members = []
+            for row in rows:
+                flags |= int(row["flags"])
+                if int(row["member_guid"]) != leader:
+                    members.append(
+                        {
+                            "spawn": int(row["member_guid"]),
+                            "distance": float(row["dist"]),
+                            "angle": float(row["angle"]),
+                            "flags": int(row["flags"]),
+                        }
+                    )
+            group = {"leader": leader, "members": members, "moving": bool(flags & FORMATION_MOVE)}
+        return {"path": path, "group": group}
+
     def _points(self, database: str, table: str, key: str, ids: list[int]) -> dict[int, tuple[Waypoint, ...]]:
         if not ids:
             return {}

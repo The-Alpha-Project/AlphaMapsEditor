@@ -110,6 +110,20 @@ class LookupOwner:
             return None
         return _creature_display(display_id, row, tables)
 
+    def creature_display_names(self) -> dict[int, str]:
+        """Every creature display named by its model and skin ("dragonwhelp: dragonwhelpskinblack"), or by
+        "no model" (the reference owner's creature_display kind)."""
+        tables = self._current()
+        if tables is None:
+            return {}
+        names = {}
+        for key, row in tables.creatures.items():
+            model = row.get("model")
+            name = Path(model).stem if model else "no model"
+            skins = [Path(texture).stem for texture in (row.get("textures") or []) if texture]
+            names[int(key)] = f"{name}: {skins[0]}" if skins and skins[0] != name else name
+        return names
+
     def gameobject_display(self, display_id: int) -> GameObjectDisplay | None:
         tables = self._current()
         row = tables.gameobjects.get(str(display_id)) if tables else None

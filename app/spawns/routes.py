@@ -45,6 +45,10 @@ GET /api/spawns/<map>/overview     (the full-screen minimap's overlay, read only
 GET /api/quest-links/<creature|gameobject>/<entry>   (the minimap's quest list, read only)
     {"kind", "entry", "starts": [{quest, title | null, ignored}], "ends": [...]}   through the spawn owner
 
+GET /api/creatures/<spawn_id>       (the NPC inspector, read only; 404 when no such spawn)
+    app/spawns/creatures/detail.py: every column of the spawn, its addon, equipment set and template with what
+    each means (app/spawns/creatures/types.py), names for the ids, quests, path, group and pools
+
 GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no such spawn)
     {"id", "entry", "map", "position", "orientation",
      "rotation": {"stored": [spawn_rotation0..3], "sent": [x, y, z, w]},
@@ -87,6 +91,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
 from app.references.owner import KINDS, ReferenceOwner
+from app.spawns.creatures.detail import creature_detail_document
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn, QuestLink
@@ -125,6 +130,12 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
             return jsonify({"error": str(error)}), 400
         return jsonify(movement_document(map_id, row, col, found)), 200
 
+    def creature(spawn_id: int) -> tuple[Response, int]:
+        document = creature_detail_document(spawn_id, services)
+        if document is None:
+            return jsonify({"error": f"no creature spawn {spawn_id}"}), 404
+        return jsonify(document), 200
+
     def gameobject(spawn_id: int) -> tuple[Response, int]:
         found = services.gameobjects.detail(spawn_id)
         if found is None:
@@ -136,6 +147,7 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
     _add_minimap_routes(blueprint, services)
 
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
+    blueprint.add_url_rule("/api/creatures/<int:spawn_id>", view_func=creature, methods=["GET"])
     _add_editor_routes(blueprint, services)
 
     blueprint.add_url_rule(
@@ -156,7 +168,7 @@ def _add_minimap_routes(blueprint: Blueprint, services: SpawnServices) -> None:
 
     def quest_links(kind: str, entry: int) -> tuple[Response, int]:
         if kind == "creature":
-            starts, ends = services.creatures.quests(entry)
+            starts, ends = services.creature_quests.quests(entry)
         elif kind == "gameobject":
             starts, ends = services.gameobjects.quests(entry)
         else:

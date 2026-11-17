@@ -1,32 +1,35 @@
-// The game object inspector (step 4), read only: a right-click without a drag on a game object (camera/
-// fly_camera.js onRightClick) opens a panel for it (panels/panel_manager.js; content inspector/go_sections.js) with
-// what alpha-core holds for it, from GET /api/gameobjects/<spawn id> (app/spawns/routes.py), and outlines it
-// (inspector/selection_outline.js). Nothing is written anywhere.
+// The spawn inspector (step 4): game objects and NPCs alike. A right-click without a drag on a spawn (camera/
+// fly_camera.js onRightClick) opens a panel for it (panels/panel_manager.js) with what alpha-core holds for it, and
+// outlines it (inspector/selection_outline.js). What differs per kind is in KINDS: the detail's route
+// (GET /api/gameobjects/<spawn id>, GET /api/creatures/<spawn id>), the title and sections (inspector/go_sections.js,
+// inspector/npc_sections.js), and where it stands. Panels are keyed 'g<spawn id>' and 'c<spawn id>' (the two
+// tables' ids overlap). Game objects are editable (below); NPCs read only for now (NPC step A).
 //
-//   const inspector = new GoInspector({ view, panels, settings, changes, templates, entryCounts })
+//   const inspector = new SpawnInspector({ view, panels, settings, changes, templates, entryCounts })
 //       changes    the change set (edits/change_set.js): every edit made in a panel goes there, nothing else
 //       templates  Map entry -> template hit, shared with edits/draft_view.js
 //       entryCounts  Map entry -> its spawn count, for the confirmation before a template change is saved
-//   inspector.inspect(clientX, clientY)   a right-click: opens (or focuses) the panel of the game object there;
+//   inspector.inspect(clientX, clientY)   a right-click: opens (or focuses) the panel of the spawn there;
 //                                         a click on nothing changes nothing
-//   inspector.goTo(id)                    the camera a few yards from the object, looking at it (the Go button)
-//   inspector.clear()                     every game object panel closed
-//   inspector.reload(ids, entries)        the open panels of these spawns, or of these entries, fetched again
-//   inspector.selected                    the focused panel's object, {id, key}, or null
+//   inspector.goTo(key)                   the camera a few yards from the spawn, looking at it (the Go button)
+//   inspector.clear()                     every spawn panel closed
+//   inspector.reload(ids, entries)        the open panels of these game object spawns, or entries, fetched again
+//   inspector.selected                    the focused panel's spawn, {kind, id, key}, or null
 //   inspector.applySettings()
 //
-// One panel per object: several can be open at once (the panel manager stacks them), and a right-click on an
-// object whose panel is open focuses that panel. Each open panel has its object's outline, at full strength for
+// One panel per spawn: several can be open at once (the panel manager stacks them), and a right-click on a
+// spawn whose panel is open focuses that panel. Each open panel has its spawn's outline, at full strength for
 // the focused panel and the one under the pointer, dimmed for the others. Panels stay open across a map switch;
-// an outline shows whenever its object is on the current map and shown (found again a few times a second).
-// Go: from the camera's side when the object is on this map and near, else in front of it by its orientation;
+// an outline shows whenever its spawn is on the current map and shown (found again a few times a second).
+// An NPC whose panel is focused stops walking and stands on its spawn point (movement/npc_walkers.js hold).
+// Go: from the camera's side when the spawn is on this map and near, else in front of it by its orientation;
 // on another map the map switches as .tel does; the page address follows.
-// Adding, copying, deleting (step 4.5a): a panel can show a spawn not saved yet (a negative key: its detail from
-// GET /api/gameobject-templates/<entry>/new-spawn, the draft holds its columns); Copy (the panel's action or
-// Ctrl+D on the focused panel) starts the placement with the spawn's draft columns; Delete (the action or the
-// Delete key) asks first, naming what refers to the spawn (GET /api/gameobjects/<id>/references), and offers
-// "Ignore instead" (alpha-core's soft delete); a reference in a MyISAM table leaves only that. After a save a
-// new spawn's panel moves to its real id (rekey). The tools come with setTools({ placement, dialogs }).
+// Adding, copying, deleting game objects (step 4.5a): a panel can show a spawn not saved yet (a negative key:
+// its detail from GET /api/gameobject-templates/<entry>/new-spawn, the draft holds its columns); Copy (the
+// panel's action or Ctrl+D on the focused panel) starts the placement with the spawn's draft columns; Delete
+// (the action or the Delete key) asks first, naming what refers to the spawn (GET /api/gameobjects/<id>/
+// references), and offers "Ignore instead" (alpha-core's soft delete); a reference in a MyISAM table leaves only
+// that. After a save a new spawn's panel moves to its real id (rekey). The tools come with setTools.
 // Editing (step 4.3): a panel's editable rows (inspector/go_sections.js) go through editorFor, which turns them
 // into change set steps; the panel shows the draft's values. An orientation edit also turns the stored rotation
 // (spawn_rotation0..3) by the same angle around the up axis when it is set; when its z and w are 0, alpha-core
@@ -36,8 +39,9 @@ import { writeAddress } from '../camera/address.js';
 import { searchReferences, searchTemplates } from '../edits/edit_api.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { Box3, Vector3 } from 'three';
-import { GoPicker } from './go_picker.js';
+import { SpawnPicker } from './go_picker.js';
 import { goSections, goTitle, tileSections } from './go_sections.js';
+import { npcSections, npcTileSections, npcTitle } from './npc_sections.js';
 import { SelectionOutline } from './selection_outline.js';
 
 const OUTLINE_CHECK_MS = 300;   // how often the open outlines are placed again (found, moved by an edit)
@@ -52,7 +56,39 @@ const COPIED = ['spawn_entry', 'spawn_orientation', 'spawn_rotation0', 'spawn_ro
   'spawn_visibility_mod', 'ignored'];
 const TURN = 2 * Math.PI;
 
-export class GoInspector {
+// What differs per kind of spawn. tile(view, id): the loaded tile's spawn; place(item, inspector): where it
+// stands now ({x, y, z, orientation}, the draft's for an edited game object).
+const KINDS = {
+  g: {
+    name: 'game object',
+    tile: (view, id) => view.spawnStore.gameobjects.get(id),
+    title: (source, id) => goTitle(source, id),
+    detailTitle: (detail, id) => goTitle(detail.template, id),
+    detailUrl: (item, inspector) => inspector.goDetailUrl(item.id),
+    tileSections: (spawn) => tileSections(spawn),
+    issues: (detail) => issuesOf(`g${detail.id}`, detail.display !== null ? detail.display.model : null),
+    place: (item, inspector) => {
+      const [x, y, z] = ['X', 'Y', 'Z'].map((axis, i) => inspector.draftValue(item, `spawn_position${axis}`,
+        item.detail.position[i]));
+      return { x, y, z, orientation: inspector.draftValue(item, 'spawn_orientation', item.detail.orientation) };
+    },
+  },
+  c: {
+    name: 'NPC',
+    tile: (view, id) => view.spawnStore.creatures.get(id),
+    title: (source, id) => npcTitle(source === undefined ? null : source.name, id),
+    detailTitle: (detail, id) => npcTitle(detail.values.template === null ? null : detail.values.template.name, id),
+    detailUrl: (item) => `/api/creatures/${item.id}`,
+    tileSections: (spawn) => npcTileSections(spawn),
+    issues: (detail) => issuesOf(`c${detail.id}`, detail.display.model),
+    place: (item) => {
+      const [x, y, z] = item.detail.position;
+      return { x, y, z, orientation: item.detail.orientation };
+    },
+  },
+};
+
+export class SpawnInspector {
   constructor({ view, panels, settings, changes = null, templates = new Map(), entryCounts = new Map() }) {
     Object.assign(this, { view, panels, settings, changes, templates, entryCounts });
     this.labels = new Map();   // 'kind|id' -> name, from the reference searches
@@ -60,15 +96,16 @@ export class GoInspector {
     this.dialogs = null;
     window.addEventListener('keydown', (event) => this.onKey(event));
     if (changes !== null) changes.onChange(() => this.showAll());
-    this.picker = new GoPicker();
-    this.open = new Map();     // spawn id -> {id, key, map, detail, outline, hovered}
+    this.picker = new SpawnPicker();
+    this.open = new Map();     // 'g<id>' | 'c<id>' -> {kind, id, key, map, detail, outline, hovered}
     view.onMapChange(() => { for (const item of this.open.values()) item.outline.hide(); });
     setInterval(() => this.findOutlines(), OUTLINE_CHECK_MS);
   }
 
   get selected() {
-    const id = this.panels.focused === null ? null : idOf(this.panels.focused);
-    return id === null || !this.open.has(id) ? null : { id, key: `g${id}` };
+    const key = this.panels.focused === null ? null : keyOf(this.panels.focused);
+    const item = key === null ? undefined : this.open.get(key);
+    return item === undefined ? null : { kind: item.kind, id: item.id, key };
   }
 
   applySettings() {
@@ -80,25 +117,29 @@ export class GoInspector {
     const ndc = { x: ((clientX - rect.left) / rect.width) * 2 - 1, y: -((clientY - rect.top) / rect.height) * 2 + 1 };
     const found = this.picker.pick(this.view, ndc);
     if (found === null) return null;
-    const item = this.open.get(found.id);
+    const item = this.open.get(found.key);
     if (item !== undefined) {
-      this.panels.focus(panelId(found.id));
+      this.panels.focus(panelId(found.key));
       if (!item.outline.shown) item.outline.show(found.box);
       return found;
     }
-    this.openPanel(found.id, found.box);
+    this.openPanel(found.key, found.box);
     return found;
   }
 
-  openPanel(id, box = null) {
-    const spawn = this.view.spawnStore.gameobjects.get(id);
+  // key: 'g<spawn id>' or 'c<spawn id>' (a bare number: a game object, as the edit and placement code name them).
+  openPanel(key, box = null) {
+    if (typeof key === 'number') key = `g${key}`;
+    const kind = key[0];
+    const id = Number(key.slice(1));
+    const spawn = KINDS[kind].tile(this.view, id);
     const outline = new SelectionOutline(this.view.scene, this.settings);
-    const item = { id, key: `g${id}`, map: this.view.map.id, detail: null, outline, hovered: false };
-    this.open.set(id, item);
+    const item = { kind, id, key, map: this.view.map.id, detail: null, outline, hovered: false };
+    this.open.set(key, item);
     if (box !== null) outline.show(box);
-    const panel = this.panels.open(panelId(id), {
-      title: goTitle(spawn, id),
-      onClose: () => this.closed(id),
+    const panel = this.panels.open(panelId(key), {
+      title: KINDS[kind].title(spawn, id),
+      onClose: () => this.closed(key),
       onFocus: () => this.emphasise(),
       onHover: (hovered) => { item.hovered = hovered; this.emphasise(); },
     });
@@ -112,47 +153,56 @@ export class GoInspector {
     Object.assign(this, { placement, dialogs });
   }
 
-  // A new spawn (negative id) has no row yet: its template's detail, the draft holds its columns.
-  detailUrl(id) {
+  // A new game object spawn (negative id) has no row yet: its template's detail, the draft holds its columns.
+  goDetailUrl(id) {
     if (id >= 0) return `/api/gameobjects/${id}`;
-    const entry = this.draftValue({ id }, 'spawn_entry', 0);
-    const map = this.draftValue({ id }, 'spawn_map', this.view.map.id);
+    const entry = this.draftValue({ id, kind: 'g' }, 'spawn_entry', 0);
+    const map = this.draftValue({ id, kind: 'g' }, 'spawn_map', this.view.map.id);
     return `/api/gameobject-templates/${entry}/new-spawn?map=${map}&id=${id}`;
   }
 
   load(item, panel, spawn) {
     const id = item.id;
-    return fetch(this.detailUrl(id))
+    const key = item.key;
+    const kind = KINDS[item.kind];
+    return fetch(kind.detailUrl(item, this))
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
         return body;
       })
       .then((detail) => {
-        if (this.open.get(id) !== item) return;   // closed meanwhile
+        if (this.open.get(key) !== item) return;   // closed meanwhile
         item.detail = detail;
         item.map = detail.map;
-        panel.setTitle(goTitle(detail.template, id));
+        panel.setTitle(kind.detailTitle(detail, id));
         this.show(item);
       })
       .catch((error) => {
-        if (this.open.get(id) !== item) return;
-        panel.showMessage(`Could not read game object ${id}: ${error.message || error}`, 'error',
-          spawn === undefined ? [] : tileSections(spawn));
+        if (this.open.get(key) !== item) return;
+        panel.showMessage(`Could not read ${kind.name} ${id}: ${error.message || error}`, 'error',
+          spawn === undefined ? [] : kind.tileSections(spawn));
       });
   }
 
   show(item) {
-    const panel = this.panels.get(panelId(item.id));
+    const panel = this.panels.get(panelId(item.key));
     if (panel === undefined || item.detail === null) return;
     if (panel.body.querySelector('.inline-editor') !== null) return;   // not under an editor in use
     const scroll = panel.body.scrollTop;
+    const onGo = (button) => this.goTo(item.key).catch((error) => {
+      button.textContent = 'Failed';
+      button.title = String(error.message || error);
+    });
+    const issues = KINDS[item.kind].issues(item.detail);
+    if (item.kind === 'c') {
+      panel.show(npcSections(item.detail, { issues, onGo }));
+      panel.body.scrollTop = scroll;
+      return;
+    }
     panel.show(goSections(item.detail, {
-      issues: issuesOf(item.detail),
-      onGo: (button) => this.goTo(item.id).catch((error) => {
-        button.textContent = 'Failed';
-        button.title = String(error.message || error);
-      }),
+      issues,
+      onGo,
       edit: this.changes === null ? null : this.editorFor(item),
       onCopy: this.placement === null ? null : () => this.copySpawn(item.id),
       onDelete: this.dialogs === null ? null : () => this.deleteSpawn(item.id),
@@ -164,14 +214,16 @@ export class GoInspector {
     for (const item of this.open.values()) this.show(item);
   }
 
-  // The open panels of these spawns, or of spawns of these entries, fetched again (after a save).
+  // The open panels of these game object spawns, or of spawns of these entries, fetched again (after a save).
   reload(ids, entries = []) {
-    const wanted = new Set(ids);
-    for (const item of this.open.values()) if (item.detail !== null && entries.includes(item.detail.entry)) wanted.add(item.id);
-    for (const id of wanted) {
-      const item = this.open.get(id);
-      const panel = this.panels.get(panelId(id));
-      if (item !== undefined && panel !== undefined) this.load(item, panel, this.view.spawnStore.gameobjects.get(id));
+    const wanted = new Set(ids.map((id) => `g${id}`));
+    for (const item of this.open.values()) {
+      if (item.kind === 'g' && item.detail !== null && entries.includes(item.detail.entry)) wanted.add(item.key);
+    }
+    for (const key of wanted) {
+      const item = this.open.get(key);
+      const panel = this.panels.get(panelId(key));
+      if (item !== undefined && panel !== undefined) this.load(item, panel, KINDS[item.kind].tile(this.view, item.id));
     }
   }
 
@@ -236,14 +288,14 @@ export class GoInspector {
   }
 
   clear() {
-    for (const id of [...this.open.keys()]) this.panels.close(panelId(id));
+    for (const key of [...this.open.keys()]) this.panels.close(panelId(key));
   }
 
-  // After a save: a new spawn's panel under its real id.
+  // After a save: a new game object spawn's panel under its real id.
   rekey(temp, real) {
-    if (!this.open.has(temp)) return;
-    this.panels.close(panelId(temp));
-    this.openPanel(real);
+    if (!this.open.has(`g${temp}`)) return;
+    this.panels.close(panelId(`g${temp}`));
+    this.openPanel(`g${real}`);
   }
 
   onKey(event) {
@@ -251,8 +303,8 @@ export class GoInspector {
     const tag = event.target && event.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (document.querySelector('.dialog-backdrop') !== null) return;
-    const id = this.selected === null ? null : this.selected.id;
-    if (id === null) return;
+    const id = this.selected === null || this.selected.kind !== 'g' ? null : this.selected.id;
+    if (id === null) return;   // game objects only, for now
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
       event.preventDefault();   // not the browser's bookmark
       this.copySpawn(id);
@@ -264,7 +316,7 @@ export class GoInspector {
 
   // Copy: the placement with this spawn's columns as the draft has them (but its map and place).
   async copySpawn(id) {
-    const item = this.open.get(id);
+    const item = this.open.get(`g${id}`);
     if (item === undefined || item.detail === null || this.placement === null) return;
     const edit = this.editorFor(item);
     const value = (column) => edit.field(OWNER, id, column, baseColumns(item.detail)[column]).value;
@@ -279,7 +331,7 @@ export class GoInspector {
 
   // Delete: asked first; references in MyISAM tables refuse it ("Ignore instead" stays).
   async deleteSpawn(id) {
-    const item = this.open.get(id);
+    const item = this.open.get(`g${id}`);
     if (item === undefined || item.detail === null || this.dialogs === null) return;
     const name = item.detail.template === null ? 'game object' : item.detail.template.name;
     const references = id < 0 ? [] : await (await fetch(`/api/gameobjects/${id}/references`)).json();
@@ -300,24 +352,27 @@ export class GoInspector {
     });
     if (answer === 'delete') {
       this.changes.edit([{ owner: OWNER, key: id, field: '__exists', from: true, to: false }], `delete ${name} ${id}`);
-      this.panels.close(panelId(id));
+      this.panels.close(panelId(`g${id}`));
     } else if (answer === 'ignore') {
       this.editorFor(item).set(OWNER, id, { ignored: 1 }, 'ignore');
     }
   }
 
-  closed(id) {
-    const item = this.open.get(id);
+  closed(key) {
+    const item = this.open.get(key);
     if (item === undefined) return;
-    this.open.delete(id);
+    this.open.delete(key);
     item.outline.dispose();
     this.emphasise();
   }
 
-  // Full strength for the focused panel's object and the hovered one, dimmed for the others.
+  // Full strength for the focused panel's spawn and the hovered one, dimmed for the others; a focused NPC stands
+  // still on its spawn point.
   emphasise() {
-    const focused = this.panels.focused === null ? null : idOf(this.panels.focused);
-    for (const item of this.open.values()) item.outline.setStrong(item.id === focused || item.hovered);
+    const focused = this.panels.focused === null ? null : keyOf(this.panels.focused);
+    for (const item of this.open.values()) item.outline.setStrong(item.key === focused || item.hovered);
+    const held = focused !== null && focused.startsWith('c') && this.open.has(focused) ? focused : null;
+    if (this.view.walkers) this.view.walkers.hold(held);
   }
 
   // Every open outline placed again where its object is shown now (also after an edit moved it).
@@ -331,8 +386,8 @@ export class GoInspector {
 
   // --- Go ----------------------------------------------------------------------------------
 
-  async goTo(id) {
-    const item = this.open.get(id);
+  async goTo(key) {
+    const item = this.open.get(typeof key === 'number' ? `g${key}` : key);
     if (item === undefined || item.detail === null) return;
     const detail = item.detail;
     const here = this.view.map.ids.includes(detail.map);
@@ -343,7 +398,7 @@ export class GoInspector {
     let dy = camera.world.y - centre.y;
     const flat = Math.hypot(dx, dy);
     if (!here || flat < 0.01 || Math.hypot(flat, camera.world.z - centre.z) > GO_NEAR_YARDS) {
-      const orientation = this.draftValue(item, 'spawn_orientation', detail.orientation);
+      const { orientation } = KINDS[item.kind].place(item, this);
       dx = Math.cos(orientation);   // in front of it: facing 0 is north (+x), pi/2 west (+y)
       dy = Math.sin(orientation);
     }
@@ -358,7 +413,7 @@ export class GoInspector {
   }
 
   draftValue(item, column, base) {
-    const found = this.changes === null ? undefined : this.changes.valueOf(OWNER, item.id, column);
+    const found = this.changes === null || item.kind !== 'g' ? undefined : this.changes.valueOf(OWNER, item.id, column);
     return found === undefined ? base : found.value;
   }
 
@@ -367,8 +422,7 @@ export class GoInspector {
   targetOf(item, here) {
     const box = here ? this.picker.boxOf(this.view, item.key) : null;
     if (box === null) {
-      const [x, y, z] = ['X', 'Y', 'Z'].map((axis, i) => this.draftValue(item, `spawn_position${axis}`,
-        item.detail.position[i]));
+      const { x, y, z } = KINDS[item.kind].place(item, this);
       return { centre: { x, y, z: z + 1 }, size: 1.5 };
     }
     const world = new Box3(box.min, box.max).applyMatrix4(box.matrix);
@@ -400,17 +454,15 @@ function turnAroundUp([x, y, z, w], angle) {
   return [c * x - s * y, c * y + s * x, c * z + s * w, c * w - s * z].map((v) => Number(v.toFixed(6)));
 }
 
-function panelId(id) {
-  return `go:${id}`;
+function panelId(key) {
+  return `spawn:${key}`;
 }
 
-function idOf(panel) {
-  return panel.startsWith('go:') ? Number(panel.slice(3)) : null;
+function keyOf(panel) {
+  return panel.startsWith('spawn:') ? panel.slice(6) : null;
 }
 
-// What this page noted about the object: cases keyed by its spawn, and its model's load or animation problems.
-function issuesOf(detail) {
-  const key = `g${detail.id}`;
-  const model = detail.display !== null && detail.display.model !== null ? detail.display.model : null;
-  return dataIssues.list().filter((found) => found.key === key || (model !== null && String(found.key).includes(model)));
+// What this page noted about the spawn: cases keyed by it, and its model's load or animation problems.
+function issuesOf(key, model) {
+  return dataIssues.list().filter((found) => found.key === key || (model && String(found.key).includes(model)));
 }

@@ -7,7 +7,7 @@
 //   new SearchIn3D({ view, search, settings, layers })   layers: the minimap's, for the map's points (overview)
 
 import { BufferGeometry, Color, Float32BufferAttribute, LineBasicMaterial, LineSegments, Vector3 } from 'three';
-import { GoPicker } from '../inspector/go_picker.js';
+import { SpawnPicker } from '../inspector/go_picker.js';
 import { SelectionOutline } from '../inspector/selection_outline.js';
 import { worldToThree } from '../renderer/coordinates.js';
 
@@ -21,7 +21,7 @@ const RENDER_ORDER = 9990;
 export class SearchIn3D {
   constructor({ view, search, settings, layers }) {
     Object.assign(this, { view, search, settings, layers });
-    this.picker = new GoPicker();
+    this.picker = new SpawnPicker();
     this.outlines = [];
     this.beams = null;
     this.beamSignature = '';

@@ -1,6 +1,6 @@
 // The minimap's work layers (minimap/minimap_layers.js): what the editor is doing, from its owners.
 //   Selected and open objects   live: a ring in inspector.highlight_color around every game object with an
-//                               open panel (inspector/go_inspector.js), stronger for the focused one (on)
+//                               open panel (inspector/spawn_inspector.js), stronger for the focused one (on)
 //   Unsaved changes             live: an amber diamond (the panels' pending colour) at every game object spawn
 //                               the change set (edits/change_set.js) holds a pending field for, at its draft
 //                               position; new spawns too (on)
@@ -39,15 +39,15 @@ function draftPosition(changes, key, base) {
 
 function drawSelection(frame, inspector, settings) {
   const color = String(settings.value('inspector.highlight_color'));
-  const focused = inspector.selected === null ? null : inspector.selected.id;
+  const focused = inspector.selected === null ? null : inspector.selected.key;
   const context = frame.context;
   for (const item of inspector.open.values()) {
     if (item.detail === null || !onThisMap(frame, item.detail.map)) continue;
     const [bx, by] = item.detail.position;
-    const { x, y } = draftPosition(inspector.changes, item.id, { x: bx, y: by });
+    const { x, y } = item.kind === 'g' ? draftPosition(inspector.changes, item.id, { x: bx, y: by }) : { x: bx, y: by };
     if (!frame.inView(x, y)) continue;
     const [sx, sy] = frame.toScreen(x, y);
-    const strong = item.id === focused || item.hovered;
+    const strong = item.key === focused || item.hovered;
     context.globalAlpha = strong ? 1 : 0.6;
     context.lineWidth = strong ? 2.5 : 1.5;
     context.strokeStyle = 'rgba(0, 0, 0, .8)';
@@ -69,7 +69,7 @@ function drawUnsaved(frame, changes, inspector) {
   const context = frame.context;
   context.lineWidth = 2;
   for (const key of keys) {
-    const open = inspector.open.get(key);
+    const open = inspector.open.get(`g${key}`);
     let base = null;
     if (open !== undefined && open.detail !== null) {
       if (!onThisMap(frame, open.detail.map)) continue;

@@ -20,7 +20,7 @@ import { AddPanel } from './edits/add_panel.js';
 import { Placement } from './edits/placement.js';
 import { Dialogs } from './panels/dialog.js';
 import { EventStream } from './events/event_stream.js';
-import { GoInspector } from './inspector/go_inspector.js';
+import { SpawnInspector } from './inspector/spawn_inspector.js';
 import { PanelManager } from './panels/panel_manager.js';
 import { WorldView } from './renderer/world_view.js';
 import { LiveSettings } from './settings/live_settings.js';
@@ -98,7 +98,7 @@ async function startWorld(settings, { changes, toolbar }) {
       minimap: document.querySelector('#minimap') });
     const templates = new Map();   // template hits from the entry search, shared by the panels and the draft view
     const entryCounts = new Map();   // entry -> spawn count, for the confirmation before a template change is saved
-    const inspector = new GoInspector({ view, panels, settings, changes, templates, entryCounts });
+    const inspector = new SpawnInspector({ view, panels, settings, changes, templates, entryCounts });
     const draft = new DraftView({ changes, view, templates });
     new ConflictPanel({ changes, panels });
     // Adding, copying and deleting game objects (step 4.5a).

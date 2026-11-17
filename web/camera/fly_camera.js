@@ -10,7 +10,7 @@
 // camera.down_key (E) or C down.
 // Hold the right mouse button and move to look around. A right-click that moves no more than
 // inspector.click_tolerance_px pixels before it is let go turns nothing: it is a click, handed to
-// onRightClick(event) (the inspector, inspector/go_inspector.js); the camera turns only once the
+// onRightClick(event) (the inspector, inspector/spawn_inspector.js); the camera turns only once the
 // pointer has moved further, by all of the way it moved. Keys typed into form fields (the settings
 // panel) are not camera keys.
 //

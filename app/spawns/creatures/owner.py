@@ -5,7 +5,7 @@
     owner = CreatureSpawns(server_pool, settings)
     owner.in_tile(map_id, row, col) -> list[CreatureSpawn]
     owner.overview(map_id) -> list[MapPoint]   every spawn of the map (None: of every map) as a point
-    owner.quests(entry) -> (starts, ends)       the quests a template starts and ends (QuestLink), read only
+    owner.detail(spawn_id) -> (row, pools) | None   every spawn column and its pools (the NPC inspector)
 
 Queried per map (the table's only index) and filtered on x/y without an
 index (decided in step 2, measured at about 24 ms per tile over the network).
@@ -32,7 +32,7 @@ client draws that scale as it is (Unit_C.cpp: GetScale()).
 from dataclasses import dataclass
 
 from app.database.pool import ConnectionPool
-from app.database.queries import Row, fetch_all, quote_identifier
+from app.database.queries import Row, fetch_all, fetch_one, quote_identifier
 from app.settings.owner import SettingsOwner
 from app.spawns.overview import MapPoint, quest_bits, quest_entries
 from app.spawns.tiles import tile_bounds
@@ -72,6 +72,12 @@ LEFT JOIN {db}.creature_template AS t ON t.entry = CASE
     ELSE s.spawn_entry4 END
 {where}
 ORDER BY s.spawn_id
+"""
+
+_POOLS_SQL = """
+SELECT 'spawn' AS kind, pool_entry, chance, description, flags FROM {db}.pool_creature WHERE guid = %s
+UNION ALL
+SELECT 'entry' AS kind, pool_entry, chance, description, flags FROM {db}.pool_creature_template WHERE id = %s
 """
 
 _QUESTS_SQL = """
@@ -127,20 +133,19 @@ class CreatureSpawns:
         )
         return [_spawn(row) for row in rows]
 
-    def quests(self, entry: int) -> tuple[tuple[QuestLink, ...], tuple[QuestLink, ...]]:
+    def detail(self, spawn_id: int) -> tuple[Row, list[Row]] | None:
+        """Every column of the spawn and its pools (pool_creature by guid, pool_creature_template by the
+        entry;
+        both MyISAM), or None when there is no such spawn."""
         database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
-        found = [
-            tuple(
-                QuestLink(
-                    quest=int(row["quest"]),
-                    title=None if row["title"] is None else str(row["title"]),
-                    ignored=bool(row["quest_ignored"]),
-                )
-                for row in fetch_all(self._pool, _QUESTS_SQL.format(db=database, table=table), (entry,))
-            )
-            for table in ("creature_quest_starter", "creature_quest_finisher")
-        ]
-        return found[0], found[1]
+        row = fetch_one(
+            self._pool, f"SELECT * FROM {database}.spawns_creatures WHERE spawn_id = %s", (spawn_id,)
+        )
+        if row is None:
+            return None
+        entry = next((int(row[f"spawn_entry{i}"]) for i in range(1, 5) if int(row[f"spawn_entry{i}"])), 0)
+        pools = fetch_all(self._pool, _POOLS_SQL.format(db=database), (spawn_id, entry))
+        return row, pools
 
     def overview(self, map_id: int | None) -> list[MapPoint]:
         """Every spawn of a map as a point (the minimap), or of every map with None (the search)."""

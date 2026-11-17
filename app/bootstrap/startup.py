@@ -33,9 +33,12 @@ from app.references.owner import ReferenceOwner
 from app.search.owner import SearchOwner
 from app.settings.owner import SettingsOwner
 from app.settings.watcher import SettingsVersionWatcher
+from app.spawns.creatures.addons import CreatureAddons
 from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
+from app.spawns.creatures.quest_links import CreatureQuestLinks
+from app.spawns.creatures.templates import CreatureTemplates
 from app.spawns.gameobjects.owner import EDIT_OWNER, GameObjectSpawns
 from app.spawns.gameobjects.quest_links import GameObjectQuestLinks
 from app.spawns.gameobjects.templates import GameObjectTemplates
@@ -79,16 +82,20 @@ def bootstrap(config: AppConfig) -> Services:
     alpha_pool = ConnectionPool(config.database, database=None, max_size=8)
     gameobjects = GameObjectSpawns(alpha_pool, settings)
     gameobject_templates = GameObjectTemplates(alpha_pool, settings)
-    references = ReferenceOwner(alpha_pool, settings)
+    lookups = LookupOwner(config.cache_dir)
+    references = ReferenceOwner(alpha_pool, settings, lookups)
     spawns = SpawnServices(
         creatures=CreatureSpawns(alpha_pool, settings),
         equipment=CreatureEquipment(alpha_pool, settings),
         gameobjects=gameobjects,
         gameobject_templates=gameobject_templates,
         references=references,
-        lookups=LookupOwner(config.cache_dir),
+        lookups=lookups,
         movement=CreatureMovement(alpha_pool, settings),
         factions=FactionOwner(alpha_pool, settings),
+        creature_templates=CreatureTemplates(alpha_pool, settings),
+        creature_addons=CreatureAddons(alpha_pool, settings),
+        creature_quests=CreatureQuestLinks(alpha_pool, settings),
     )
     locations = LocationOwner(alpha_pool, settings)
     areas = AreaOwner(alpha_pool, settings, config.cache_dir)

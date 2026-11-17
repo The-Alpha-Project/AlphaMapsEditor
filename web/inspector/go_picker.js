@@ -1,18 +1,19 @@
-// Which game object lies under a point of the 3D view (the GO inspector, step 4). Read only.
+// Which spawn (game object or NPC) lies under a point of the 3D view (the spawn inspector, step 4). Read only.
 //
-//   const picker = new GoPicker()
+//   const picker = new SpawnPicker()
 //   picker.pick(view, ndc) -> null | {key, id, distance, box: {matrix, min, max}}
 //       view  the WorldView (its camera, spawns, buildings and line of sight); ndc: {x, y} in -1..1
 //       box   the object's box to outline: min/max in its own axes, matrix to the scene (three.js axes)
-//   picker.boxOf(view, key) -> null | box   the box of a game object entry ('g<spawn id>') as shown now, without a
+//   picker.boxOf(view, key) -> null | box   the box of a spawn entry ('g<spawn id>', 'c<spawn id>') as shown now, without a
 //                                           click (an outline found again after Go or a map switch)
 //
 // Pickable, as shown on the screen:
-//   model     a game object drawn as its model: its parts' triangles (bind pose) under the ray
+//   model     a game object or NPC drawn as its model: its parts' triangles (bind pose) under the ray, placed where
+//             the NPC walks now
 //   building  a game object whose display is a WMO (streaming/spawn_streamer.js addBuilding): its groups' meshes
 //   marker    a game object shown as a marker (no model drawn, invisible objects while render.show_invisible_objects
 //             is on, effect-only ones while render.show_effect_markers is on): the marker's diamond
-// NPCs are not picked. The nearest hit counts only if nothing the client would hit first lies before it: the
+// The nearest hit counts only if nothing the client would hit first lies before it: the
 // terrain's surface, buildings and doodads (renderer/line_of_sight.js pickBlocked), so an object behind a wall or a
 // hill is not picked through it.
 
@@ -21,7 +22,7 @@ import { Box3, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Sphere, 
 const MARKER_STRETCH = 1.6;   // spawns/spawn_markers.js: a 1 x 1.6 x 1 diamond at marker size 1
 const BLOCK_MARGIN = 0.25;    // yards before the hit that must be clear
 
-export class GoPicker {
+export class SpawnPicker {
   constructor() {
     this.raycaster = new Raycaster();
     this.probe = new Mesh(undefined, new MeshBasicMaterial({ side: DoubleSide }));
@@ -39,7 +40,8 @@ export class GoPicker {
     const invisibles = view.settings.value('render.show_invisible_objects') === true;
     let best = null;
     for (const entry of spawns.entries.values()) {
-      if (entry.type !== 'gameobject' || entry.preview || !spawns.showsType('gameobject', entry.ignored)) continue;
+      if ((entry.type !== 'gameobject' && entry.type !== 'creature') || entry.preview
+        || !spawns.showsType(entry.type, entry.ignored)) continue;
       const hit = entry.building ? this.hitBuilding(view, entry)
         : entry.instance !== null && entry.instance.drawn && !entry.instance.hidden ? this.hitModel(spawns, entry)
           : this.hitMarker(spawns, entry, effects, invisibles);
