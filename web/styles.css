@@ -249,7 +249,8 @@ tr.invalid input { border-color: var(--error); }
   padding: .4rem .6rem;
   background: rgba(0, 0, 0, .45);
   border-radius: 6px;
-  pointer-events: none;
+  user-select: text;   /* its text can be selected and copied (commands/command_box.js) */
+  cursor: text;
 }
 .command-output:empty { display: none; }
 .command-line {

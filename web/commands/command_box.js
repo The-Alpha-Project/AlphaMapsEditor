@@ -3,7 +3,8 @@
 // closes it. While open, the input has the focus, so every other key handler
 // ignores the keys (they all skip events typed into an input). Up and down
 // walk the history of sent lines. Output lines show above the box for
-// ui.command_output_seconds, open or not. On every page load a short welcome
+// ui.command_output_seconds, open or not; their text can be selected and copied (Ctrl+C), and none leaves while
+// the pointer is over them or a selection is inside them. On every page load a short welcome
 // says how to open the box and that .help lists the commands.
 //
 //   new CommandBox(document.body, commands, settings)
@@ -100,9 +101,19 @@ export class CommandBox {
       row.textContent = line.text;
       if (line.action) row.addEventListener('click', () => line.action());
       this.output.append(row);
-      setTimeout(() => row.remove(), seconds * 1000);
+      this.expire(row, seconds * 1000);
     }
     while (this.output.childElementCount > 40) this.output.firstElementChild.remove();
+  }
+
+  // A line leaves after `ms`, but not while it is being read or copied: then it is looked at again a second later.
+  expire(row, ms) {
+    setTimeout(() => {
+      const selection = window.getSelection();
+      const selecting = selection !== null && !selection.isCollapsed && this.output.contains(selection.anchorNode);
+      if (this.output.matches(':hover') || selecting) this.expire(row, 1000);
+      else row.remove();
+    }, ms);
   }
 }
 
