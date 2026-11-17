@@ -34,7 +34,9 @@
 // Placement (step 4.5a): a spawn with `preview` (edits/placement.js) is drawn half see-through, is never picked
 // (entry.preview), and moves with placeGameObject(id, [x, y, z], orientation) without being built again.
 // Edits (step 4.3): a game object is shown as the draft has it (draft(id, spawn) -> the spawn as edited, from
-// edits/draft_view.js), and refreshGameObject(id) builds it again after the draft or the stored spawn changed.
+// edits/draft_view.js), and refreshGameObject(id) builds it again after the draft or the stored spawn changed;
+// an NPC likewise (NPC step B: creatureDraft(id, spawn), refreshCreature(id): its model, mount, rider and worn
+// items built again).
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
@@ -56,8 +58,8 @@ const RIDING = Object.freeze({ name: 'Mount', mode: 'loop' });   // ANIM_STATE_M
 
 export class SpawnStreamer {
   constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
-    spawns, placements, draft = (id, spawn) => spawn }) {
-    Object.assign(this, { settings, spawns, placements, draft });
+    spawns, placements, draft = (id, spawn) => spawn, creatureDraft = (id, spawn) => spawn }) {
+    Object.assign(this, { settings, spawns, placements, draft, creatureDraft });
     this.worn = [];        // worn items still at their bind-pose points: {key, hostKey, hostMatrix, attachment}
     this.wornAll = [];     // every worn item, to follow its creature's animation while playing
     this.seenReady = -1;
@@ -128,7 +130,7 @@ export class SpawnStreamer {
   addSpawns() {
     this.seenVersion = this.spawns.version;
     for (const [id, spawn] of this.spawns.creatures) {
-      if (!this.entries.has(`c${id}`)) this.addCreature(id, spawn);
+      if (!this.entries.has(`c${id}`)) this.addCreature(id, this.creatureDraft(id, spawn));
     }
     for (const [id, spawn] of this.spawns.gameobjects) {
       if (!this.entries.has(`g${id}`)) this.addGameObject(id, spawn);
@@ -227,6 +229,27 @@ export class SpawnStreamer {
     this.wornAll.push(follow);
     this.addWorn(id, spawn, display, riderMatrix, rider, instance);
     return instance;
+  }
+
+  // An NPC built again: its instances (model or mount, rider, worn items), marker and entry go, and it is added as
+  // the draft and the store have it.
+  refreshCreature(id) {
+    const key = `c${id}`;
+    const entry = this.entries.get(key);
+    if (entry !== undefined) {
+      this.entries.delete(key);
+      const cell = this.grid.get(cellKey(Math.floor(entry.position.x / GRID_CELL), Math.floor(entry.position.z / GRID_CELL)));
+      if (cell !== undefined) cell.splice(cell.indexOf(entry), 1);
+    }
+    this.models.removeInstance(key);
+    this.models.removeInstances(`${key}:`);
+    const own = (worn) => !worn.key.startsWith(`${key}:`);
+    this.worn = this.worn.filter(own);
+    this.wornAll = this.wornAll.filter(own);
+    const spawn = this.spawns.creatures.get(id);
+    if (spawn !== undefined) this.addCreature(id, this.creatureDraft(id, spawn));
+    this.lastMarkers = null;
+    this.models.invalidate();
   }
 
   // A game object built again: its instance, marker and entry go, and it is added as the draft and the store have it

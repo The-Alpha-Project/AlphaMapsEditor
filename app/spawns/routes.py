@@ -49,6 +49,12 @@ GET /api/creatures/<spawn_id>       (the NPC inspector, read only; 404 when no s
     app/spawns/creatures/detail.py: every column of the spawn, its addon, equipment set and template with what
     each means (app/spawns/creatures/types.py), names for the ids, quests, path, group and pools
 
+POST /api/creatures/<spawn_id>/look   (the NPC draft in 3D, read only; nothing is written)
+    body {"spawn": {column: value}, "addon": {...}, "template": {...},
+          "equipment": {set entry: {column: value}}}: the draft's values over the stored ones
+    -> {"creature": the spawn as a tile document has it, "creature_displays": {id: display}}: display, scale,
+    weapons, mount, stand and emote state as they would be
+
 GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no such spawn)
     {"id", "entry", "map", "position", "orientation",
      "rotation": {"stored": [spawn_rotation0..3], "sent": [x, y, z, w]},
@@ -95,6 +101,7 @@ from app.spawns.creatures.detail import creature_detail_document
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn, QuestLink
+from app.spawns.creatures.owner import _spawn as _creature_spawn
 from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn
 from app.spawns.gameobjects.types import (
     TYPE_NAMES,
@@ -130,12 +137,6 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
             return jsonify({"error": str(error)}), 400
         return jsonify(movement_document(map_id, row, col, found)), 200
 
-    def creature(spawn_id: int) -> tuple[Response, int]:
-        document = creature_detail_document(spawn_id, services)
-        if document is None:
-            return jsonify({"error": f"no creature spawn {spawn_id}"}), 404
-        return jsonify(document), 200
-
     def gameobject(spawn_id: int) -> tuple[Response, int]:
         found = services.gameobjects.detail(spawn_id)
         if found is None:
@@ -147,13 +148,34 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
     _add_minimap_routes(blueprint, services)
 
     blueprint.add_url_rule("/api/gameobjects/<int:spawn_id>", view_func=gameobject, methods=["GET"])
-    blueprint.add_url_rule("/api/creatures/<int:spawn_id>", view_func=creature, methods=["GET"])
+    _add_creature_routes(blueprint, services)
     _add_editor_routes(blueprint, services)
 
     blueprint.add_url_rule(
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
     )
     return blueprint
+
+
+def _add_creature_routes(blueprint: Blueprint, services: SpawnServices) -> None:
+    """The NPC inspector's routes: one spawn's record, and its look with a draft's values."""
+
+    def creature(spawn_id: int) -> tuple[Response, int]:
+        document = creature_detail_document(spawn_id, services)
+        if document is None:
+            return jsonify({"error": f"no creature spawn {spawn_id}"}), 404
+        return jsonify(document), 200
+
+    blueprint.add_url_rule("/api/creatures/<int:spawn_id>", view_func=creature, methods=["GET"])
+
+    def creature_look(spawn_id: int) -> tuple[Response, int]:
+        body = request.get_json(silent=True) or {}
+        document = creature_look_document(spawn_id, body, services)
+        if document is None:
+            return jsonify({"error": f"no creature spawn {spawn_id}"}), 404
+        return jsonify(document), 200
+
+    blueprint.add_url_rule("/api/creatures/<int:spawn_id>/look", view_func=creature_look, methods=["POST"])
 
 
 def _add_minimap_routes(blueprint: Blueprint, services: SpawnServices) -> None:
@@ -570,3 +592,82 @@ def _gameobject_display(display_id: int, display: GameObjectDisplay | None) -> d
         "effect_only": display.effect_only,
         "invisible": False,
     }
+
+
+def creature_look_document(
+    spawn_id: int, draft: dict[str, Any], services: SpawnServices
+) -> dict[str, Any] | None:
+    """One NPC as a tile document would show it with the draft's values (app/spawns/creatures/owner.py _spawn,
+    tile_document's helpers): what the page needs to draw a draft display, scale, equipment, mount or
+    state."""
+    found = services.creatures.detail(spawn_id)
+    if found is None:
+        return None
+    spawn_row = {**found[0], **_numbers(draft.get("spawn"))}
+    entries = [int(spawn_row[f"spawn_entry{i}"] or 0) for i in range(1, 5)]
+    entry = next((e for e in entries if e), 0)
+    template = services.creature_templates.get(entry) if entry else None
+    template = None if template is None else {**template, **_numbers(draft.get("template"))}
+    addon_row = services.creature_addons.get(spawn_id)
+    addon_draft = _numbers(draft.get("addon"))
+    if addon_row is None and addon_draft:
+        addon_row = {**(services.creature_addons.EDIT_DEFAULTS or {}), "guid": spawn_id}
+    addon = None if addon_row is None else {**addon_row, **addon_draft}
+    row: dict[str, Any] = {
+        **{
+            k: spawn_row[k]
+            for k in (
+                "spawn_id",
+                "position_x",
+                "position_y",
+                "position_z",
+                "orientation",
+                "ignored",
+                "movement_type",
+                "wander_distance",
+            )
+        },
+        **{f"spawn_entry{i}": entries[i - 1] for i in range(1, 5)},
+        "entry": entry if template is not None else None,
+        "name": "" if template is None else template["name"],
+        "subname": "" if template is None else template["subname"],
+        "scale": 0 if template is None else template["scale"],
+        **{f"display_id{i}": 0 if template is None else template[f"display_id{i}"] for i in range(1, 5)},
+        "equipment_id": 0 if template is None else template["equipment_id"],
+        "template_mount": 0 if template is None else template["mount_display_id"],
+        "addon": None if addon is None else spawn_id,
+        "addon_display": None if addon is None else addon["display_id"],
+        "addon_equipment": None if addon is None else addon["equipment_id"],
+        "sheath_state": None if addon is None else addon["sheath_state"],
+        "stand_state": None if addon is None else addon["stand_state"],
+        "emote_state": None if addon is None else addon["emote_state"],
+        "addon_mount": None if addon is None else addon["mount_display_id"],
+    }
+    spawn = _creature_spawn(row)
+    overrides = {}
+    for set_entry, columns in (draft.get("equipment") or {}).items():
+        stored = services.equipment.row(int(set_entry)) or {}
+        merged = {**stored, **_numbers(columns)}
+        overrides[int(set_entry)] = [int(merged.get(f"equipentry{n}") or 0) for n in (1, 2, 3)]
+    slots = services.equipment.slots([spawn.equipment], overrides)
+    displays: dict[int, CreatureDisplay | None] = {}
+    for display_id in (spawn.display_id, spawn.mount_display_id):
+        if display_id is not None:
+            displays[display_id] = services.lookups.creature_display(display_id)
+    return {
+        "creature": _creature(
+            spawn,
+            displays.get(spawn.display_id or -1),
+            weapons(spawn, slots, services.lookups),
+            emote_document(spawn.emote_state, services.lookups),
+            mount_document(spawn.mount_display_id, displays),
+        ),
+        "creature_displays": {str(key): _creature_display(value) for key, value in displays.items()},
+    }
+
+
+def _numbers(values: object) -> dict[str, Any]:
+    """A draft's {column: value}, only plain numbers and texts (the page sends what its draft holds)."""
+    if not isinstance(values, dict):
+        return {}
+    return {str(k): v for k, v in values.items() if isinstance(v, (int, float, str)) or v is None}

@@ -30,10 +30,13 @@ client draws that scale as it is (Unit_C.cpp: GetScale()).
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, fetch_all, fetch_one, quote_identifier
+from app.edits.field_owner import FieldEditing
 from app.settings.owner import SettingsOwner
+from app.spawns.creatures.types import SPAWN as SPAWN_FIELDS
 from app.spawns.overview import MapPoint, quest_bits, quest_entries
 from app.spawns.tiles import tile_bounds
 
@@ -118,7 +121,18 @@ class CreatureSpawn:
     mount_display_id: int | None = None  # the mount's creature display, None: not mounted
 
 
-class CreatureSpawns:
+class CreatureSpawns(FieldEditing):
+    # Editing (NPC step B, app/edits/field_owner.py): every spawns_creatures column but the key and the map
+    EDIT_OWNER = "creature"
+    EDIT_TABLE = "spawns_creatures"
+    EDIT_KEY_COLUMN = "spawn_id"
+    EDIT_FIELDS = SPAWN_FIELDS
+    EDIT_PAIRS = (("spawntimesecsmin", "spawntimesecsmax"),)
+
+    def affects(self, key: int, row: Row) -> dict[str, dict[str, list[Any]]]:
+        del row
+        return {"creature": {"keys": [key]}}
+
     def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
         self._pool = pool
         self._settings = settings

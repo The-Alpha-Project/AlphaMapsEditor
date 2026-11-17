@@ -111,6 +111,10 @@ async function startWorld(settings, { changes, toolbar }) {
     editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version, entryCounts,
       onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
     window.alphaMapsEditSync = editing.sync;
+    // NPC equipment sets in the draft show on the NPCs whose panels carry them (edits/npc_draft.js)
+    draft.creatures.equipmentUsers = (entry) => [...inspector.open.values()]
+      .filter((item) => item.kind === 'c' && item.detail !== null && item.detail.equipment_entry === entry)
+      .map((item) => item.id);
     draft.apply();
     editing.sync.checkRestored().catch(() => {});
     view.camera.onRightClick = (event) => inspector.inspect(event.clientX, event.clientY);

@@ -12,6 +12,8 @@ each table; read only. No queries of its own.
      "equipment_entry", "equipment_source" ("addon" | "template" | null): the set the NPC carries
      "labels":  {reference kind: {id: label}}   names for the ids shown (app/references/owner.py)
      "spawn_count": spawns of the template (what a template edit affects)
+     "equipment_users": spawns carrying the equipment set (what an edit of the set affects)
+     "addon_defaults": the values a spawn without a creature_addon row behaves as (its row starts from them)
      "quests":  {"starts": [{quest, title, ignored}], "ends": [...]}
      "movement": {"path": {source, points, waits_ms, first} | null, "group": {leader, members, moving} | null}
      "pools":   [{kind, pool, chance, description, flags}]  (MyISAM: shown, not editable)
@@ -84,6 +86,8 @@ def creature_detail_document(spawn_id: int, services: SpawnServices) -> dict[str
         "equipment_source": source,
         "labels": _labels(values, services),
         "spawn_count": services.creature_templates.spawn_count(entry) if template is not None else 0,
+        "equipment_users": services.equipment.users(equipment_entry) if equipment_entry else 0,
+        "addon_defaults": services.creature_addons.EDIT_DEFAULTS,
         "quests": {"starts": [_quest(q) for q in starts], "ends": [_quest(q) for q in ends]},
         "movement": services.movement.for_spawn(spawn_id, entry),
         "pools": [

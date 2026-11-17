@@ -107,6 +107,12 @@ def bootstrap(config: AppConfig) -> Services:
         EDIT_OWNER: gameobjects,
         templates_module.EDIT_OWNER: gameobject_templates,
         quest_links.EDIT_OWNER: GameObjectQuestLinks(settings),
+        # NPCs (NPC step B): each table by its one owner, through app/edits/field_owner.py
+        spawns.creatures.EDIT_OWNER: spawns.creatures,
+        spawns.creature_templates.EDIT_OWNER: spawns.creature_templates,
+        spawns.creature_addons.EDIT_OWNER: spawns.creature_addons,
+        spawns.equipment.EDIT_OWNER: spawns.equipment,
+        spawns.creature_quests.EDIT_OWNER: spawns.creature_quests,
     }
     edits = EditService(edits_pool, config.database.settings_database, owners, hub)
 

@@ -64,21 +64,23 @@ export class EditSync {
     }
   }
 
-  // The confirmation a template change needs: each entry and how many spawns it affects; null when none.
+  // The confirmation a shared row's change needs (a template, an entry's quest lists, an NPC equipment set): each
+  // one and how many spawns it affects (entryCounts, 'owner|key'); null when none.
   templateQuestion() {
-    const entries = new Map();
+    const rows = new Map();
     for (const field of this.changes.pending()) {
-      if (field.owner !== 'gameobject_template' && field.owner !== 'gameobject_quests') continue;
-      if (!entries.has(field.key)) entries.set(field.key, new Set());
-      entries.get(field.key).add(field.field);
+      if (!SHARED[field.owner]) continue;
+      const id = `${field.owner}|${field.key}`;
+      if (!rows.has(id)) rows.set(id, { owner: field.owner, key: field.key, fields: new Set() });
+      rows.get(id).fields.add(field.field);
     }
-    if (entries.size === 0) return null;
-    const lines = [...entries].map(([entry, fields]) => {
-      const count = this.entryCounts.get(entry);
-      return `Template ${entry} (${[...fields].join(', ')}): affects ${count === undefined ? 'an unknown number of'
-        : count} spawn${count === 1 ? '' : 's'}.`;
+    if (rows.size === 0) return null;
+    const lines = [...rows.entries()].map(([id, { owner, key, fields }]) => {
+      const count = this.entryCounts.get(id);
+      return `${SHARED[owner]} ${key} (${[...fields].join(', ')}): affects ${count === undefined
+        ? 'an unknown number of' : count} spawn${count === 1 ? '' : 's'}.`;
     });
-    return `Save template changes?\n\n${lines.join('\n')}\n\nEvery spawn of these entries changes.`;
+    return `Save changes to shared rows?\n\n${lines.join('\n')}\n\nEvery spawn using them changes.`;
   }
 
   async checkRestored() {
@@ -124,6 +126,40 @@ export class EditSync {
     }
     for (const entry of entries) this.draft.releaseEntry(entry);
     this.inspector.reload([...keys], entries);
+    if (affected.creature) await this.reloadCreatures(affected.creature);
+  }
+
+  // NPCs a batch touched (NPC step B): the loaded tiles of its spawns, of the loaded spawns of its entries, and
+  // for an equipment set every loaded NPC tile (which spawns carry a set is the server's); then each as stored,
+  // and any open panel.
+  async reloadCreatures(touched) {
+    const store = this.view.spawnStore;
+    const keys = new Set(touched.keys || []);
+    const entries = touched.entries || [];
+    const all = (touched.equipment || []).length > 0;
+    const tiles = new Map();
+    for (const [id, spawn] of store.creatures) {
+      if (!(all || keys.has(id) || entries.includes(spawn.entry))) continue;
+      keys.add(id);
+      const { row, col } = tileOf(spawn.position[0], spawn.position[1]);
+      tiles.set(`${row}_${col}`, [row, col]);
+    }
+    const found = new Map();
+    await Promise.all([...tiles.values()].map(async ([row, col]) => {
+      const response = await fetch(`/api/spawns/${this.view.map.id}/${row}_${col}`);
+      if (!response.ok) return;
+      const document = await response.json();
+      for (const [id, display] of Object.entries(document.creature_displays)) {
+        store.creatureDisplays.set(Number(id), display);
+      }
+      for (const spawn of document.creatures) if (keys.has(spawn.id)) found.set(spawn.id, spawn);
+    }));
+    for (const id of keys) {
+      if (found.has(id)) store.creatures.set(id, found.get(id));
+      this.draft.creatures.release(id);
+      this.view.spawns.refreshCreature(id);
+    }
+    this.inspector.reloadKeys([...keys].map((id) => `c${id}`), entries, (touched.equipment || []));
   }
 }
 
@@ -131,6 +167,9 @@ export class EditSync {
 // false -> {column: value} with every column it has; a deleted one as its existence alone, true -> false. Columns
 // of a new spawn no longer to be added, and other columns of a spawn to be deleted, are left out.
 const ROW = '__exists';
+// Owners of rows shared by many spawns, and what to call them in the save's confirmation.
+const SHARED = { gameobject_template: 'Template', gameobject_quests: 'Quests of entry',
+  creature_template: 'NPC template', creature_quests: 'Quests of NPC entry', creature_equipment: 'Equipment set' };
 
 export function foldRows(pending) {
   const rows = new Map();   // 'owner|key' -> {exists, columns}

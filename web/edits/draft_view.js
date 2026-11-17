@@ -24,6 +24,7 @@
 // it plays); its other columns change nothing seen.
 
 import { fetchDisplay, searchTemplates } from './edit_api.js';
+import { NpcDraft } from './npc_draft.js';
 
 const OWNER = 'gameobject';
 const TEMPLATE = 'gameobject_template';
@@ -43,6 +44,9 @@ export class DraftView {
     this.asked = new Set();    // entries looked up
     this.synthetic = new Set();   // temporary ids put into the spawn store
     view.spawnDraft = (id, spawn) => this.effective(id, spawn);
+    // NPCs (NPC step B): their own mapping, edits/npc_draft.js
+    this.creatures = new NpcDraft({ changes, view });
+    view.creatureDraft = (id, spawn) => this.creatures.effective(id, spawn);
     changes.onChange(() => this.apply());
   }
 
@@ -82,6 +86,7 @@ export class DraftView {
   }
 
   apply() {
+    this.creatures.apply();
     this.applyNewRows();
     const now = new Set(this.held.keys());
     const entries = new Set(this.heldTemplates.keys());

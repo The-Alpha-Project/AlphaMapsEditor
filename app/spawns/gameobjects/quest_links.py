@@ -25,23 +25,31 @@ class QuestLinkRefused(ValueError):
     """A quest list the owner does not accept."""
 
 
-class GameObjectQuestLinks:
+class QuestLinks:
+    """Which quests an entry starts and ends, edited as two lists (game objects and NPCs alike): `tables`
+    {"starts": starter table, "ends": finisher table}, `kind` the page's name for what reloads ("gameobject",
+    "creature")."""
+
     EDIT_KEY_COLUMN = "entry"
 
-    def __init__(self, settings: SettingsOwner) -> None:
+    def __init__(
+        self, settings: SettingsOwner, tables: dict[str, str] | None = None, kind: str = "gameobject"
+    ) -> None:
         self._settings = settings
+        self._tables = TABLES if tables is None else tables
+        self._kind = kind
 
     def _database(self) -> str:
         return str(self._settings.get_value(WORLD_DATABASE_SETTING))
 
     def edit_tables(self) -> list[tuple[str, str]]:
-        return [(self._database(), table) for table in TABLES.values()]
+        return [(self._database(), table) for table in self._tables.values()]
 
     def log_table(self, column: str) -> tuple[str, str]:
-        return self._database(), TABLES[column]
+        return self._database(), self._tables[column]
 
     def edit_value(self, column: str, value: object) -> list[int]:
-        if column not in TABLES:
+        if column not in self._tables:
             raise QuestLinkRefused(f"{column} cannot be edited here")
         if not isinstance(value, list):
             raise QuestLinkRefused(f"{column} is a list of quests")
@@ -56,10 +64,10 @@ class GameObjectQuestLinks:
         database = quote_identifier(self._database())
         row: Row = {"entry": entry}
         for column in columns:
-            if column not in TABLES:
+            if column not in self._tables:
                 raise QuestLinkRefused(f"{column} cannot be edited here")
             found = tx.fetch_all(
-                f"SELECT quest FROM {database}.{quote_identifier(TABLES[column])} WHERE entry = %s "
+                f"SELECT quest FROM {database}.{quote_identifier(self._tables[column])} WHERE entry = %s "
                 "ORDER BY quest FOR UPDATE",
                 (entry,),
             )
@@ -80,7 +88,7 @@ class GameObjectQuestLinks:
     def update_row(self, tx: Transaction, entry: int, values: dict[str, Any], current: Row) -> None:
         database = quote_identifier(self._database())
         for column, quests in values.items():
-            table = f"{database}.{quote_identifier(TABLES[column])}"
+            table = f"{database}.{quote_identifier(self._tables[column])}"
             for quest in sorted(set(current[column]) - set(quests)):
                 tx.execute(f"DELETE FROM {table} WHERE entry = %s AND quest = %s", (entry, quest))
             for quest in sorted(set(quests) - set(current[column])):
@@ -88,7 +96,7 @@ class GameObjectQuestLinks:
 
     def affects(self, entry: int, row: Row) -> dict[str, dict[str, list[Any]]]:
         del row
-        return {"gameobject": {"entries": [entry]}}
+        return {self._kind: {"entries": [entry]}}
 
     def patch_statements(self, rows: list[dict[str, Any]]) -> list[str]:
         lines = []
@@ -107,3 +115,10 @@ class GameObjectQuestLinks:
                 lines.append(f"INSERT INTO {table} (`entry`, `quest`) VALUES {values};")
             lines.append(f"  -- was: {row['column']} {row['was']}")
         return lines
+
+
+class GameObjectQuestLinks(QuestLinks):
+    """gameobject_quest_starter and gameobject_quest_finisher (EDIT_OWNER "gameobject_quests")."""
+
+    def __init__(self, settings: SettingsOwner) -> None:
+        super().__init__(settings, TABLES, "gameobject")

@@ -46,3 +46,39 @@ def test_template_covers_alpha_core_columns() -> None:
     assert sorted(f.column for f in FIELDS["spawn"]) == sorted(spawn)
     addon = "display_id mount_display_id equipment_id stand_state sheath_state emote_state auras".split()
     assert sorted(f.column for f in FIELDS["addon"]) == sorted(addon)
+
+
+def test_field_owner_checks_values_by_widget() -> None:
+    import pytest
+
+    from app.edits.field_owner import FieldEditRefused
+    from app.spawns.creatures.addons import CreatureAddons
+    from app.spawns.creatures.owner import CreatureSpawns
+    from app.spawns.creatures.templates import CreatureTemplates
+
+    template = CreatureTemplates.__new__(CreatureTemplates)
+    spawns = CreatureSpawns.__new__(CreatureSpawns)
+    addons = CreatureAddons.__new__(CreatureAddons)
+    assert template.edit_value("scale", 2) == 2.0
+    assert template.edit_value("name", "Remy") == "Remy"
+    assert template.edit_value("civilian", True) == 1
+    assert template.edit_value("rank", 3) == 3
+    assert template.edit_value("auras", " 1 22  ") == "1 22"
+    assert template.edit_value("auras", "") is None
+    assert addons.edit_value("mount_display_id", -1) == -1
+    assert spawns.edit_value("orientation", 6.2) == 6.2
+    for owner, column, value in (
+        (template, "entry", 5),  # a key
+        (template, "rank", 9),  # not an option
+        (template, "level_min", 0),  # below its minimum
+        (template, "level_min", 2.5),  # not whole
+        (template, "name", "x" * 101),  # too long
+        (template, "auras", "1 x"),  # not spell ids
+        (spawns, "map", 1),  # a key
+        (spawns, "health_percent", 150),  # out of range
+        (addons, "mount_display_id", -2),  # below -1
+        (template, "no_such_column", 1),
+    ):
+        with pytest.raises(FieldEditRefused):
+            owner.edit_value(column, value)
+    assert addons.EDIT_DEFAULTS is not None and addons.EDIT_DEFAULTS["sheath_state"] == 1

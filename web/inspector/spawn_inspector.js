@@ -8,7 +8,8 @@
 //   const inspector = new SpawnInspector({ view, panels, settings, changes, templates, entryCounts })
 //       changes    the change set (edits/change_set.js): every edit made in a panel goes there, nothing else
 //       templates  Map entry -> template hit, shared with edits/draft_view.js
-//       entryCounts  Map entry -> its spawn count, for the confirmation before a template change is saved
+//       entryCounts  Map 'owner|key' -> the spawns it affects (a template, quest list or equipment set), for the
+//                    confirmation before such a change is saved (edits/edit_sync.js)
 //   inspector.inspect(clientX, clientY)   a right-click: opens (or focuses) the panel of the spawn there;
 //                                         a click on nothing changes nothing
 //   inspector.goTo(key)                   the camera a few yards from the spawn, looking at it (the Go button)
@@ -196,7 +197,7 @@ export class SpawnInspector {
     });
     const issues = KINDS[item.kind].issues(item.detail);
     if (item.kind === 'c') {
-      panel.show(npcSections(item.detail, { issues, onGo }));
+      panel.show(npcSections(item.detail, { issues, onGo, edit: this.changes === null ? null : this.editorFor(item) }));
       panel.body.scrollTop = scroll;
       return;
     }
@@ -214,6 +215,17 @@ export class SpawnInspector {
     for (const item of this.open.values()) this.show(item);
   }
 
+  // The open NPC panels of these keys, of these entries, or carrying these equipment sets, fetched again.
+  reloadKeys(keys, entries = [], equipment = []) {
+    for (const item of this.open.values()) {
+      if (item.kind !== 'c') continue;
+      const hit = keys.includes(item.key) || (item.detail !== null && (entries.includes(item.detail.entry)
+        || equipment.includes(item.detail.equipment_entry)));
+      const panel = this.panels.get(panelId(item.key));
+      if (hit && panel !== undefined) this.load(item, panel, KINDS.c.tile(this.view, item.id));
+    }
+  }
+
   // The open panels of these game object spawns, or of spawns of these entries, fetched again (after a save).
   reload(ids, entries = []) {
     const wanted = new Set(ids.map((id) => `g${id}`));
@@ -227,25 +239,17 @@ export class SpawnInspector {
     }
   }
 
-  // The panel's way into the change set: values are the draft's, else the loaded detail's. Owners: the spawn
-  // ('gameobject', key the spawn id), its template ('gameobject_template', key the entry) and the entry's quest
-  // lists ('gameobject_quests'). The entry's spawn count is kept for the template confirmation (entryCounts).
-  editorFor(item) {
-    const id = item.id;
-    const detail = item.detail;
-    const base = baseColumns(detail);
-    if (detail.template !== null) this.entryCounts.set(detail.entry, detail.template.spawn_count);
-    const name = detail.template === null ? 'game object' : detail.template.name;
+  // The panel's way into the change set: values are the draft's, else the loaded detail's (loaded(owner, key,
+  // column)). The same for both kinds; a game object's adds turn() and the entry search.
+  editorBase(name, loaded) {
     const current = (owner, key, column, fallback) => {
       const found = this.changes.valueOf(owner, key, column);
       return found === undefined ? fallback : found.value;
     };
-    const spawnValue = (column) => current(OWNER, id, column, base[column]);
     const set = (owner, key, values, label) => {
-      const fallback = (column) => (owner === OWNER ? base[column] : this.loadedOf(owner, key, column, detail));
       this.changes.edit(Object.entries(values).map(([column, to]) => ({
-        owner, key, field: column, from: current(owner, key, column, fallback(column)), to })),
-      `${label} of ${owner === OWNER ? `${name} ${id}` : `template ${key}`}`);
+        owner, key, field: column, from: current(owner, key, column, loaded(owner, key, column)), to })),
+      `${label} of ${name(owner, key)}`);
     };
     return {
       field: (owner, key, column, fallback) => ({
@@ -254,6 +258,66 @@ export class SpawnInspector {
         was: Array.isArray(fallback) ? fallback.join(' ') : String(fallback),
       }),
       set,
+      current,
+      search: async (kind, text) => (await searchReferences(kind, text)).map((hit) => {
+        this.labels.set(`${kind}|${hit.id}`, hit.label);
+        return { value: hit.id, label: `${hit.id} ${hit.label}` };
+      }),
+      label: (kind, refId) => this.labels.get(`${kind}|${refId}`),
+      // Live editing (panels/panel_sections.js): the commit run as a preview of the draft
+      preview: (run) => this.changes.preview(run),
+      endPreview: () => this.changes.endPreview(),
+      previewDelay: () => this.settings.value('edit.preview_delay_ms'),
+      steps: () => ({ yards: this.settings.value('edit.step_yards'), degrees: this.settings.value('edit.step_degrees'),
+        scale: this.settings.value('edit.step_scale') }),
+    };
+  }
+
+  editorFor(item) {
+    return item.kind === 'c' ? this.npcEditor(item) : this.goEditor(item);
+  }
+
+  // NPCs (NPC step B): owners 'creature' and 'creature_addon' (the spawn id), 'creature_template' and
+  // 'creature_quests' (the entry), 'creature_equipment' (the set's entry); the counts a save confirms with.
+  npcEditor(item) {
+    const detail = item.detail;
+    const tables = { creature: 'spawn', creature_addon: 'addon', creature_template: 'template',
+      creature_equipment: 'equipment' };
+    if (detail.values.template !== null) {
+      this.entryCounts.set(`creature_template|${detail.entry}`, detail.spawn_count);
+      this.entryCounts.set(`creature_quests|${detail.entry}`, detail.spawn_count);
+    }
+    if (detail.equipment_entry) this.entryCounts.set(`creature_equipment|${detail.equipment_entry}`, detail.equipment_users);
+    const loaded = (owner, key, column) => {
+      if (owner === 'creature_quests') return detail.quests[column].map((link) => link.quest).sort((a, b) => a - b);
+      const values = detail.values[tables[owner]];
+      if (owner === 'creature_addon' && values === null) return detail.addon_defaults[column];
+      return values === null ? null : values[column];
+    };
+    const title = detail.values.template === null ? 'NPC' : detail.values.template.name;
+    const name = (owner, key) => (owner === 'creature' || owner === 'creature_addon' ? `${title} ${item.id}`
+      : owner === 'creature_equipment' ? `equipment set ${key}` : `template ${key}`);
+    return this.editorBase(name, loaded);
+  }
+
+  // Game objects: owners the spawn ('gameobject', key the spawn id), its template ('gameobject_template', key the
+  // entry) and the entry's quest lists ('gameobject_quests'). The entry's spawn count is kept for the template
+  // confirmation (entryCounts).
+  goEditor(item) {
+    const id = item.id;
+    const detail = item.detail;
+    const base = baseColumns(detail);
+    if (detail.template !== null) {
+      this.entryCounts.set(`gameobject_template|${detail.entry}`, detail.template.spawn_count);
+      this.entryCounts.set(`gameobject_quests|${detail.entry}`, detail.template.spawn_count);
+    }
+    const name = detail.template === null ? 'game object' : detail.template.name;
+    const loaded = (owner, key, column) => (owner === OWNER ? base[column] : this.loadedOf(owner, key, column, detail));
+    const editor = this.editorBase((owner, key) => (owner === OWNER ? `${name} ${id}` : `template ${key}`), loaded);
+    const spawnValue = (column) => editor.current(OWNER, id, column, base[column]);
+    const set = editor.set;
+    return {
+      ...editor,
       turn: (radians) => {
         const next = ((radians % TURN) + TURN) % TURN;
         const stored = [0, 1, 2, 3].map((i) => spawnValue(`spawn_rotation${i}`));
@@ -262,22 +326,11 @@ export class SpawnInspector {
         set(OWNER, id, { spawn_orientation: next, spawn_rotation0: x, spawn_rotation1: y, spawn_rotation2: z,
           spawn_rotation3: w }, 'turn');
       },
-      search: async (kind, text) => (await searchReferences(kind, text)).map((hit) => {
-        this.labels.set(`${kind}|${hit.id}`, hit.label);
-        return { value: hit.id, label: `${hit.id} ${hit.label}` };
-      }),
-      label: (kind, refId) => this.labels.get(`${kind}|${refId}`),
       searchEntry: async (text) => (await searchTemplates(text)).map((hit) => {
         this.templates.set(hit.entry, hit);
         return { value: hit.entry, label: `${hit.entry} ${hit.name} · ${hit.type_name}` };
       }),
       entryName: (entry) => (this.templates.has(entry) ? this.templates.get(entry).name : ''),
-      // Live editing (panels/panel_sections.js): the commit run as a preview of the draft
-      preview: (run) => this.changes.preview(run),
-      endPreview: () => this.changes.endPreview(),
-      previewDelay: () => this.settings.value('edit.preview_delay_ms'),
-      steps: () => ({ yards: this.settings.value('edit.step_yards'), degrees: this.settings.value('edit.step_degrees'),
-        scale: this.settings.value('edit.step_scale') }),
     };
   }
 

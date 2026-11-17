@@ -1,7 +1,8 @@
 #!/usr/bin/env python3.15
 # -*- coding: utf-8 -*-
 """The one way in for writing alpha-core's data (step 4.3): every save goes through here, and every row
-through its owner (the GO spawn owner, the GO template owner, the GO quest relations; NPCs and quests later).
+through its owner (the GO spawn owner, the GO template owner, the GO quest relations; the NPC spawn,
+template, addon, equipment set and quest relation owners; quests later).
 
     service = EditService(pool, log_database, owners, hub)
     service.check(changes) -> list[Conflict]                 what a save would refuse now (nothing is written)
