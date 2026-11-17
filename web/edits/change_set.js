@@ -32,10 +32,18 @@
 //   changes.endPreview()                the preview gone (Esc, or just before the edit is committed)
 //   changes.shown() -> fields           pending() with the preview over it: what the views show
 //
+// Page-only fields (a name starting with '~', LOCAL_PREFIX; e.g. '~carried', edits/carry.js): kept, undone, redone,
+// stored and shown like the others, but never pending, counted or saved: they describe the page's own work.
+//
 // Plain data only (no DOM, no three.js), so it is tested in Node (tests/web/change_set.test.mjs).
 
 const MAX_UNDO = 500;   // undo steps kept; older ones are dropped (their changes stay in the draft)
 const ROW = '__exists';   // a row's existence (app/edits/service.py ROW_FIELD)
+export const LOCAL_PREFIX = '~';   // a page-only field
+
+export function isLocalField(field) {
+  return field.startsWith(LOCAL_PREFIX);
+}
 
 export class ChangeSet {
   constructor({ saver = null, storage = null } = {}) {
@@ -57,6 +65,7 @@ export class ChangeSet {
     let count = 0;
     const rows = new Set();
     for (const field of this.fields.values()) {
+      if (isLocalField(field.field)) continue;
       if (field.key >= 0) count += 1;
       else if (field.field === ROW && field.value === true) rows.add(`${field.owner}|${field.key}`);
     }
@@ -78,7 +87,7 @@ export class ChangeSet {
   }
 
   get canSave() {
-    return this.fields.size > 0 && !this.saving && this.saver !== null;
+    return this.pending().length > 0 && !this.saving && this.saver !== null;
   }
 
   get undoLabel() {
@@ -132,7 +141,7 @@ export class ChangeSet {
   }
 
   pending() {
-    return [...this.fields.values()].map((field) => ({ ...field }));
+    return [...this.fields.values()].filter((field) => !isLocalField(field.field)).map((field) => ({ ...field }));
   }
 
   shown() {
@@ -218,7 +227,7 @@ export class ChangeSet {
   }
 
   snapshot() {
-    return { version: 1, fields: this.pending(), loaded: [...this.loaded], undo: this.undoStack, redo: this.redoStack };
+    return { version: 1, fields: [...this.fields.values()].map((field) => ({ ...field })), loaded: [...this.loaded], undo: this.undoStack, redo: this.redoStack };
   }
 
   restore(state) {

@@ -167,3 +167,30 @@ test('a preview replaces the last one, and is computed from the draft without it
   assert.equal(changes.valueOf('gameobject', 1, 'spawn_state'), undefined);   // the first preview's field is gone
   assert.deepEqual(changes.valueOf('gameobject', 1, 'spawn_orientation'), { value: 2 });
 });
+
+test('page-only fields (~carried) are undone and stored, but never pending, counted or saved', async () => {
+  const stored = [];
+  let sent = null;
+  const changes = new ChangeSet({ storage: { save: (state) => stored.push(state) },
+    saver: async (pending) => { sent = pending; return { saved: { batch: 1, rows: {}, affected: [] } }; } });
+  const pick = { owner: 'creature', key: 79865, field: '~carried', from: null, to: [1, 0, 'Wolf 79865'] };
+  changes.edit([pick], 'pick up');
+  assert.equal(changes.count, 0);
+  assert.equal(changes.canSave, false);
+  assert.deepEqual(changes.pending(), []);
+  assert.equal(changes.shown().length, 1);
+  assert.deepEqual(changes.valueOf('creature', 79865, '~carried'), { value: [1, 0, 'Wolf 79865'] });
+  assert.equal(stored.at(-1).fields.length, 1);   // kept across a reload
+  changes.edit([{ owner: 'creature', key: 79865, field: 'position_x', from: 1, to: 2 }], 'move');
+  assert.equal(changes.count, 1);
+  await changes.save();
+  assert.deepEqual(sent.map((field) => field.field), ['position_x']);
+  assert.deepEqual(changes.valueOf('creature', 79865, '~carried'), { value: [1, 0, 'Wolf 79865'] });   // still carried
+  changes.edit([{ ...pick, from: pick.to, to: null }], 'put down');
+  assert.equal(changes.valueOf('creature', 79865, '~carried'), undefined);
+  changes.undo();
+  assert.deepEqual(changes.valueOf('creature', 79865, '~carried'), { value: [1, 0, 'Wolf 79865'] });
+  const restored = new ChangeSet();
+  restored.restore(stored.at(-1));
+  assert.deepEqual(restored.valueOf('creature', 79865, '~carried'), { value: [1, 0, 'Wolf 79865'] });
+});

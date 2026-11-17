@@ -10,6 +10,11 @@
 //   draft.release(id), draft.releaseEntry(entry)
 //   draft.effective(id, spawn) -> spawn as edited, or null when the draft deletes it (view.spawnDraft)
 //   draft.adopt(temp, row)  after a save: a new spawn's saved row shown under its real id at once
+//   draft.setMoving({kind, id, position} | null, rebuild = true)   a carried spawn being put down (edits/placement.js
+//                           move mode) shows at `position` (half see-through for a game object); rebuild: built
+//                           again now (start and Esc), not when the placement moves it in place itself
+//
+// A carried spawn (the page-only field '~carried', edits/carry.js) is not shown, but while it is being moved.
 //
 // New spawns (step 4.5a: a negative key whose '__exists' is true in the draft) are put into the spawn store under
 // their temporary ids while they are on the current map (spawn_map), built from the template and the draft's
@@ -30,6 +35,8 @@ const OWNER = 'gameobject';
 const TEMPLATE = 'gameobject_template';
 const TEMPLATE_SEEN = ['displayId', 'size', 'type'];
 const ROW = '__exists';   // a row's existence in the draft (app/edits/service.py ROW_FIELD)
+const CARRIED = '~carried';   // edits/carry.js
+const POSITION = ['spawn_positionX', 'spawn_positionY', 'spawn_positionZ'];
 const COLUMNS = ['spawn_positionX', 'spawn_positionY', 'spawn_positionZ', 'spawn_orientation', 'spawn_rotation0',
   'spawn_rotation1', 'spawn_rotation2', 'spawn_rotation3', 'spawn_state', 'ignored', 'spawn_entry'];
 
@@ -45,9 +52,25 @@ export class DraftView {
     this.synthetic = new Set();   // temporary ids put into the spawn store
     view.spawnDraft = (id, spawn) => this.effective(id, spawn);
     // NPCs (NPC step B): their own mapping, edits/npc_draft.js
-    this.creatures = new NpcDraft({ changes, view });
+    this.moving = null;        // {kind, id, position}: the carried spawn being put down
+    this.creatures = new NpcDraft({ changes, view, moving: () => this.moving });
     view.creatureDraft = (id, spawn) => this.creatures.effective(id, spawn);
     changes.onChange(() => this.apply());
+  }
+
+  setMoving(moving, rebuild = true) {
+    const before = this.moving;
+    this.moving = moving;
+    if (!rebuild) return;
+    for (const one of [before, moving]) {
+      if (one === null) continue;
+      if (one.kind === 'g') this.view.spawns.refreshGameObject(one.id);
+      else this.view.spawns.refreshCreature(one.id);
+    }
+  }
+
+  isMoving(id) {
+    return this.moving !== null && this.moving.kind === 'g' && this.moving.id === id;
   }
 
   hold(rows) {
@@ -159,6 +182,8 @@ export class DraftView {
   }
 
   value(id, column, base) {
+    const at = POSITION.indexOf(column);
+    if (at >= 0 && this.isMoving(id)) return this.moving.position[at];
     const found = this.changes.valueOf(OWNER, id, column);
     if (found !== undefined) return found.value;
     const held = this.held.get(id);
@@ -167,8 +192,10 @@ export class DraftView {
 
   effective(id, spawn) {
     if (id >= 0 && this.changes.valueOf(OWNER, id, ROW)?.value === false) return null;   // deleted in the draft
+    const moving = this.isMoving(id);
+    if (!moving && Array.isArray(this.changes.valueOf(OWNER, id, CARRIED)?.value)) return null;   // carried
     // edited in the draft, or previewed while being edited (edits/change_set.js valueOf sees both)
-    const edited = COLUMNS.some((column) => this.changes.valueOf(OWNER, id, column) !== undefined) || this.held.has(id);
+    const edited = moving || COLUMNS.some((column) => this.changes.valueOf(OWNER, id, column) !== undefined) || this.held.has(id);
     const entry = this.value(id, 'spawn_entry', spawn.entry);
     const fromTemplate = this.templateDraft(entry, spawn);
     if (!edited) return Object.keys(fromTemplate).length === 0 ? spawn : { ...spawn, ...fromTemplate };
@@ -183,7 +210,7 @@ export class DraftView {
       ignored: Boolean(this.value(id, 'ignored', spawn.ignored ? 1 : 0)) };
     if (entry !== spawn.entry) Object.assign(next, this.template(entry, spawn));
     if (spawn.temporary && next.display === null) return null;   // its template is still being looked up
-    return { ...next, ...fromTemplate };
+    return { ...next, ...fromTemplate, ...(moving ? { preview: true } : {}) };
   }
 
   template(entry, spawn) {

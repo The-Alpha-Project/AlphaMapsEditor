@@ -139,6 +139,7 @@ export class SpawnStreamer {
   }
 
   addCreature(id, spawn) {
+    if (spawn === null) return null;   // not shown in the draft (carried: edits/carry.js)
     const [x, y, z] = spawn.position;
     const position = worldToThree(x, y, z, new Vector3());
     const display = spawn.display === null ? undefined : this.spawns.creatureDisplays.get(spawn.display);

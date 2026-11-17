@@ -22,11 +22,12 @@ const TEMPLATE = 'creature_template';
 const EQUIPMENT = 'creature_equipment';
 const LOCAL = new Set(['position_x', 'position_y', 'position_z', 'orientation', 'ignored', 'spawntimesecsmin',
   'spawntimesecsmax', 'movement_type', 'wander_distance', 'health_percent', 'mana_percent', 'spawn_flags',
-  'visibility_mod']);
+  'visibility_mod', '~carried']);
+const CARRIED = '~carried';   // edits/carry.js: a carried NPC is not shown, but while it is being moved
 
 export class NpcDraft {
-  constructor({ changes, view }) {
-    Object.assign(this, { changes, view });
+  constructor({ changes, view, moving = () => null }) {
+    Object.assign(this, { changes, view, moving });
     this.shown = new Set();      // spawn ids shown edited last time
     this.looks = new Map();      // spawn id -> {key, creature} the look of the draft state `key`
     this.asking = new Map();     // spawn id -> the key being asked
@@ -79,7 +80,9 @@ export class NpcDraft {
       for (const [id, spawn] of store.creatures) if (edits[TEMPLATE].has(this.entryOf(id, spawn, edits))) now.add(id);
     }
     for (const entry of edits[EQUIPMENT].keys()) for (const id of this.equipmentUsers(entry)) now.add(id);
-    for (const id of new Set([...now, ...this.shown])) {
+    const before = this.shown;
+    this.shown = now;   // effective() asks it while they are shown below
+    for (const id of new Set([...now, ...before])) {
       if (!now.has(id)) {
         this.looks.delete(id);
         this.built.delete(id);
@@ -96,7 +99,6 @@ export class NpcDraft {
         this.show(id, look === undefined ? 'null' : look.key);   // the last look, moved meanwhile
       }
     }
-    this.shown = now;
   }
 
   // What the server needs for the look (null: nothing that changes it), from the draft.
@@ -135,9 +137,12 @@ export class NpcDraft {
     const own = (this.current && this.current[SPAWN].get(id)) || {};
     const base = look === undefined ? spawn : { ...spawn, ...look.creature };
     const value = (column, fallback) => (own[column] !== undefined ? own[column] : fallback);
+    const moving = this.moving();
+    const here = moving !== null && moving.kind === 'c' && moving.id === id;
+    if (!here && Array.isArray(own[CARRIED])) return null;
     return { ...base,
-      position: [value('position_x', spawn.position[0]), value('position_y', spawn.position[1]),
-        value('position_z', spawn.position[2])],
+      position: here ? [...moving.position] : [value('position_x', spawn.position[0]),
+        value('position_y', spawn.position[1]), value('position_z', spawn.position[2])],
       orientation: value('orientation', spawn.orientation),
       ignored: Boolean(value('ignored', spawn.ignored ? 1 : 0)) };
   }

@@ -17,6 +17,7 @@ import { patchUrl } from './edits/edit_api.js';
 import { showSaved, wireEditControls } from './edits/edit_controls.js';
 import { EditSync } from './edits/edit_sync.js';
 import { AddPanel } from './edits/add_panel.js';
+import { Carry, registerCarryCommands } from './edits/carry.js';
 import { Placement } from './edits/placement.js';
 import { Dialogs } from './panels/dialog.js';
 import { EventStream } from './events/event_stream.js';
@@ -102,12 +103,27 @@ async function startWorld(settings, { changes, toolbar }) {
     const draft = new DraftView({ changes, view, templates });
     new ConflictPanel({ changes, panels });
     // Adding, copying and deleting game objects (step 4.5a).
-    const placement = new Placement({ view, changes, templates, panels });
+    const placement = new Placement({ view, changes, templates, panels, draft });
     inspector.setTools({ placement, dialogs: new Dialogs(panels) });
     const adder = new AddPanel({ panels, placement, view });
     toolbar.addButton({ id: 'add', label: 'Add', title: 'Add a game object: search its template, then place it',
       run: () => adder.open() });
     window.alphaMapsPlacement = placement;
+    // Carrying spawns (.pickup, .place): a stack in the draft, counted in the toolbar (edits/carry.js).
+    const carry = new Carry({ changes, view, inspector, placement, panels });
+    window.alphaMapsCarry = carry;
+    const carried = toolbar.addStatus({ id: 'carried', text: () => (carry.count === 0 ? '' : `Carrying ${carry.count}`) });
+    const showCarried = () => {
+      const stack = carry.stack();
+      carried.hidden = stack.length === 0;
+      carried.title = stack.length === 0 ? '' : `Carried, .place puts down the top one first:\n${
+        stack.map((item) => item.name).reverse().join('\n')}`;
+      toolbar.refresh();
+      view.minimapLayers.redraw();
+    };
+    carry.onChange(showCarried);
+    showCarried();
+    view.minimapLayers.hides = (point) => carry.isCarried(point.kind === 'creature' ? 'c' : 'g', point.id);
     editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version, entryCounts,
       onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
     window.alphaMapsEditSync = editing.sync;
@@ -139,6 +155,7 @@ async function startWorld(settings, { changes, toolbar }) {
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });
     commands.addHelp(() => keyHelp(settings));
+    registerCarryCommands(commands, carry);
     registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);
     new MapSearch({ layers: view.minimapLayers, search, box: output.box });

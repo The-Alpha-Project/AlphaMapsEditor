@@ -6,6 +6,8 @@
 //   layers.register(layer)                           a layer, or a "Map behaviour" option (below)
 //   layers.option(id) -> boolean | string            a choice as the viewer set it
 //   layers.redraw()                                  after something a layer draws changed outside a version()
+//   layers.hides = (point) -> boolean                a spawn point left out of every layer (a carried spawn,
+//                                                    edits/carry.js); redraw() after it changed
 //   layers.attach(view), layers.detach(view)         a MinimapView (one per map), by the view itself
 //   layers.tick(view), layers.modeChanged(view)      every frame / small <-> full, by the view
 //
@@ -62,6 +64,7 @@ export class MinimapLayers {
     this.drawnRotation = null;
     this.failedLayers = new Set();
     this.layerMs = new Map();      // layer id -> ms of its last draw (the bench reads it)
+    this.hides = () => false;
     this.mapMenu = new MapMenu(this);
     this.questList = new QuestList(this);
     this.registerBehaviour();
@@ -726,7 +729,7 @@ export function pointsInView(frame, buckets) {
   for (const { row, col } of frame.tilesInView()) {
     const bucket = buckets.get(row * 64 + col);
     if (bucket === undefined) continue;
-    for (const point of bucket) if (frame.inView(point.x, point.y)) found.push(point);
+    for (const point of bucket) if (frame.inView(point.x, point.y) && !frame.owner.hides(point)) found.push(point);
   }
   return found;
 }

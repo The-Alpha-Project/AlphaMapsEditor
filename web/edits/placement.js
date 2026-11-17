@@ -8,6 +8,11 @@
 //   placement.start({ hit, columns, name })   hit: the template (GET /api/gameobject-templates); columns: the new
 //                                             spawn's columns but its map and position (template defaults for Add,
 //                                             the copied spawn's for Copy); orientation null: facing the camera
+//   placement.startMove({ kind, id, name, seq, next })   move mode (.place, edits/carry.js): the carried spawn
+//                                             itself ('g' game object or 'c' NPC) follows the mouse, half see-through
+//                                             for a game object, keeping its orientation; a click puts it down (its
+//                                             position columns and '~carried' back to null: one undo step);
+//                                             Shift+click puts it down and calls next(); Esc keeps it carried
 //   placement.stop(), placement.active
 //
 // The preview is a spawn of its own in the store (PREVIEW_ID, `preview`: never picked, half see-through) moved in
@@ -16,13 +21,19 @@
 import { Vector2 } from 'three';
 
 const OWNER = 'gameobject';
+const CARRIED = '~carried';   // edits/carry.js
+// a moved spawn's owner and position columns, per kind
+const MOVED = {
+  g: { owner: 'gameobject', columns: ['spawn_positionX', 'spawn_positionY', 'spawn_positionZ'] },
+  c: { owner: 'creature', columns: ['position_x', 'position_y', 'position_z'] },
+};
 const PREVIEW_ID = -2000000000;
 const REACH = 1000;           // yards from the camera a surface is looked for
 const CLICK_TOLERANCE = 4;    // pixels a left click may move and still place
 
 export class Placement {
-  constructor({ view, changes, templates, panels }) {
-    Object.assign(this, { view, changes, templates });
+  constructor({ view, changes, templates, panels, draft = null }) {
+    Object.assign(this, { view, changes, templates, draft });
     this.current = null;   // {hit, columns, name, point, orientation}
     this.mouse = null;
     this.press = null;
@@ -70,9 +81,32 @@ export class Placement {
     document.body.append(this.hint);
   }
 
+  // A carried spawn follows the mouse (edits/draft_view.js shows it at draft.moving's place meanwhile).
+  startMove({ kind, id, name, seq, next = null }) {
+    this.stop();
+    const store = kind === 'g' ? this.view.spawnStore.gameobjects : this.view.spawnStore.creatures;
+    const stored = store.get(id);
+    const spawn = (kind === 'g' ? this.view.spawns.draft : this.view.spawns.creatureDraft)(id, stored) || stored;
+    this.current = { move: { kind, id, seq, next, scale: spawn.scale ?? 1 }, name, point: null,
+      orientation: spawn.orientation };
+    this.draft.setMoving({ kind, id, position: [...spawn.position] });
+    this.hint = document.createElement('p');
+    this.hint.className = 'placement-hint';
+    this.hint.textContent = `Placing ${name}: left-click puts it down · Shift+click puts it down and takes the next `
+      + '· Esc keeps it carried';
+    document.body.append(this.hint);
+  }
+
   stop() {
     if (this.current === null) return;
+    const moving = this.current.move;
     this.current = null;
+    if (this.hint !== null) this.hint.remove();
+    this.hint = null;
+    if (moving !== undefined) {
+      this.draft.setMoving(null);
+      return;
+    }
     this.view.spawnStore.gameobjects.delete(PREVIEW_ID);
     this.view.spawns.refreshGameObject(PREVIEW_ID);
     if (this.hint !== null) this.hint.remove();
@@ -82,6 +116,11 @@ export class Placement {
   // The preview onto the surface under the mouse.
   follow() {
     const current = this.current;
+    if (current.move !== undefined && !Array.isArray(this.changes.valueOf(MOVED[current.move.kind].owner,
+      current.move.id, CARRIED)?.value)) {
+      this.stop();   // no longer carried (its pick-up was undone meanwhile)
+      return;
+    }
     if (this.mouse === null) return;
     const rect = this.view.canvas.getBoundingClientRect();
     const ndc = new Vector2(((this.mouse.x - rect.left) / rect.width) * 2 - 1,
@@ -100,6 +139,13 @@ export class Placement {
     const orientation = current.orientation ?? Math.atan2(eye.y - point[1], eye.x - point[0]);
     current.point = point;
     current.facing = ((orientation % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    if (current.move !== undefined) {
+      const { kind, id, scale } = current.move;
+      this.draft.setMoving({ kind, id, position: point }, false);
+      if (kind === 'g') this.view.spawns.placeGameObject(id, point, current.facing, scale);
+      else this.view.spawns.placeCreature(id, point, current.facing);
+      return;
+    }
     const preview = this.view.spawnStore.gameobjects.get(PREVIEW_ID);
     if (preview !== undefined) {
       preview.position = point;
@@ -112,6 +158,10 @@ export class Placement {
   place(keepGoing) {
     const current = this.current;
     if (current === null || current.point === null) return;
+    if (current.move !== undefined) {
+      this.putDown(current, keepGoing);
+      return;
+    }
     const key = this.changes.newKey();
     const [x, y, z] = current.point;
     const columns = { ...current.columns, spawn_entry: current.hit.entry, spawn_map: this.view.map.id,
@@ -122,6 +172,27 @@ export class Placement {
       ...Object.entries(columns).map(([field, to]) => ({ owner: OWNER, key, field, from: null, to })),
     ], `add ${current.name}`);
     if (!keepGoing) this.stop();
+  }
+
+  // The moved spawn down where the preview stands: one undo step (it shows there at once).
+  putDown(current, keepGoing) {
+    const { kind, id, next } = current.move;
+    const { owner, columns } = MOVED[kind];
+    const store = kind === 'g' ? this.view.spawnStore.gameobjects : this.view.spawnStore.creatures;
+    const stored = store.get(id);
+    const carried = this.changes.valueOf(owner, id, CARRIED);
+    const edits = [{ owner, key: id, field: CARRIED, from: carried === undefined ? null : carried.value, to: null }];
+    columns.forEach((column, i) => {
+      const before = this.changes.valueOf(owner, id, column);
+      edits.push({ owner, key: id, field: column, from: before === undefined ? stored.position[i] : before.value,
+        to: round(current.point[i]) });
+    });
+    this.current = null;   // stop() would hide it again: the edit shows it where it was put down
+    if (this.hint !== null) this.hint.remove();
+    this.hint = null;
+    this.draft.setMoving(null, false);
+    this.changes.edit(edits, `put down ${current.name}`);
+    if (keepGoing && next !== null) next();
   }
 }
 
