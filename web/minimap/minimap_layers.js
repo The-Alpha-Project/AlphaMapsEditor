@@ -24,8 +24,9 @@
 // Choices are kept per browser (localStorage CHOICES_KEY), never in the database.
 // Data the layers share is fetched once per map through the app's owners (frame.data): 'overview' (every spawn
 // as a point: GET /api/spawns/<map>/overview), 'locations' (GET /api/locations?map=), 'areas' (GET /api/areas?map=).
-// Clicks: a click on a quest mark lists the spawn's quests (minimap/quest_list.js); a right-click on the
-// full-screen map teleports there; with "Click moves the camera" a left click (not a
+// Clicks: on the small minimap a click (with "Click moves the camera there") goes to exactly the clicked spot.
+// On the full-screen map a click on a quest mark lists the spawn's quests (minimap/quest_list.js); a right-click
+// teleports there; with "Click moves the camera" a left click (not a
 // drag) does the same on both maps. On a point under the pointer: a spawn as the Go button (a few yards from it,
 // looking at it), a teleport location as .tel; elsewhere camera/ground_teleport.js (on the floor there).
 
@@ -324,7 +325,9 @@ export class MinimapLayers {
     const clicks = this.view.full ? 'Right-click' : null;
     const left = this.option('behaviour.click') === true ? 'Click' : null;
     const how = [left, clicks].filter(Boolean).join(' or ');
-    if (near[0].item.quests) {
+    if (!this.view.full) {
+      if (left) rows.push(note('Click: go to this spot'));
+    } else if (near[0].item.quests) {
       rows.push(note(`Click: its quests${clicks ? ' · Right-click: go there' : ''}`));
     } else if (how && near[0].item.go) {
       rows.push(note(`${how}: go to the first`));
@@ -346,6 +349,12 @@ export class MinimapLayers {
     if (this.ownControl(event.target)) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PX) return;   // a drag
     this.pointer = this.local(event);
+    // The small minimap: a click goes to exactly that spot (its marks lie too close together to aim at); the
+    // full-screen map: a quest mark lists its quests, a dot is gone to as the Go button does.
+    if (!this.view.full) {
+      if (this.option('behaviour.click') === true) this.go(this.local(event), null, { exact: true });
+      return;
+    }
     const first = this.near()[0];
     if (first !== undefined && first.item.quests) {   // a quest mark: its quests, not a teleport
       this.questList.show(first.item, event.clientX, event.clientY);
@@ -364,10 +373,13 @@ export class MinimapLayers {
 
   // To the point under the pointer when there is one, else onto the floor at the pointer; the full map closes.
   // item: a hover item to go to (the quest list's "Go there"); else what lies under `at`.
-  go(at, item = null) {
+  // exact: onto the floor at `at`, whatever lies under it.
+  go(at, item = null, { exact = false } = {}) {
     let near;
     if (item !== null) {
       near = { item };
+    } else if (exact) {
+      near = undefined;
     } else {
       this.pointer = at;
       near = this.near().find((one) => one.item.go);
