@@ -197,8 +197,10 @@ export function npcSections(detail, { issues, onGo, edit = null }) {
       readOnly: WHY.pools }]);
   }
 
+  // A spawn without an addon row shows alpha-core's defaults (editable: the first edit makes the row); a server
+  // that sends no defaults (an older one) leaves the section read only.
   const addonValues = values.addon === null ? detail.addon_defaults : values.addon;
-  const addon = values.addon === null && edit === null
+  const addon = values.addon === null && (edit === null || !addonValues)
     ? { title: 'Addon', rows: [], empty: 'No creature_addon row: the template\'s display, mount and equipment, standing.' }
     : { title: 'Addon', note: values.addon === null
       ? 'No creature_addon row: alpha-core\'s defaults (the template\'s display, mount and equipment). The first edit makes the row.'
