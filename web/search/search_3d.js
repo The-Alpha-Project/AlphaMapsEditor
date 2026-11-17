@@ -1,8 +1,8 @@
 // The active search in the 3D view (search/search_state.js; typed in the command box or with .find): the
 // matches near the camera get the selection's outline (inspector/selection_outline.js, at most OUTLINES of them,
 // nearest first, within OUTLINE_YARDS and drawn), and every match of the map gets a thin vertical beam from its
-// spot up BEAM_YARDS, drawn through walls and faint, so a match far away or behind a wall can be found.
-// Non-matches stay as they are. Read only; looked at again every CHECK_MS (models load, the camera moves).
+// spot up BEAM_YARDS, faint, so a match far away can be found. Neither shows through terrain, buildings or
+// objects (depth-tested; the outlines without their faint "behind" part). Non-matches stay as they are. Read only; looked at again every CHECK_MS (models load, the camera moves).
 //
 //   new SearchIn3D({ view, search, settings, layers })   layers: the minimap's, for the map's points (overview)
 
@@ -81,7 +81,7 @@ export class SearchIn3D {
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
     geometry.computeBoundingSphere();
     const material = new LineBasicMaterial({ color: new Color(String(this.settings.value('inspector.highlight_color'))),
-      transparent: true, opacity: BEAM_OPACITY, depthTest: false, depthWrite: false, fog: false });
+      transparent: true, opacity: BEAM_OPACITY, depthWrite: false, fog: false });
     this.beams = new LineSegments(geometry, material);
     this.beams.name = 'search beams';
     this.beams.renderOrder = RENDER_ORDER;
@@ -102,7 +102,7 @@ export class SearchIn3D {
       if (used >= OUTLINES) break;
       const box = this.picker.boxOf(this.view, point.key);
       if (box === null) continue;
-      if (this.outlines.length <= used) this.outlines.push(new SelectionOutline(this.view.scene, this.settings));
+      if (this.outlines.length <= used) this.outlines.push(new SelectionOutline(this.view.scene, this.settings, { behind: false }));
       this.outlines[used].show(box);
       used += 1;
     }

@@ -2,7 +2,9 @@
 // inspector.highlight_color (live), clear where the object is seen and faint where something stands in front of
 // it, so it reads without hiding the object. It does not move or blink (motion waits for the play key).
 //
-//   const outline = new SelectionOutline(scene, settings)
+//   const outline = new SelectionOutline(scene, settings, { behind = true })
+//                                      behind: false leaves out the faint part where something stands in front
+//                                      (the search's outlines: nothing shows through terrain or objects)
 //   outline.show({matrix, min, max})   box in the object's own axes, matrix to the scene (three.js axes)
 //   outline.hide(), outline.shown
 //   outline.setStrong(strong)          full strength (the focused or hovered panel's object) or dimmed (the others,
@@ -21,7 +23,7 @@ const DIM = 0.45;              // of the opacities, for the outlines of panels n
 const EDGES = new EdgesGeometry(new BoxGeometry(1, 1, 1));   // shared by every outline
 
 export class SelectionOutline {
-  constructor(scene, settings) {
+  constructor(scene, settings, { behind = true } = {}) {
     this.settings = settings;
     this.scene = scene;
     const edges = EDGES;
@@ -32,7 +34,8 @@ export class SelectionOutline {
     this.group.name = 'selection outline';
     this.group.matrixAutoUpdate = false;
     this.group.visible = false;
-    for (const [material, order] of [[this.behind, RENDER_ORDER], [this.seen, RENDER_ORDER + 1]]) {
+    const parts = behind ? [[this.behind, RENDER_ORDER], [this.seen, RENDER_ORDER + 1]] : [[this.seen, RENDER_ORDER + 1]];
+    for (const [material, order] of parts) {
       const lines = new LineSegments(edges, material);
       lines.matrixAutoUpdate = false;
       lines.frustumCulled = false;
