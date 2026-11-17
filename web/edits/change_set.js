@@ -26,6 +26,11 @@
 //       theirs: the field leaves the draft (the database's value stands); mine: its loaded value becomes the
 //       database's, so the next save writes it over theirs (only on this explicit choice). Both empty the stacks.
 //   changes.snapshot(), changes.restore(state)   plain data for storage
+//   changes.preview(fn)                 live editing: fn makes the same edit() calls a commit would; while it runs
+//                                       they only set a preview (no undo step, never saved or stored), replacing
+//                                       the previous preview; valueOf() and shown() see it, so the 3D view does
+//   changes.endPreview()                the preview gone (Esc, or just before the edit is committed)
+//   changes.shown() -> fields           pending() with the preview over it: what the views show
 //
 // Plain data only (no DOM, no three.js), so it is tested in Node (tests/web/change_set.test.mjs).
 
@@ -43,6 +48,8 @@ export class ChangeSet {
     this.conflicts = [];
     this.listeners = [];
     this.saving = false;
+    this.previews = new Map();   // 'owner|key|field' -> {owner, key, field, value}: the live edit's preview
+    this.previewing = false;
   }
 
   // Pending fields; a new row (a negative key) counts once, and only while it is to be added.
@@ -88,6 +95,13 @@ export class ChangeSet {
 
   edit(changes, label) {
     if (this.saving) return;
+    if (this.previewing) {
+      for (const change of changes) {
+        this.previews.set(fieldKey(change.owner, change.key, change.field), { owner: change.owner, key: change.key,
+          field: change.field, value: change.to });
+      }
+      return;
+    }
     const real = changes.filter((change) => !same(change.from, change.to));
     if (real.length === 0) return;
     for (const change of real) this.set(change, change.to);
@@ -121,9 +135,34 @@ export class ChangeSet {
     return [...this.fields.values()].map((field) => ({ ...field }));
   }
 
+  shown() {
+    const all = new Map(this.fields);
+    for (const [id, preview] of this.previews) all.set(id, { ...(all.get(id) || {}), ...preview });
+    return [...all.values()].map((field) => ({ ...field }));
+  }
+
   valueOf(owner, key, field) {
-    const found = this.fields.get(fieldKey(owner, key, field));
+    const id = fieldKey(owner, key, field);
+    const found = this.previews.get(id) || this.fields.get(id);
     return found === undefined ? undefined : { value: found.value };
+  }
+
+  preview(fn) {
+    if (this.saving) return;
+    this.previews.clear();   // the commit computes from the draft without the last preview
+    this.previewing = true;
+    try {
+      fn();
+    } finally {
+      this.previewing = false;
+    }
+    this.notify();
+  }
+
+  endPreview() {
+    if (this.previews.size === 0) return;
+    this.previews.clear();
+    this.notify();
   }
 
   isPending(owner, key, field) {
@@ -204,6 +243,10 @@ export class ChangeSet {
 
   changed() {
     if (this.storage !== null) this.storage.save(this.snapshot());
+    this.notify();
+  }
+
+  notify() {
     for (const listener of this.listeners) listener(this);
   }
 }

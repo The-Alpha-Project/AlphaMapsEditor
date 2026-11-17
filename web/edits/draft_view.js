@@ -85,7 +85,7 @@ export class DraftView {
     this.applyNewRows();
     const now = new Set(this.held.keys());
     const entries = new Set(this.heldTemplates.keys());
-    for (const field of this.changes.pending()) {
+    for (const field of this.changes.shown()) {
       if (field.owner === OWNER) now.add(field.key);
       if (field.owner === TEMPLATE && TEMPLATE_SEEN.includes(field.field)) entries.add(field.key);
     }
@@ -104,7 +104,7 @@ export class DraftView {
   applyNewRows() {
     const store = this.view.spawnStore;
     const adding = new Set();
-    for (const field of this.changes.pending()) {
+    for (const field of this.changes.shown()) {
       if (field.owner === OWNER && field.key < 0 && field.field === ROW && field.value === true) adding.add(field.key);
     }
     for (const id of adding) {
@@ -162,7 +162,8 @@ export class DraftView {
 
   effective(id, spawn) {
     if (id >= 0 && this.changes.valueOf(OWNER, id, ROW)?.value === false) return null;   // deleted in the draft
-    const edited = COLUMNS.some((column) => this.changes.isPending(OWNER, id, column)) || this.held.has(id);
+    // edited in the draft, or previewed while being edited (edits/change_set.js valueOf sees both)
+    const edited = COLUMNS.some((column) => this.changes.valueOf(OWNER, id, column) !== undefined) || this.held.has(id);
     const entry = this.value(id, 'spawn_entry', spawn.entry);
     const fromTemplate = this.templateDraft(entry, spawn);
     if (!edited) return Object.keys(fromTemplate).length === 0 ? spawn : { ...spawn, ...fromTemplate };

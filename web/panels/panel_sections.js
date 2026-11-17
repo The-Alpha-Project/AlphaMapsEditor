@@ -18,6 +18,14 @@
 //                 'flags'    {value, bits: [{bit, label, disabled?}]}         a bitmask as checkboxes
 //                 'checkbox' {value, label, warning?}
 //                 'search'   {search(text) -> Promise<[{value, label}]>, placeholder?}   commit(the chosen item)
+//               Live editing (one way for every panel): with preview(value) and endPreview() in the spec, every
+//               valid value shows at once while editing (each input event; dropdowns, flags and checkboxes on
+//               change; a search's highlighted result while browsing with the arrow keys or the mouse), after
+//               `delay` ms of quiet for an expensive one (entry, display, model, equipment, mount); partial or
+//               invalid input is not shown and marks the field until it parses. The edit ends, and is committed
+//               as one undo step, on Enter, OK, leaving the field or picking a result; Esc (or Cancel) drops the
+//               preview. Number fields step with the mouse wheel and the Up/Down keys by `stepSize` (else 1 for
+//               whole numbers, 0.1 otherwise), x10 with Shift, /10 with Ctrl.
 //               pending: shown as an unsaved draft value; was: the saved value, in its tooltip
 //               readOnly: a tooltip saying why it cannot be edited here (shown with a dotted mark: not a link)
 //   renderMessage(text, kind) -> HTMLElement               kind 'muted' (default) or 'error'
@@ -147,22 +155,30 @@ function makeEditable(text, value) {
 function openEditor(text, edit) {
   const form = document.createElement('span');
   form.className = 'inline-editor';
-  const read = buildEditor(form, edit, (item) => finish(item));
+  const live = livePreview(edit);
+  let done = false;
+  const finish = (item) => {
+    if (done) return;
+    done = true;
+    live.stop();
+    form.replaceWith(text);
+    if (edit.endPreview) edit.endPreview();
+    if (item !== undefined) edit.commit(item);
+  };
+  const read = buildEditor(form, edit, (item) => finish(item), live);
   const ok = editorButton('OK', 'Keep this value in the draft (Enter)');
   const cancel = editorButton('Cancel', 'Close without a change (Esc)');
   if (edit.kind !== 'search') form.append(ok);   // a search commits by picking a result
   form.append(cancel);
-  const finish = (item) => {
-    form.replaceWith(text);
-    if (item !== undefined) edit.commit(item);
-  };
-  ok.addEventListener('click', () => {
+  const commit = () => {
     const result = read();
-    if (result.error) { form.dataset.error = result.error; form.title = result.error; return; }
+    if (result.error) { markInvalid(form, result.error); return false; }
     finish(result.value);
-  });
+    return true;
+  };
+  ok.addEventListener('click', () => commit());
   cancel.addEventListener('click', () => finish(undefined));
-  // One layer per Esc: the result list of a search, then the edit.
+  // One layer per Esc: the result list of a search (and its preview), then the edit.
   form.escape = () => {
     const select = form.querySelector('select');
     if (select !== null && select.dataset.open === 'true') {   // the dropdown's own Esc closed it: only that
@@ -172,6 +188,7 @@ function openEditor(text, edit) {
     const results = form.querySelector('.inline-results');
     if (results !== null && results.childElementCount > 0) {
       results.replaceChildren();
+      live.revert();
       const input = form.querySelector('input[type="search"]');
       if (input !== null) input.focus();
       return;
@@ -181,20 +198,74 @@ function openEditor(text, edit) {
   form.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); form.escape(); }
     if (event.key === 'Enter' && edit.kind !== 'search' && !(edit.kind === 'list'
-      && event.target.type === 'search')) { event.preventDefault(); ok.click(); }
+      && event.target.type === 'search')) { event.preventDefault(); commit(); }
+  });
+  // Leaving the field ends the edit: a valid value is kept, else (and for a search not picked) nothing changes.
+  form.addEventListener('focusout', (event) => {
+    if (done || (event.relatedTarget !== null && form.contains(event.relatedTarget))) return;
+    setTimeout(() => {
+      if (done || form.contains(document.activeElement)) return;
+      if (edit.kind === 'search' || !commit()) finish(undefined);
+    }, 0);
   });
   text.replaceWith(form);
   const first = form.querySelector('input, select');
   if (first !== null) { first.focus(); if (first.select) first.select(); }
 }
 
-// Fills the form with the kind's inputs; answers read() -> {value} or {error}.
-function buildEditor(form, edit, pick) {
+// The live preview of one edit: show(value) now, or after the spec's delay of quiet for an expensive field;
+// revert() drops it (the value before the edit shows again); stop() cancels a waiting one.
+function livePreview(edit) {
+  let timer = null;
+  const start = JSON.stringify(edit.kind === 'numbers' ? edit.values : edit.value);
+  const now = (value) => {
+    if (!edit.preview) return;
+    if (JSON.stringify(value) === start) { if (edit.endPreview) edit.endPreview(); return; }
+    edit.preview(value);
+  };
+  return {
+    show(value) {
+      clearTimeout(timer);
+      if ((edit.delay || 0) > 0) timer = setTimeout(() => now(value), edit.delay);
+      else now(value);
+    },
+    revert() {
+      clearTimeout(timer);
+      if (edit.endPreview) edit.endPreview();
+    },
+    stop() {
+      clearTimeout(timer);
+    },
+  };
+}
+
+function markInvalid(form, error) {
+  form.dataset.error = error;
+  form.title = error;
+  form.classList.add('invalid');
+}
+
+function markValid(form) {
+  delete form.dataset.error;
+  form.title = '';
+  form.classList.remove('invalid');
+}
+
+// Fills the form with the kind's inputs; answers read() -> {value} or {error}. Every change previews (live).
+function buildEditor(form, edit, pick, live) {
+  const onInput = (element, read, event = 'input') => element.addEventListener(event, () => {
+    const result = read();
+    if (result.error) { markInvalid(form, result.error); return; }
+    markValid(form);
+    live.show(result.value);
+  });
   if (edit.kind === 'number') {
     const input = numberInput(edit.value, edit);
     form.append(input);
     if (edit.unit) form.append(unit(edit.unit));
-    return () => readNumber(input, edit);
+    const read = () => readNumber(input, edit);
+    onInput(input, read);
+    return read;
   }
   if (edit.kind === 'numbers') {
     const inputs = edit.values.map((value, index) => {
@@ -204,15 +275,17 @@ function buildEditor(form, edit, pick) {
       form.append(input);
       return input;
     });
-    return () => {
+    const read = () => {
       const values = [];
       for (const input of inputs) {
-        const read = readNumber(input, edit);
-        if (read.error) return read;
-        values.push(read.value);
+        const one = readNumber(input, edit);
+        if (one.error) return one;
+        values.push(one.value);
       }
       return { value: values };
     };
+    for (const input of inputs) onInput(input, read);
+    return read;
   }
   if (edit.kind === 'text') {
     const input = document.createElement('input');
@@ -221,7 +294,9 @@ function buildEditor(form, edit, pick) {
     input.value = edit.value;
     if (edit.maxLength) input.maxLength = edit.maxLength;
     form.append(input);
-    return () => ({ value: input.value });
+    const read = () => ({ value: input.value });
+    onInput(input, read);
+    return read;
   }
   if (edit.kind === 'list') {
     let values = edit.items.map((item) => item.value);
@@ -272,7 +347,9 @@ function buildEditor(form, edit, pick) {
       warning.textContent = edit.warning;
       form.append(warning);
     }
-    return () => ({ value: edit.options[select.selectedIndex].value });
+    const read = () => ({ value: edit.options[select.selectedIndex].value });
+    onInput(select, read, 'change');
+    return read;
   }
   if (edit.kind === 'flags') {
     const boxes = edit.bits.map(({ bit, label, disabled }) => {
@@ -286,7 +363,9 @@ function buildEditor(form, edit, pick) {
       form.append(row);
       return { bit, box };
     });
-    return () => ({ value: boxes.reduce((sum, { bit, box }) => (box.checked ? sum | bit : sum), 0) });
+    const read = () => ({ value: boxes.reduce((sum, { bit, box }) => (box.checked ? sum | bit : sum), 0) });
+    for (const { box } of boxes) onInput(box, read, 'change');
+    return read;
   }
   if (edit.kind === 'checkbox') {
     const row = document.createElement('label');
@@ -302,17 +381,20 @@ function buildEditor(form, edit, pick) {
       warning.textContent = edit.warning;
       form.append(warning);
     }
-    return () => ({ value: box.checked });
+    const read = () => ({ value: box.checked });
+    onInput(box, read, 'change');
+    return read;
   }
   if (edit.kind === 'search') {
-    searchInto(form, edit, pick);
+    searchInto(form, edit, pick, live);
     return () => ({ error: 'pick one of the results' });
   }
   throw new Error(`no editor for ${edit.kind}`);
 }
 
-// A search box and its result list in the form; pick(item) for the one clicked.
-function searchInto(form, edit, pick) {
+// A search box and its result list in the form; pick(item) for the one clicked or chosen with Enter. With live
+// (a single value's search), the highlighted result previews: Up/Down or the mouse move the highlight.
+function searchInto(form, edit, pick, live = null) {
   const input = document.createElement('input');
   input.type = 'search';
   input.placeholder = edit.placeholder || 'Name or number';
@@ -321,25 +403,50 @@ function searchInto(form, edit, pick) {
   form.append(input, list);
   let timer = null;
   let asked = 0;
+  let items = [];
+  let highlighted = -1;
+  const highlight = (index) => {
+    highlighted = index;
+    [...list.querySelectorAll('.inline-result')].forEach((button, i) => button.classList.toggle('highlighted', i === index));
+    if (live !== null && index >= 0) live.show(items[index]);
+  };
+  const choose = (item) => { list.replaceChildren(); items = []; input.value = ''; pick(item); };
   input.addEventListener('input', () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const question = ++asked;
       const text = input.value.trim();
-      if (text === '') { list.replaceChildren(); return; }
-      edit.search(text).then((items) => {
+      if (text === '') { list.replaceChildren(); items = []; return; }
+      edit.search(text).then((found) => {
         if (question !== asked) return;
-        list.replaceChildren(...(items.length === 0 ? [unit('nothing found')] : items.map((item) => {
+        items = found;
+        highlighted = -1;
+        list.replaceChildren(...(found.length === 0 ? [unit('nothing found')] : found.map((item, index) => {
           const button = editorButton(item.label, item.label);
           button.className = 'inline-result';
-          button.addEventListener('click', () => { list.replaceChildren(); input.value = ''; pick(item); });
+          button.addEventListener('pointerenter', () => highlight(index));
+          button.addEventListener('click', () => choose(item));
           return button;
         })));
       }, (error) => { list.replaceChildren(unit(String(error.message || error))); });
     }, SEARCH_DELAY_MS);
   });
+  input.addEventListener('keydown', (event) => {
+    if (items.length === 0) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      highlight((highlighted + step + items.length) % items.length);
+    } else if (event.key === 'Enter' && highlighted >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      choose(items[highlighted]);
+    }
+  });
 }
 
+// A number input that also steps by the wheel and Up/Down (stepSize; x10 with Shift, /10 with Ctrl), each step an
+// input event (so it previews).
 function numberInput(value, edit) {
   const input = document.createElement('input');
   input.type = 'number';
@@ -347,6 +454,29 @@ function numberInput(value, edit) {
   input.step = String(edit.step ?? 'any');
   if (edit.min !== undefined) input.min = String(edit.min);
   if (edit.max !== undefined) input.max = String(edit.max);
+  const step = (direction, event) => {
+    const whole = edit.step === 1;
+    let size = edit.stepSize ?? (whole ? 1 : 0.1);
+    if (event.shiftKey) size *= 10;
+    if (event.ctrlKey || event.metaKey) size /= 10;
+    if (whole) size = Math.max(1, Math.round(size));
+    const current = Number(input.value);
+    let next = (Number.isFinite(current) && input.value.trim() !== '' ? current : Number(value)) + direction * size;
+    if (edit.min !== undefined) next = Math.max(edit.min, next);
+    if (edit.max !== undefined) next = Math.min(edit.max, next);
+    input.value = String(Number(next.toFixed(6)));   // only floating-point noise away: the value keeps its digits
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();   // not the browser's own step
+    step(event.key === 'ArrowUp' ? 1 : -1, event);
+  });
+  input.addEventListener('wheel', (event) => {
+    if (document.activeElement !== input) return;   // the page scrolls unless the field is being edited
+    event.preventDefault();
+    step(event.deltaY < 0 ? 1 : -1, event);
+  }, { passive: false });
   return input;
 }
 

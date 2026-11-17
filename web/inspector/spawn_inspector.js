@@ -272,6 +272,12 @@ export class SpawnInspector {
         return { value: hit.entry, label: `${hit.entry} ${hit.name} · ${hit.type_name}` };
       }),
       entryName: (entry) => (this.templates.has(entry) ? this.templates.get(entry).name : ''),
+      // Live editing (panels/panel_sections.js): the commit run as a preview of the draft
+      preview: (run) => this.changes.preview(run),
+      endPreview: () => this.changes.endPreview(),
+      previewDelay: () => this.settings.value('edit.preview_delay_ms'),
+      steps: () => ({ yards: this.settings.value('edit.step_yards'), degrees: this.settings.value('edit.step_degrees'),
+        scale: this.settings.value('edit.step_scale') }),
     };
   }
 

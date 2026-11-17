@@ -67,7 +67,7 @@ export function goSections(detail, { issues, onGo, edit = null, onCopy = null, o
     if (edit === null) return Object.keys(extra).length > 0 ? { text, ...extra } : text;
     const marks = columns.map((column) => field(owner, key, column.name, column.base));
     return { text, ...extra, pending: marks.some((m) => m.pending), was: marks.map((m) => m.was).join(', '),
-      edit: spec };
+      edit: live(spec, columns.map((column) => column.name), edit) };
   };
   const spawnValue = (column, base) => field(SPAWN, id, column, base).value;
   const set = (owner, key, values, label) => edit.set(owner, key, values, label);
@@ -104,12 +104,12 @@ export function goSections(detail, { issues, onGo, edit = null, onCopy = null, o
   const position = { title: 'Position', rows: [
     ['Map', { text: String(detail.map), readOnly: WHY.map }],
     ['x, y, z', row(coordinates, SPAWN, id, POSITION.map((name, i) => ({ name, base: detail.position[i] })),
-      { kind: 'numbers', values: [x, y, z], labels: ['x', 'y', 'z'],
+      { kind: 'numbers', values: [x, y, z], labels: ['x', 'y', 'z'], stepSize: edit === null ? undefined : edit.steps().yards,
         commit: (values) => set(SPAWN, id, Object.fromEntries(POSITION.map((c, i) => [c, values[i]])), 'move') },
       { copy: coordinates, copyLabel: 'Copy the coordinates' })],
     ['Orientation', row(`${fixed(orientation, 4)} rad (${fixed(degrees, 1)}°)`, SPAWN, id,
       [{ name: 'spawn_orientation', base: detail.orientation }], { kind: 'number', value: Number(degrees.toFixed(2)),
-        step: 'any', min: -360, max: 720, unit: 'degrees', commit: (value) => edit.turn((value * Math.PI) / 180) })],
+        step: 'any', min: -360, max: 720, unit: 'degrees', stepSize: edit === null ? undefined : edit.steps().degrees, commit: (value) => edit.turn((value * Math.PI) / 180) })],
     ['Rotation', row(stored.map((value) => fixed(value, 4)).join(', '), SPAWN, id,
       ROTATION.map((name, i) => ({ name, base: detail.rotation.stored[i] })), { kind: 'numbers', values: stored,
         labels: ['x', 'y', 'z', 'w'], min: -1, max: 1,
@@ -166,6 +166,15 @@ export function goSections(detail, { issues, onGo, edit = null, onCopy = null, o
   return sections;
 }
 
+// Live editing (panels/panel_sections.js): the row's own commit, run as a preview while the value is edited
+// (edits/change_set.js preview), after the editor's delay for an expensive column (one that loads a model).
+const EXPENSIVE = /entry|display|model|equip|mount/i;
+
+export function live(spec, columns, edit) {
+  return { ...spec, preview: (value) => edit.preview(() => spec.commit(value)), endPreview: () => edit.endPreview(),
+    delay: columns.some((column) => EXPENSIVE.test(column)) ? edit.previewDelay() : 0 };
+}
+
 // The template, apart: every value here changes all spawns of the entry.
 function templateSection(detail, { field, row, set, edit }) {
   const t = detail.template;
@@ -201,6 +210,7 @@ function templateSection(detail, { field, row, set, edit }) {
       bits: TEMPLATE_FLAG_BITS.map(([bit, text]) => ({ bit, label: text })),
       commit: (v) => set(TEMPLATE, entry, { flags: v }, 'template flags') })],
     ['Size', tRow(String(size), 'size', t.size, { kind: 'number', value: size, step: 'any', min: 0.001, max: 100,
+      stepSize: edit === null ? undefined : edit.steps().scale,
       commit: (v) => set(TEMPLATE, entry, { size: v }, 'size') })],
   ];
   // data0..9 by the meaning the (draft) type gives them

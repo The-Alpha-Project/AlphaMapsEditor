@@ -126,3 +126,44 @@ test('a new row has a temporary key, counts once, and leaves the count when undo
   changes.undo();
   assert.equal(changes.count, 0);
 });
+
+test('a live preview is seen, never saved or stored, and the commit is one undo step', () => {
+  const stored = [];
+  const changes = new ChangeSet({ storage: { load: () => null, save: (state) => stored.push(state) } });
+  const x = (from, to) => ({ owner: 'gameobject', key: 26242, field: 'spawn_positionX', from, to });
+  let heard = 0;
+  changes.onChange(() => { heard += 1; });
+  for (const typed of [-9460, -9461, -9462]) changes.preview(() => changes.edit([x(-9459, typed)], 'move'));
+  assert.deepEqual(changes.valueOf('gameobject', 26242, 'spawn_positionX'), { value: -9462 });
+  assert.equal(changes.shown().length, 1);
+  assert.equal(changes.pending().length, 0);
+  assert.equal(changes.count, 0);
+  assert.equal(changes.canUndo, false);
+  assert.equal(stored.length, 0);
+  assert.equal(heard, 3);   // every preview reaches the views
+  changes.endPreview();     // Esc: back to the value before the edit
+  assert.equal(changes.valueOf('gameobject', 26242, 'spawn_positionX'), undefined);
+  changes.preview(() => changes.edit([x(-9459, -9470)], 'move'));
+  changes.endPreview();     // the edit ends: preview out, the commit in
+  changes.edit([x(-9459, -9470)], 'move');
+  assert.equal(changes.count, 1);
+  assert.equal(changes.undoStack.length, 1);
+  assert.equal(stored.length, 1);
+  changes.undo();
+  assert.equal(changes.valueOf('gameobject', 26242, 'spawn_positionX'), undefined);
+});
+
+test('a preview replaces the last one, and is computed from the draft without it', () => {
+  const changes = new ChangeSet();
+  const turn = (to) => ({ owner: 'gameobject', key: 1, field: 'spawn_orientation', from: 0, to });
+  const seen = [];
+  for (const to of [1, 2]) {
+    changes.preview(() => {
+      seen.push(changes.valueOf('gameobject', 1, 'spawn_orientation'));
+      changes.edit([turn(to), ...(to === 1 ? [{ owner: 'gameobject', key: 1, field: 'spawn_state', from: 1, to: 0 }] : [])], 'x');
+    });
+  }
+  assert.deepEqual(seen, [undefined, undefined]);
+  assert.equal(changes.valueOf('gameobject', 1, 'spawn_state'), undefined);   // the first preview's field is gone
+  assert.deepEqual(changes.valueOf('gameobject', 1, 'spawn_orientation'), { value: 2 });
+});
