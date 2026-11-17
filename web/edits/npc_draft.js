@@ -6,6 +6,8 @@
 //   npcs.effective(id, spawn) -> spawn    as edited (view.creatureDraft)
 //   npcs.equipmentUsers = (entry) -> [spawn ids]   which shown NPCs carry an equipment set (their open panels)
 //   npcs.release(id)                  after a save: the stored spawn shows again
+//   npcs.spawnEdits(id) -> {column: value}   the spawn's columns the draft edits (movement/npc_walkers.js draftOf:
+//                                     what plays)
 // A change of position or orientation alone moves the NPC's model in place (spawn_streamer.js placeCreature): it is
 // not built again, so no marker shows while it is turned or moved.
 //
@@ -145,6 +147,10 @@ export class NpcDraft {
         value('position_y', spawn.position[1]), value('position_z', spawn.position[2])],
       orientation: value('orientation', spawn.orientation),
       ignored: Boolean(value('ignored', spawn.ignored ? 1 : 0)) };
+  }
+
+  spawnEdits(id) {
+    return (this.current && this.current[SPAWN].get(id)) || {};
   }
 
   release(id) {

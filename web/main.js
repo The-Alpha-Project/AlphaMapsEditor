@@ -107,7 +107,7 @@ async function startWorld(settings, { changes, toolbar }) {
     inspector.setTools({ placement, dialogs: new Dialogs(panels) });
     const adder = new AddPanel({ panels, placement, view });
     toolbar.addButton({ id: 'add', label: 'Add', title: 'Add a game object: search its template, then place it',
-      run: () => adder.open() });
+      run: () => adder.open(), enabled: () => changes.locked === null });
     window.alphaMapsPlacement = placement;
     // Carrying spawns (.pickup, .place): a stack in the draft, counted in the toolbar (edits/carry.js).
     const carry = new Carry({ changes, view, inspector, placement, panels });
@@ -132,6 +132,14 @@ async function startWorld(settings, { changes, toolbar }) {
       .filter((item) => item.kind === 'c' && item.detail !== null && item.detail.equipment_entry === entry)
       .map((item) => item.id);
     draft.apply();
+    // Editing requires play to be off (edits/change_set.js lock): what plays is the draft (movement/npc_walkers.js
+    // draftOf), and stopping play puts everything back to it (renderer/world_view.js resetMotion).
+    view.walkers.draftOf = (id) => draft.creatures.spawnEdits(id);
+    view.onPlayChange((playing) => {
+      if (!playing) { changes.unlock(); return; }
+      placement.stop();
+      changes.lock(`Press ${String(settings.value('render.play_key')).toUpperCase()} to stop playing and edit`);
+    });
     editing.sync.checkRestored().catch(() => {});
     settings.onChange(() => {
       view.applySettings();

@@ -64,6 +64,7 @@ export class Carry {
   }
 
   pickUp() {
+    if (this.changes.locked !== null) return [error(`${this.changes.locked}.`)];
     const selected = this.inspector.selected;
     if (selected === null) return [error('Nothing to pick up: focus a panel first (right-click a spawn).')];
     if (this.placement.active) return [error('Finish placing first (click, or Esc).')];
@@ -71,6 +72,7 @@ export class Carry {
   }
 
   pickUpAt(clientX, clientY) {
+    if (this.changes.locked !== null) return [error(`${this.changes.locked}.`)];
     if (this.placement.active) return [error('Finish placing first (click, or Esc).')];
     const rect = this.view.canvas.getBoundingClientRect();
     const found = this.inspector.picker.pick(this.view, { x: ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -110,6 +112,7 @@ export class Carry {
 
   // The top of the stack when it can be put down here, or the command output lines saying why not (an array).
   top() {
+    if (this.changes.locked !== null) return [error(`${this.changes.locked}.`)];
     const top = this.stack().at(-1);
     if (top === undefined) return [error('Nothing is carried: .pickup (or Ctrl+left-click) picks a spawn up.')];
     if (!this.view.map.ids.includes(top.map)) {

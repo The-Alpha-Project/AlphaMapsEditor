@@ -21,6 +21,8 @@
 //                                        own rows while it stands (rowOf; set by the feeder after addInstance)
 //   streamer.poseStates(seconds)         once per frame, playing or not: state rows new since the last frame at
 //                                        their frozen pose (mdx/mdx_model.js posePending)
+//   streamer.resetPoses()                play stopped: every ready model's skeleton and texture animations back to
+//                                        their frozen pose (mdx/mdx_model.js resetPose)
 //   streamer.refreshBounds()             once per frame after moves: the instanced meshes' bounds again
 //   streamer.link(locate, version)       once per frame: links drawn 'link' instances, LINK_BUDGET_MS a frame,
 //                                        again whenever version (the placed buildings) changed
@@ -362,6 +364,10 @@ export class ModelStreamer {
       if (record.model.animation === null) this.requestAnimation(record);
       else record.model.posePending(seconds);
     }
+  }
+
+  resetPoses() {
+    for (const record of this.models.values()) if (record.state === 'ready') record.model.resetPose();
   }
 
   requestAnimation(record) {

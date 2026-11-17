@@ -338,8 +338,11 @@ tr.invalid input { border-color: var(--error); }
    yet is amber with a dot before it. */
 .editable { display: inline-block; cursor: pointer; text-decoration: underline dotted rgba(138, 150, 166, .6); text-underline-offset: 3px; }
 .editable:hover, .editable:focus { color: #fff; outline: none; }
-.editable.pending { color: #ffd479; }
-.editable.pending::before { content: "● "; font-size: .7em; vertical-align: .15em; }
+.editable.pending, .read-only.pending { color: #ffd479; }
+.editable.pending::before, .read-only.pending::before { content: "● "; font-size: .7em; vertical-align: .15em; }
+/* the panel's values while editing is locked (playing: panels/panel_sections.js locked) */
+.panel-locked { margin: .25rem 0 .5rem; padding: .35rem .5rem; border-radius: 4px; color: #ffd479;
+  background: rgba(255, 212, 121, .1); border: 1px solid rgba(255, 212, 121, .35); }
 .inline-editor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem; }
 .inline-editor input[type="number"], .inline-editor input[type="search"], .inline-editor select {
   width: 6.2rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;

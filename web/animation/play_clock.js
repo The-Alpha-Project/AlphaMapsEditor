@@ -4,12 +4,13 @@
 //
 //   const clock = new PlayClock(settings)
 //   clock.update(frameSeconds)      once per frame: advances while playing, stops a timed play
-//   clock.playing, clock.seconds    seconds of motion since the first play (it keeps counting across stops)
+//   clock.playing, clock.seconds    seconds of motion since play started (renderer/world_view.js resetMotion puts
+//                                   it back to 0 when play stops: stopping resets everything to the data)
 //   clock.changed                   true in a frame where playing started or stopped
 //   clock.phase(index, count)       0..1: the share of a loop the index-th of `count` phase clocks runs ahead
 //
 // Settings: render.play_key (the key), render.play_mode ('loop': the key starts and stops; 'timed': it plays
-// for render.play_seconds, then everything stands where it is), render.play_clocks (phase clocks per model).
+// for render.play_seconds, then stops, which resets too), render.play_clocks (phase clocks per model).
 
 export class PlayClock {
   constructor(settings) {

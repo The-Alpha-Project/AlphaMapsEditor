@@ -194,3 +194,27 @@ test('page-only fields (~carried) are undone and stored, but never pending, coun
   restored.restore(stored.at(-1));
   assert.deepEqual(restored.valueOf('creature', 79865, '~carried'), { value: [1, 0, 'Wolf 79865'] });
 });
+
+test('locked (playing): no new edits or previews, but undo, redo and save work on the draft', async () => {
+  let sent = null;
+  const changes = new ChangeSet({ saver: async (pending) => { sent = pending; return { saved: { batch: 1, rows: {}, affected: [] } }; } });
+  const x = (from, to) => ({ owner: 'gameobject', key: 1, field: 'spawn_positionX', from, to });
+  assert.equal(changes.edit([x(0, 1)], 'move'), true);
+  assert.equal(changes.edit([x(1, 2)], 'move'), true);
+  let heard = 0;
+  changes.onChange(() => { heard += 1; });
+  changes.lock('Press P to stop playing and edit');
+  assert.equal(heard, 1);
+  assert.equal(changes.locked, 'Press P to stop playing and edit');
+  assert.equal(changes.edit([x(2, 3)], 'move'), false);
+  changes.preview(() => changes.edit([x(2, 4)], 'move'));
+  assert.deepEqual(changes.valueOf('gameobject', 1, 'spawn_positionX'), { value: 2 });
+  assert.equal(changes.undo(), true);
+  assert.deepEqual(changes.valueOf('gameobject', 1, 'spawn_positionX'), { value: 1 });
+  assert.equal(changes.redo(), true);
+  await changes.save();
+  assert.deepEqual(sent.map((field) => field.value), [2]);
+  changes.unlock();
+  assert.equal(changes.locked, null);
+  assert.equal(changes.edit([x(2, 3)], 'move'), true);
+});

@@ -1,7 +1,10 @@
 // How a panel's content is drawn (panels/panel_manager.js panel.show): a panel type supplies plain data, and only
 // this file makes elements from it, so every panel looks the same.
 //
-//   renderSections(sections) -> [HTMLElement]
+//   renderSections(sections, { locked }) -> [HTMLElement]
+//     locked    null, or why nothing can be edited now (the change set's lock, edits/change_set.js: while playing,
+//               "Press P to stop playing and edit"): a line above the sections says it, and every editable value
+//               shows as read only (its draft value and unsaved mark kept), the reason in its tooltip
 //     sections  [{title, rows: [[label, value]], empty?, note?, tone?}]   empty: the text shown when there are no
 //               rows; note: a line under the title; tone: 'template' sets the section apart (a frame of its own)
 //     value     a string, or {text, muted?, path?, title?, copy?, copyLabel?, actions?: [{label, title, run}]}
@@ -28,13 +31,19 @@
 //               whole numbers, 0.1 otherwise), x10 with Shift, /10 with Ctrl.
 //               pending: shown as an unsaved draft value; was: the saved value, in its tooltip
 //               readOnly: a tooltip saying why it cannot be edited here (shown with a dotted mark: not a link)
+//   Every panel's text can be selected and copied (Ctrl+C): a drag over an editable value selects its text
+//   instead of opening its editor (a click that leaves text selected does not open it).
 //   renderMessage(text, kind) -> HTMLElement               kind 'muted' (default) or 'error'
 //   escapeInside(root) -> boolean   Esc, one layer at a time: an open result list closes first, then the edit in
 //                                   progress is cancelled; false when nothing in root is active (the panel may close)
 //   An open dropdown (<select>) closes on Esc by itself, before the page sees the key.
 
-export function renderSections(sections) {
-  return sections.map(renderSection);
+export function renderSections(sections, { locked = null } = {}) {
+  const rendered = sections.map((section) => renderSection(section, locked));
+  if (locked === null) return rendered;
+  const line = renderMessage(locked);
+  line.className = 'panel-locked';
+  return [line, ...rendered];
 }
 
 export function renderMessage(text, kind = 'muted') {
@@ -44,7 +53,7 @@ export function renderMessage(text, kind = 'muted') {
   return element;
 }
 
-function renderSection({ title, rows, empty = null, note = null, tone = null }) {
+function renderSection({ title, rows, empty = null, note = null, tone = null }, locked = null) {
   const element = document.createElement('section');
   element.className = `inspector-section${tone ? ` section-${tone}` : ''}`;
   const heading = document.createElement('h3');
@@ -60,15 +69,25 @@ function renderSection({ title, rows, empty = null, note = null, tone = null }) 
     const term = document.createElement('dt');
     term.textContent = label;
     const description = document.createElement('dd');
-    description.append(renderValue(value));
+    description.append(renderValue(value, locked));
     list.append(term, description);
   }
   element.append(list);
   return element;
 }
 
-function renderValue(value) {
+function renderValue(value, locked = null) {
   if (typeof value === 'string') return document.createTextNode(value);
+  if (locked !== null && value.edit !== undefined) {   // editable, but not now
+    const { edit: _, ...shown } = value;
+    const element = renderValue({ ...shown, readOnly: locked });
+    const text = element.matches('.read-only') ? element : element.querySelector('.read-only');
+    if (value.pending && text !== null) {
+      text.classList.add('pending');
+      text.title = `${locked}. Unsaved${value.was === undefined ? '' : ` (saved: ${value.was})`}.`;
+    }
+    return element;
+  }
   const text = document.createElement('span');
   text.textContent = value.text;
   if (value.muted) text.className = 'muted';
@@ -148,7 +167,11 @@ function makeEditable(text, value) {
   }
   text.tabIndex = 0;
   const open = () => openEditor(text, value.edit);
-  text.addEventListener('click', open);
+  text.addEventListener('click', () => {
+    const selection = window.getSelection();
+    if (selection !== null && selection.toString() !== '') return;   // the text was selected (to copy it)
+    open();
+  });
   text.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(); });
 }
 

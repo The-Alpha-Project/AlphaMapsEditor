@@ -70,6 +70,7 @@ export class Placement {
 
   start({ hit, columns, name }) {
     this.stop();
+    if (this.changes.locked !== null) return;   // playing: no new edits (edits/change_set.js lock)
     this.templates.set(hit.entry, hit);
     this.current = { hit, columns, name, point: null, orientation: columns.spawn_orientation ?? null };
     const store = this.view.spawnStore;
@@ -87,6 +88,7 @@ export class Placement {
   // A carried spawn follows the mouse (edits/draft_view.js shows it at draft.moving's place meanwhile).
   startMove({ kind, id, name, seq, next = null }) {
     this.stop();
+    if (this.changes.locked !== null) return;
     const store = kind === 'g' ? this.view.spawnStore.gameobjects : this.view.spawnStore.creatures;
     const stored = store.get(id);
     const spawn = (kind === 'g' ? this.view.spawns.draft : this.view.spawns.creatureDraft)(id, stored) || stored;
@@ -102,6 +104,7 @@ export class Placement {
 
   putDownAt(move, clientX, clientY) {
     this.startMove(move);
+    if (this.current === null) return false;
     this.mouse = { x: clientX, y: clientY };
     this.follow();
     if (this.current === null || this.current.point === null) {

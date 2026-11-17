@@ -86,6 +86,7 @@ export class WorldView {
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
     this.mapListeners = [];
+    this.playListeners = [];   // (playing) => void: play started or stopped (main.js locks editing while playing)
     this.groundTeleport = new GroundTeleport({ view: this, settings });
     // What the minimap draws over its tiles, for every map (minimap/minimap_layers.js); layers register there.
     this.minimapLayers = new MinimapLayers({ world: this });
@@ -250,6 +251,20 @@ export class WorldView {
     this.mapListeners.push(listener);
   }
 
+  onPlayChange(listener) {
+    this.playListeners.push(listener);
+  }
+
+  // Play stopped: everything back to the data. The clock to 0, walkers on their spawn points (as the draft has
+  // them), every model's skeleton at its frozen pose, texture animations and liquids at their first frame.
+  resetMotion() {
+    this.playClock.seconds = 0;
+    this.liquidMaterials.animate(null);
+    this.walkers.reset();
+    this.spawns.models.resetPoses();
+    this.doodads.models.resetPoses();
+  }
+
   // Every setting is live: called with the changed keys whenever the settings change.
   applySettings() {
     const value = (key) => this.settings.value(key);
@@ -328,11 +343,17 @@ export class WorldView {
     renderer.autoClear = true;
   }
 
-  // The play key: liquids show their frame of the clock once anything has played (and keep it when play stops),
-  // models within render.play_radius move only while playing.
+  // The play key: liquids show their frame of the clock while playing, models within render.play_radius move only
+  // while playing. Editing requires play to be off: starting play builds the walkers from the draft (unsaved
+  // moves, movement types and wander distances are what plays); stopping it puts everything back (resetMotion).
   animate(frameSeconds) {
     const clock = this.playClock;
     clock.update(frameSeconds);
+    if (clock.changed) {
+      if (clock.playing) this.walkers.rebuild();
+      else this.resetMotion();
+      for (const listener of this.playListeners) listener(clock.playing);
+    }
     if (clock.seconds > 0) this.liquidMaterials.animate(clock.seconds);
     // Walking NPCs (movement/npc_walkers.js) stand where the clock's seconds put them, playing or not, so an
     // instance that streams in while stopped is placed too; their worn items follow.

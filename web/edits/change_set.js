@@ -32,6 +32,11 @@
 //   changes.endPreview()                the preview gone (Esc, or just before the edit is committed)
 //   changes.shown() -> fields           pending() with the preview over it: what the views show
 //
+//   changes.lock(reason), changes.unlock(), changes.locked   no new edits while locked (reason: a line for the
+//                                       user, e.g. while playing: "Press P to stop playing and edit"); edit() and
+//                                       preview() do nothing then (edit returns false); undo, redo and save keep
+//                                       working on the draft
+//
 // Page-only fields (a name starting with '~', LOCAL_PREFIX; e.g. '~carried', edits/carry.js): kept, undone, redone,
 // stored and shown like the others, but never pending, counted or saved: they describe the page's own work.
 //
@@ -58,6 +63,20 @@ export class ChangeSet {
     this.saving = false;
     this.previews = new Map();   // 'owner|key|field' -> {owner, key, field, value}: the live edit's preview
     this.previewing = false;
+    this.locked = null;   // why new edits are refused, or null
+  }
+
+  lock(reason) {
+    if (this.locked === reason) return;
+    this.locked = reason;
+    this.previews.clear();
+    this.notify();
+  }
+
+  unlock() {
+    if (this.locked === null) return;
+    this.locked = null;
+    this.notify();
   }
 
   // Pending fields; a new row (a negative key) counts once, and only while it is to be added.
@@ -103,21 +122,22 @@ export class ChangeSet {
   }
 
   edit(changes, label) {
-    if (this.saving) return;
+    if (this.saving || this.locked !== null) return false;
     if (this.previewing) {
       for (const change of changes) {
         this.previews.set(fieldKey(change.owner, change.key, change.field), { owner: change.owner, key: change.key,
           field: change.field, value: change.to });
       }
-      return;
+      return true;
     }
     const real = changes.filter((change) => !same(change.from, change.to));
-    if (real.length === 0) return;
+    if (real.length === 0) return true;
     for (const change of real) this.set(change, change.to);
     this.undoStack.push({ label, changes: real.map((change) => ({ ...change })) });
     if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
     this.redoStack = [];
     this.changed();
+    return true;
   }
 
   undo() {
@@ -157,7 +177,7 @@ export class ChangeSet {
   }
 
   preview(fn) {
-    if (this.saving) return;
+    if (this.saving || this.locked !== null) return;
     this.previews.clear();   // the commit computes from the draft without the last preview
     this.previewing = true;
     try {

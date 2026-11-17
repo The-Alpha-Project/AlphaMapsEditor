@@ -22,7 +22,9 @@
 // spawn whose panel is open focuses that panel. Each open panel has its spawn's outline, at full strength for
 // the focused panel and the one under the pointer, dimmed for the others. Panels stay open across a map switch;
 // an outline shows whenever its spawn is on the current map and shown (found again a few times a second).
-// An NPC whose panel is focused stops walking and stands on its spawn point (movement/npc_walkers.js hold).
+// Editing requires play to be off: while playing, a right-click still opens the panel, read only (the change set's
+// lock, edits/change_set.js; panels/panel_sections.js draws the line "Press P to stop playing and edit"); the play
+// key stops play, everything goes back to the data, and the fields unlock. No NPC is paused on its own.
 // Go: from the camera's side when the spawn is on this map and near, else in front of it by its orientation;
 // on another map the map switches as .tel does; the page address follows.
 // Adding, copying, deleting game objects (step 4.5a): a panel can show a spawn not saved yet (a negative key:
@@ -39,6 +41,7 @@
 import { writeAddress } from '../camera/address.js';
 import { searchReferences, searchTemplates } from '../edits/edit_api.js';
 import { dataIssues } from '../issues/data_issues.js';
+import { escapeInside } from '../panels/panel_sections.js';
 import { Box3, Vector3 } from 'three';
 import { SpawnPicker } from './go_picker.js';
 import { goSections, goTitle, tileSections } from './go_sections.js';
@@ -96,7 +99,13 @@ export class SpawnInspector {
     this.placement = null;
     this.dialogs = null;
     window.addEventListener('keydown', (event) => this.onKey(event));
-    if (changes !== null) changes.onChange(() => this.showAll());
+    this.locked = null;        // the change set's lock last shown (playing)
+    if (changes !== null) {
+      changes.onChange(() => {
+        if (changes.locked !== this.locked) this.lockChanged();
+        this.showAll();
+      });
+    }
     this.picker = new SpawnPicker();
     this.open = new Map();     // 'g<id>' | 'c<id>' -> {kind, id, key, map, detail, outline, hovered}
     view.onMapChange(() => { for (const item of this.open.values()) item.outline.hide(); });
@@ -196,8 +205,10 @@ export class SpawnInspector {
       button.title = String(error.message || error);
     });
     const issues = KINDS[item.kind].issues(item.detail);
+    const locked = this.changes === null ? null : this.changes.locked;
     if (item.kind === 'c') {
-      panel.show(npcSections(item.detail, { issues, onGo, edit: this.changes === null ? null : this.editorFor(item) }));
+      panel.show(npcSections(item.detail, { issues, onGo, edit: this.changes === null ? null : this.editorFor(item) }),
+        { locked });
       panel.body.scrollTop = scroll;
       return;
     }
@@ -205,10 +216,20 @@ export class SpawnInspector {
       issues,
       onGo,
       edit: this.changes === null ? null : this.editorFor(item),
-      onCopy: this.placement === null ? null : () => this.copySpawn(item.id),
-      onDelete: this.dialogs === null ? null : () => this.deleteSpawn(item.id),
-    }));
+      onCopy: this.placement === null || locked !== null ? null : () => this.copySpawn(item.id),
+      onDelete: this.dialogs === null || locked !== null ? null : () => this.deleteSpawn(item.id),
+    }), { locked });
     panel.body.scrollTop = scroll;
+  }
+
+  // Locked (playing) or unlocked: an edit in progress is cancelled (it could not be committed), and every panel
+  // drawn again, read only or editable (panels/panel_sections.js locked).
+  lockChanged() {
+    this.locked = this.changes.locked;
+    for (const key of this.open.keys()) {
+      const panel = this.panels.get(panelId(key));
+      for (let i = 0; panel !== undefined && i < 3 && escapeInside(panel.body); i += 1);
+    }
   }
 
   showAll() {
@@ -358,7 +379,7 @@ export class SpawnInspector {
   }
 
   onKey(event) {
-    if (this.changes === null || event.altKey) return;
+    if (this.changes === null || this.changes.locked !== null || event.altKey) return;
     const tag = event.target && event.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (document.querySelector('.dialog-backdrop') !== null) return;
@@ -425,13 +446,10 @@ export class SpawnInspector {
     this.emphasise();
   }
 
-  // Full strength for the focused panel's spawn and the hovered one, dimmed for the others; a focused NPC stands
-  // still on its spawn point.
+  // Full strength for the focused panel's spawn and the hovered one, dimmed for the others.
   emphasise() {
     const focused = this.panels.focused === null ? null : keyOf(this.panels.focused);
     for (const item of this.open.values()) item.outline.setStrong(item.key === focused || item.hovered);
-    const held = focused !== null && focused.startsWith('c') && this.open.has(focused) ? focused : null;
-    if (this.view.walkers) this.view.walkers.hold(held);
   }
 
   // Every open outline placed again where its object is shown now (also after an edit moved it).

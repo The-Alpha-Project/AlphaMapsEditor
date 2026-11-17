@@ -14,7 +14,7 @@
 //       the panel with this id, made or (when open) brought back, and focused
 //       onClose()          after it closed;   onFocus(focused) when it gains or loses focus
 //       onHover(hovered)   while the pointer is over it
-//   panel.show(sections)  panel.showMessage(text, kind, sections?)  panel.setTitle(text)
+//   panel.show(sections, { locked })  panel.showMessage(text, kind, sections?)  panel.setTitle(text)
 //   panel.setCollapsed(collapsed), panel.focus(), panel.close()
 //   panels.get(id), panels.close(id), panels.focused (id or null), panels.applySettings()
 //   panels.onEscape(handler)   handler(event) -> true when it took the Esc: asked first, newest first (placement
@@ -164,8 +164,8 @@ class Panel {
     this.element.addEventListener('pointerleave', () => this.hover(false));
   }
 
-  show(sections) {
-    this.body.replaceChildren(...renderSections(sections));
+  show(sections, options = {}) {
+    this.body.replaceChildren(...renderSections(sections, options));
   }
 
   showMessage(text, kind = 'muted', sections = []) {
