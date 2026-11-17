@@ -24,8 +24,8 @@
 // Choices are kept per browser (localStorage CHOICES_KEY), never in the database.
 // Data the layers share is fetched once per map through the app's owners (frame.data): 'overview' (every spawn
 // as a point: GET /api/spawns/<map>/overview), 'locations' (GET /api/locations?map=), 'areas' (GET /api/areas?map=).
-// Clicks: on the small minimap a click (with "Click moves the camera there") goes to exactly the clicked spot.
-// On the full-screen map a click on a quest mark lists the spawn's quests (minimap/quest_list.js); a right-click
+// Clicks: on the small minimap a click right on a quest mark lists its quests, any other click goes to exactly
+// the clicked spot (always). On the full-screen map a click on a quest mark lists the spawn's quests (minimap/quest_list.js); a right-click
 // teleports there; with "Click moves the camera" a left click (not a
 // drag) does the same on both maps. On a point under the pointer: a spawn as the Go button (a few yards from it,
 // looking at it), a teleport location as .tel; elsewhere camera/ground_teleport.js (on the floor there).
@@ -40,6 +40,7 @@ const GROUPS = ['Spawns', 'Work', 'Movement', 'Orientation', 'Map behaviour'];
 const HOVER_PX = 7;
 const HOVER_LISTED = 6;
 const CLICK_PX = 4;
+const SMALL_MARK_PX = 4;   // on the small minimap a click this close to a quest mark lists its quests
 const MARGIN_PX = 24;      // points this far outside the visible area are drawn too (their marks reach in)
 const ARROW_COLOR = '#ffd23f';
 const TURN_REDRAW = 0.035;   // radians (2 degrees): how far the small map turns before its layers are drawn again
@@ -69,8 +70,8 @@ export class MinimapLayers {
   registerBehaviour() {
     this.register({ id: 'behaviour.rotate', group: 'Map behaviour', label: 'Small map',
       initial: 'north', kind: 'choice', options: [['north', 'North up'], ['camera', 'Turn with the camera']] });
-    this.register({ id: 'behaviour.click', group: 'Map behaviour', label: 'Click moves the camera there',
-      initial: true });
+    this.register({ id: 'behaviour.click', group: 'Map behaviour',
+      label: 'Click moves the camera there (full-screen map; the small map always does)', initial: true });
     this.register({ id: 'behaviour.coordinates', group: 'Map behaviour', label: 'Coordinates under the pointer',
       initial: true });
   }
@@ -326,7 +327,8 @@ export class MinimapLayers {
     const left = this.option('behaviour.click') === true ? 'Click' : null;
     const how = [left, clicks].filter(Boolean).join(' or ');
     if (!this.view.full) {
-      if (left) rows.push(note('Click: go to this spot'));
+      rows.push(note(near[0].item.quests && near[0].distance <= SMALL_MARK_PX ? 'Click: its quests'
+        : 'Click: go to this spot'));
     } else if (near[0].item.quests) {
       rows.push(note(`Click: its quests${clicks ? ' · Right-click: go there' : ''}`));
     } else if (how && near[0].item.go) {
@@ -349,10 +351,13 @@ export class MinimapLayers {
     if (this.ownControl(event.target)) return;
     if (Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > CLICK_PX) return;   // a drag
     this.pointer = this.local(event);
-    // The small minimap: a click goes to exactly that spot (its marks lie too close together to aim at); the
-    // full-screen map: a quest mark lists its quests, a dot is gone to as the Go button does.
+    // The small minimap: a click right on a quest mark (SMALL_MARK_PX) lists its quests, any other click goes to
+    // exactly that spot, always (no drag to tell apart there). The full-screen map: a quest mark lists its quests;
+    // with "Click moves the camera there" a click goes there, to a dot as the Go button does.
     if (!this.view.full) {
-      if (this.option('behaviour.click') === true) this.go(this.local(event), null, { exact: true });
+      const mark = this.near().find((one) => one.item.quests && one.distance <= SMALL_MARK_PX);
+      if (mark !== undefined) this.questList.show(mark.item, event.clientX, event.clientY);
+      else this.go(this.local(event), null, { exact: true });
       return;
     }
     const first = this.near()[0];
