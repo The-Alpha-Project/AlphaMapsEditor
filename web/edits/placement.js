@@ -25,7 +25,7 @@ import { Vector2 } from 'three';
 const OWNER = 'gameobject';
 const CARRIED = '~carried';   // edits/carry.js
 // a moved spawn's owner and position columns, per kind
-const MOVED = {
+export const MOVED = {
   g: { owner: 'gameobject', columns: ['spawn_positionX', 'spawn_positionY', 'spawn_positionZ'] },
   c: { owner: 'creature', columns: ['position_x', 'position_y', 'position_z'] },
 };
@@ -140,19 +140,8 @@ export class Placement {
       return;
     }
     if (this.mouse === null) return;
-    const rect = this.view.canvas.getBoundingClientRect();
-    const ndc = new Vector2(((this.mouse.x - rect.left) / rect.width) * 2 - 1,
-      -((this.mouse.y - rect.top) / rect.height) * 2 + 1);
-    const camera = this.view.camera.camera;
-    camera.updateMatrixWorld();
-    const raycaster = this.view.lineOfSight.raycaster;
-    raycaster.setFromCamera(ndc, camera);
-    const origin = raycaster.ray.origin.clone();
-    const direction = raycaster.ray.direction.clone();
-    const hit = this.view.lineOfSight.surfaceHit(origin, direction, REACH);
-    if (hit === null) return;
-    // three.js (x, y, z) is world (-y, z, -x)
-    const point = [-hit.point.z, -hit.point.x, hit.point.y];
+    const point = this.pointUnder(this.mouse.x, this.mouse.y);
+    if (point === null) return;
     const eye = this.view.camera.world;
     const orientation = current.orientation ?? Math.atan2(eye.y - point[1], eye.x - point[0]);
     current.point = point;
@@ -190,6 +179,33 @@ export class Placement {
       ...Object.entries(columns).map(([field, to]) => ({ owner: OWNER, key, field, from: null, to })),
     ], `add ${current.name}`);
     if (!keepGoing) this.stop();
+  }
+
+  // The surface under a point of the view (the terrain, a building's floor or a doodad) in world axes, or null.
+  // Also the path editor's and the carried nodes' (paths/path_editor.js, edits/carry.js).
+  pointUnder(clientX, clientY) {
+    const rect = this.view.canvas.getBoundingClientRect();
+    const ndc = new Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    const camera = this.view.camera.camera;
+    camera.updateMatrixWorld();
+    const raycaster = this.view.lineOfSight.raycaster;
+    raycaster.setFromCamera(ndc, camera);
+    const origin = raycaster.ray.origin.clone();
+    const direction = raycaster.ray.direction.clone();
+    const hit = this.view.lineOfSight.surfaceHit(origin, direction, REACH);
+    if (hit === null) return null;
+    return [-hit.point.z, -hit.point.x, hit.point.y];   // three.js (x, y, z) is world (-y, z, -x)
+  }
+
+  // A carried spawn put down at a world point at once (the full-screen map's Ctrl+right-click, minimap/
+  // map_editing.js): the same edit as a click in move mode.
+  putDownAtPoint(move, point) {
+    this.startMove(move);
+    if (this.current === null) return false;
+    this.current.point = point;
+    this.current.facing = this.current.orientation ?? 0;
+    this.putDown(this.current, false);
+    return true;
   }
 
   // The moved spawn down where the preview stands: one undo step (it shows there at once).

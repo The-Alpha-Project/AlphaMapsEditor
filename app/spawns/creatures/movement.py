@@ -52,7 +52,8 @@ WHERE s.map = %s
 ORDER BY s.spawn_id
 """
 _POINTS = """
-SELECT {key} AS owner, point, position_x, position_y, position_z, orientation, waittime
+SELECT {key} AS owner, point, position_x, position_y, position_z, orientation, waittime, wander_distance,
+       script_id
 FROM {db}.{table}
 WHERE {key} IN ({ids})
 ORDER BY {key}, point
@@ -88,6 +89,8 @@ class Waypoint:
     position: tuple[float, float, float]  # world axes
     orientation: float  # radians; 0 and 100 mean "do not turn"
     wait_ms: int
+    wander_distance: float = 0.0  # kept as stored (editing keeps every column: app/spawns/creatures/paths.py)
+    script_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -100,6 +103,7 @@ class Path:
     points: tuple[Waypoint, ...]
     orientation: float = 0.0  # the spawn's facing
     always_run: bool = False  # walks its waypoints at run speed (creature_template.flags_extra)
+    entry: int = 0  # the spawn's entry (the key of an "entry" path: creature_movement_template)
 
 
 @dataclass(frozen=True)
@@ -247,6 +251,8 @@ class CreatureMovement:
                     position=(float(row["position_x"]), float(row["position_y"]), float(row["position_z"])),
                     orientation=float(row["orientation"]),
                     wait_ms=int(row["waittime"]),
+                    wander_distance=float(row["wander_distance"]),
+                    script_id=int(row["script_id"]),
                 )
             )
         return {owner: tuple(points) for owner, points in found.items()}
@@ -345,6 +351,7 @@ def _paths(
                 points,
                 float(spawn["orientation"]),
                 always_run,
+                entry,
             )
         )
     return paths

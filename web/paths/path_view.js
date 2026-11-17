@@ -1,8 +1,15 @@
 // NPC movement shown in the world (step 3.8a), toggled with render.paths_key (O), off when the page opens.
 // The data comes from the MovementStore (movement/movement_store.js), asked for while the view is on.
 //
-//   const paths = new PathView({ scene, settings, store, spawns, terrain })
+//   const paths = new PathView({ scene, settings, store, spawns, terrain, pathsOf, version })
+//       pathsOf(document) -> the document's paths as the draft has them (paths/path_draft.js); version() grows
+//       whenever they change: everything is built again then
 //   paths.update(eye)      once per frame, after the spawns are culled
+//   paths.nodeAt(clientX, clientY, camera, canvas) -> node | null   the shown path node nearest the pointer within
+//                          NODE_PICK_PX: {spawn, owner, key, point, index, world [x, y, z], path} (owner null: a
+//                          special path, read only)
+//   paths.setSelected(node | null)    a ring on the selected node (paths/path_editor.js)
+//   paths.setGhost(segments | null)   thin lines [[from, to], ...] in world axes: a node being drawn
 //   paths.dispose()
 //
 // What is drawn, for the NPC spawns within render.paths_radius of the camera:
@@ -24,6 +31,8 @@ import {
 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
 
+const NODE_PICK_PX = 9;         // how near the pointer a node must be to be picked
+
 const LIFT = 0.15;              // yards above the points and the ground, against z-fighting
 const CIRCLE_SEGMENTS = 48;
 const REBUILD_MS = 200;         // how often the shown NPCs are checked
@@ -32,8 +41,12 @@ const LABEL_HEIGHT = 0.032;     // sprite height as a share of the view (size do
 const GOLDEN = 0.6180339887;
 
 export class PathView {
-  constructor({ scene, settings, store, spawns, terrain }) {
-    Object.assign(this, { scene, settings, store, spawns, terrain });
+  constructor({ scene, settings, store, spawns, terrain, pathsOf = (document) => document.paths, version = () => 0 }) {
+    Object.assign(this, { scene, settings, store, spawns, terrain, pathsOf, version });
+    this.builtVersion = version();
+    this.selected = null;
+    this.marker = null;
+    this.ghost = null;
     this.tiles = new Map();   // tile key -> {npcs, object, signature}, built from the store's documents
     this.group = new Group();
     this.group.name = 'npc paths';
@@ -53,6 +66,10 @@ export class PathView {
       points: new PointsMaterial({ vertexColors: true, size: 7, sizeAttenuation: false }),
       dimPoints: new PointsMaterial({ vertexColors: true, size: 5, sizeAttenuation: false, transparent: true,
         opacity: DIM_OPACITY, depthWrite: false }),
+      selected: new PointsMaterial({ color: 0xffffff, size: 13, sizeAttenuation: false, transparent: true,
+        opacity: 0.9, depthTest: false, depthWrite: false }),
+      ghost: new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false,
+        depthWrite: false }),
     };
     this.onKey = (event) => {
       const tag = event.target && event.target.tagName;
@@ -67,6 +84,7 @@ export class PathView {
 
   update(eye) {
     if (!this.shown) return;
+    if (this.version() !== this.builtVersion) this.forget();
     const radius = this.settings.value('render.paths_radius');
     this.store.request(eye, radius);
     for (const [key, stored] of this.store.tiles) {
@@ -85,6 +103,7 @@ export class PathView {
         tile.signature = signature;
         this.rebuild(tile, shown);
       }
+      tile.shown = shown;
       for (const npc of shown) {
         for (const label of npc.labels) {
           label.hidden = label.dim && !script;
@@ -99,17 +118,89 @@ export class PathView {
     for (const [key, sprite] of this.labels) sprite.visible = wantedLabels.has(key);
   }
 
+  // Everything built goes (the draft changed): built again from the documents on this frame.
+  forget() {
+    this.builtVersion = this.version();
+    for (const tile of this.tiles.values()) {
+      if (tile.object === null) continue;
+      this.group.remove(tile.object);
+      tile.object.traverse((object) => { if (object.geometry) object.geometry.dispose(); });
+    }
+    this.tiles.clear();
+    for (const sprite of this.labels.values()) {
+      this.group.remove(sprite);
+      sprite.material.dispose();
+    }
+    this.labels.clear();
+    this.lastCheck = 0;
+  }
+
+  nodeAt(clientX, clientY, camera, canvas) {
+    if (!this.shown) return null;
+    const rect = canvas.getBoundingClientRect();
+    const v = new Vector3();
+    let best = null;
+    for (const tile of this.tiles.values()) {
+      for (const npc of tile.shown || []) {
+        for (const node of npc.nodes) {
+          v.copy(node.three).project(camera);
+          if (v.z > 1 || v.z < -1) continue;   // behind the camera or beyond the far plane
+          const sx = rect.left + ((v.x + 1) / 2) * rect.width;
+          const sy = rect.top + ((1 - v.y) / 2) * rect.height;
+          const d = Math.hypot(sx - clientX, sy - clientY);
+          if (d <= NODE_PICK_PX && (best === null || d < best.d)) best = { d, node };
+        }
+      }
+    }
+    return best === null ? null : best.node;
+  }
+
+  setSelected(node) {
+    this.selected = node;
+    if (this.marker !== null) {
+      this.group.remove(this.marker);
+      this.marker.geometry.dispose();
+      this.marker = null;
+    }
+    if (node === null) return;
+    const geometry = new BufferGeometry();
+    const p = toThree(node.world, LIFT);
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array([p.x, p.y, p.z]), 3));
+    this.marker = new Points(geometry, this.materials.selected);
+    this.marker.frustumCulled = false;
+    this.marker.renderOrder = 9995;
+    this.group.add(this.marker);
+  }
+
+  setGhost(segments) {
+    if (this.ghost !== null) {
+      this.scene.remove(this.ghost);
+      this.ghost.geometry.dispose();
+      this.ghost = null;
+    }
+    if (segments === null || segments.length === 0) return;
+    const list = segments.flatMap(([a, b]) => [toThree(a, LIFT), toThree(b, LIFT)]);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(new Float32Array(list.flatMap((p) => [p.x, p.y, p.z])), 3));
+    this.ghost = new LineSegments(geometry, this.materials.ghost);
+    this.ghost.frustumCulled = false;
+    this.ghost.renderOrder = 9994;
+    this.ghost.matrixAutoUpdate = false;
+    this.ghost.updateMatrixWorld(true);
+    this.scene.add(this.ghost);   // shown while drawing, with the path view on or off
+  }
+
   // One entry per NPC with something to draw, in three.js axes.
   add(key, document) {
     const npcs = new Map();
     const npcOf = (id, position, ignored) => {
       if (!npcs.has(id)) {
         npcs.set(id, { id, position: toThree(position), world: position, ignored, color: colorOf(id), lines: [],
-          dimLines: [], links: [], formation: [], points: [], dimPoints: [], labels: [], circle: null });
+          dimLines: [], links: [], formation: [], points: [], dimPoints: [], labels: [], circle: null, nodes: [] });
       }
       return npcs.get(id);
     };
-    for (const path of document.paths) {
+    for (const path of this.pathsOf(document)) {
       const npc = npcOf(path.spawn, path.position, path.ignored);
       addPath(npc, path);
     }
@@ -255,13 +346,16 @@ export class PathView {
 function addPath(npc, path) {
   const dim = path.script_only;
   const points = path.points.map(([, x, y, z]) => toThree([x, y, z], LIFT));
+  path.points.forEach(([point, x, y, z], index) => npc.nodes.push({ spawn: path.spawn, owner: path.owner ?? null,
+    key: path.key ?? null, point, index, world: [x, y, z], three: points[index], path }));
   const lines = dim ? npc.dimLines : npc.lines;
   for (let i = 0; i + 1 < points.length; i += 1) lines.push(points[i], points[i + 1]);
   if (!dim && points.length > 2) lines.push(points[points.length - 1], points[0]);   // round and round
   (dim ? npc.dimPoints : npc.points).push(...points);
   // One label per spot: a path that goes out and back passes its points twice ("5 / 15").
   const spots = new Map();
-  path.points.forEach(([number, x, y, z, , wait], index) => {
+  path.points.forEach(([, x, y, z, , wait], index) => {
+    const number = index + 1;   // its place in the order (a node added on the page has no stored number yet)
     const spot = `${Math.round(x * 2)},${Math.round(y * 2)},${Math.round(z * 2)}`;
     if (!spots.has(spot)) spots.set(spot, { parts: [], position: points[index], world: [x, y, z], first: number });
     spots.get(spot).parts.push(wait > 0 ? `${number} · ${formatWait(wait)}` : `${number}`);

@@ -19,7 +19,7 @@ const NUMBERS_PX_PER_YARD = 0.8;   // node numbers once the map is this close (t
 const NUMBER_FONT = '11px system-ui, sans-serif';
 
 export function registerMovementLayers(layers) {
-  const version = (context) => context.world.movementStore.version;
+  const version = (context) => `${context.world.movementStore.version}|${context.world.pathsVersion()}`;
   layers.register({ id: 'movement.paths', group: 'Movement', label: 'Waypoint paths', initial: false, version,
     draw: (frame) => draw(frame, drawPaths) });
   layers.register({ id: 'movement.nodes', group: 'Movement', label: 'Nodes', initial: true,
@@ -49,7 +49,10 @@ function documents(frame) {
   const found = [];
   for (const { row, col } of frame.tilesInView()) {
     const tile = store.tiles.get(`${row}_${col}`);
-    if (tile !== undefined && tile.state === 'loaded') found.push(tile.document);
+    // the paths as the draft has them (paths/path_draft.js, through the WorldView)
+    if (tile !== undefined && tile.state === 'loaded') {
+      found.push({ ...tile.document, paths: frame.world.pathsOf(tile.document) });
+    }
   }
   return found;
 }
@@ -135,9 +138,15 @@ function drawPaths(frame, document, ignored, context) {
     }
     // Nodes: one per spot; a spot passed twice (out and back) is numbered "5 / 15", as in 3D.
     const spots = new Map();
-    path.points.forEach(([number, x, y, z, , wait], index) => {
+    path.points.forEach(([point, x, y, z, , wait], index) => {
+      const number = index + 1;   // its place in the order (a node added on the page has no stored number yet)
       const key = `${Math.round(x * 2)},${Math.round(y * 2)},${Math.round(z * 2)}`;
-      if (!spots.has(key)) spots.set(key, { parts: [], numbers: [], waits: [], at: screen[index], world: { x, y, z } });
+      if (!spots.has(key)) {
+        spots.set(key, { parts: [], numbers: [], waits: [], at: screen[index], world: { x, y, z },
+          // the first node here, for editing on the full-screen map (minimap/map_editing.js)
+          edit: { spawn: path.spawn, owner: path.owner ?? null, key: path.key ?? null, point, index, world: [x, y, z],
+            path } });
+      }
       const spot = spots.get(key);
       spot.parts.push(wait > 0 ? `${number} · ${formatWait(wait)}` : `${number}`);
       spot.numbers.push(number);

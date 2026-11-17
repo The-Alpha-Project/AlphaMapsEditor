@@ -11,6 +11,7 @@ from app.spawns.creatures.addons import CreatureAddons
 from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
+from app.spawns.creatures.paths import CreaturePaths, CreatureTemplatePaths
 from app.spawns.creatures.quest_links import CreatureQuestLinks
 from app.spawns.creatures.templates import CreatureTemplates
 from app.spawns.gameobjects.owner import GameObjectSpawns
@@ -30,3 +31,5 @@ class SpawnServices:
     creature_templates: CreatureTemplates
     creature_addons: CreatureAddons
     creature_quests: CreatureQuestLinks
+    creature_paths: CreaturePaths
+    creature_template_paths: CreatureTemplatePaths

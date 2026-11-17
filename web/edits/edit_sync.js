@@ -12,6 +12,9 @@
 //       seen: the newest batch id heard before (the baseline sent on connect), or null
 //       entryCounts: Map entry -> spawn count; confirm(text) -> boolean (window.confirm): a save with template or
 //       quest list changes asks first, naming each entry and how many spawns it affects
+//   sync.paths, sync.carry      the PathDraft and the Carry (set by main.js): a saved path stays shown (hold) until
+//                               the movement tiles are fetched again, and a carried node's field follows its
+//                               node's new number (Carry.renumber)
 //   sync.save() -> {saved} | {conflicts} | {cancelled: true}
 //   sync.save()                 Ctrl+S and the Save button
 //   sync.onEditsVersion(id)     events.on('edits', ...)
@@ -35,8 +38,11 @@ export class EditSync {
   async save() {
     const question = this.templateQuestion();
     if (question !== null && !this.confirm(question)) return { cancelled: true };
+    const sentPaths = this.changes.pending().filter((field) => PATH_OWNERS.has(field.owner) && field.field === 'points');
     const result = await this.changes.save();
     if (result.saved !== undefined) {
+      if (this.carry) this.carry.renumber(sentPaths);
+      if (this.paths) this.paths.hold(result.saved.rows);
       // New spawns: shown under their real ids at once, and an open panel follows (the reload brings the rest).
       for (const [temp, columns] of Object.entries(result.saved.rows.gameobject || {})) {
         const row = columns[ROW];
@@ -127,6 +133,15 @@ export class EditSync {
     for (const entry of entries) this.draft.releaseEntry(entry);
     this.inspector.reload([...keys], entries);
     if (affected.creature) await this.reloadCreatures(affected.creature);
+    if (affected.creature_path) await this.reloadPaths(affected.creature_path);
+  }
+
+  // Waypoint paths a batch touched: the loaded movement tiles fetched again, then the held saved paths go.
+  async reloadPaths(touched) {
+    await this.view.movementStore.refresh();
+    if (!this.paths) return;
+    for (const key of touched.keys || []) this.paths.release('creature_movement', key);
+    for (const entry of touched.entries || []) this.paths.release('creature_movement_template', entry);
   }
 
   // NPCs a batch touched (NPC step B): the loaded tiles of its spawns, of the loaded spawns of its entries, and
@@ -169,7 +184,9 @@ export class EditSync {
 const ROW = '__exists';
 // Owners of rows shared by many spawns, and what to call them in the save's confirmation.
 const SHARED = { gameobject_template: 'Template', gameobject_quests: 'Quests of entry',
-  creature_template: 'NPC template', creature_quests: 'Quests of NPC entry', creature_equipment: 'Equipment set' };
+  creature_template: 'NPC template', creature_quests: 'Quests of NPC entry', creature_equipment: 'Equipment set',
+  creature_movement_template: 'Shared path of NPC entry' };
+const PATH_OWNERS = new Set(['creature_movement', 'creature_movement_template']);
 
 export function foldRows(pending) {
   const rows = new Map();   // 'owner|key' -> {exists, columns}

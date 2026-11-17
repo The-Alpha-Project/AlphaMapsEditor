@@ -92,6 +92,11 @@ export class WorldView {
     this.minimapLayers = new MinimapLayers({ world: this });
     this.spawnDraft = null;   // (id, spawn) -> the game object spawn as the draft has it (edits/draft_view.js)
     this.creatureDraft = null;   // (id, spawn) -> the NPC spawn as the draft has it (edits/draft_view.js)
+    // NPC paths and movement as the draft has them (paths/path_draft.js, edits/npc_draft.js; set by main.js),
+    // for the path view, the minimap and the walkers of every map
+    this.pathsOf = (document) => document.paths;
+    this.pathsVersion = () => 0;
+    this.spawnEditsOf = () => ({});
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
     // frame with Stormwind and its doodads in the scene. Everything placed computes its world
@@ -193,8 +198,10 @@ export class WorldView {
     this.movementStore = new MovementStore({ loader, map });
     const pathsShown = this.paths !== undefined && this.paths.shown;
     this.paths = new PathView({ scene: this.scene, settings: this.settings, store: this.movementStore,
-      spawns: this.spawns, terrain: this.streamer });
+      spawns: this.spawns, terrain: this.streamer, pathsOf: (document) => this.pathsOf(document),
+      version: () => this.pathsVersion() });
     this.walkers = new NpcWalkers({ settings: this.settings, store: this.movementStore, spawns: this.spawns,
+      pathsOf: (document) => this.pathsOf(document), draftOf: (id) => this.spawnEditsOf(id),
       floorAt: (position, reach) => this.portalView.floorAt(position, this.wmos.instances.values(), this.streamer,
         reach),
       liquidOver: (position, reach) => this.cameraLiquid.surfaceOver(position, this.streamer, this.wmos, reach),

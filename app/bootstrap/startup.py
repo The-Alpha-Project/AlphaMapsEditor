@@ -37,6 +37,7 @@ from app.spawns.creatures.addons import CreatureAddons
 from app.spawns.creatures.equipment import CreatureEquipment
 from app.spawns.creatures.movement import CreatureMovement
 from app.spawns.creatures.owner import CreatureSpawns
+from app.spawns.creatures.paths import CreaturePaths, CreatureTemplatePaths
 from app.spawns.creatures.quest_links import CreatureQuestLinks
 from app.spawns.creatures.templates import CreatureTemplates
 from app.spawns.gameobjects.owner import EDIT_OWNER, GameObjectSpawns
@@ -96,6 +97,8 @@ def bootstrap(config: AppConfig) -> Services:
         creature_templates=CreatureTemplates(alpha_pool, settings),
         creature_addons=CreatureAddons(alpha_pool, settings),
         creature_quests=CreatureQuestLinks(alpha_pool, settings),
+        creature_paths=CreaturePaths(settings),
+        creature_template_paths=CreatureTemplatePaths(alpha_pool, settings),
     )
     locations = LocationOwner(alpha_pool, settings)
     areas = AreaOwner(alpha_pool, settings, config.cache_dir)
@@ -113,6 +116,9 @@ def bootstrap(config: AppConfig) -> Services:
         spawns.creature_addons.EDIT_OWNER: spawns.creature_addons,
         spawns.equipment.EDIT_OWNER: spawns.equipment,
         spawns.creature_quests.EDIT_OWNER: spawns.creature_quests,
+        # waypoint paths (step 4, path nodes): a spawn's own, an entry's shared one
+        spawns.creature_paths.EDIT_OWNER: spawns.creature_paths,
+        spawns.creature_template_paths.EDIT_OWNER: spawns.creature_template_paths,
     }
     edits = EditService(edits_pool, config.database.settings_database, owners, hub)
 

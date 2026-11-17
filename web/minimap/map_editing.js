@@ -1,0 +1,238 @@
+// Editing on the full-screen map (M), the same edits as in 3D through the same owners (one way in): path nodes
+// (paths/path_editor.js), the carried stack (edits/carry.js) and spawn moves (the change set's position columns,
+// edits/placement.js MOVED).
+//
+//   registerMapEditing(layers, { view, changes, carry, editor, report })
+//
+// On the full-screen map only (the small minimap keeps its click-to-go):
+//   drag        a path node, or an NPC's or game object's dot, moves it where it is let go (one undo step)
+//   click       on a node: selects it (as a click in 3D with the path view on); elsewhere as before (go there)
+//   Ctrl+click  picks the node, NPC or game object under the pointer up (onto the carried stack)
+//   Ctrl+right-click   puts the top of the stack down at the pointer
+//   N           a new node follows the pointer after the selected node (or starts the focused NPC's path); a click
+//               drops it, Shift+click drops it and goes on, Esc cancels (as in 3D)
+// The height of a place on the map: the floor (the terrain, or a WMO floor) nearest a reference height: for a node
+// the previous node's height in its path (its own for the first), for a spawn its own; so a node in a cave or a
+// building does not jump to the surface. Where nothing is loaded there (the terrain and buildings stream around
+// the camera) the reference height stays. The editing overlay (a live layer, not in the Show menu) rings the
+// selected node and draws the node being drawn and a dragged item.
+
+import { Raycaster, Vector3 } from 'three';
+import { error } from '../commands/commands.js';
+import { MOVED } from '../edits/placement.js';
+import { worldToThree } from '../renderer/coordinates.js';
+
+const DRAG_PX = 4;
+const PROBE = 3000;           // yards above a place the floor search starts
+const RING = '#ffffff';
+
+export function registerMapEditing(layers, { view, changes, carry, editor, report }) {
+  const state = { drag: null, pointer: null, press: null };
+  const full = () => layers.view !== null && layers.view.full;
+
+  // What lies under the pointer that can be edited: a node ({node}) or a spawn ({kind, id, point}).
+  const editable = (event) => {
+    for (const { value } of layers.hitsAt(event)) {
+      if (value && value.edit && value.edit.owner !== undefined) return { node: value.edit };
+      if (value && (value.kind === 'creature' || value.kind === 'gameobject') && value.id !== undefined) {
+        return { kind: value.kind === 'creature' ? 'c' : 'g', id: value.id, point: value };
+      }
+    }
+    return null;
+  };
+
+  const placeAt = (event, reference) => {
+    const { x, y } = layers.worldAt(event);
+    return [x, y, floorNear(view, x, y, reference)];
+  };
+
+  // The node before `node` in its path (its height is the reference), else the node itself.
+  const previousHeight = (node) => {
+    const path = editor.paths.pathOf(node.spawn);
+    const points = path === null ? [] : path.points;
+    const index = points.findIndex((item) => item[0] === node.point);
+    const before = index > 0 ? points[index - 1] : points[index];
+    return before === undefined ? node.world[2] : before[3];
+  };
+
+  const spawnHeight = (kind, id, fallback) => {
+    const { owner, columns } = MOVED[kind];
+    const draft = changes.valueOf(owner, id, columns[2]);
+    return draft === undefined ? fallback : draft.value;
+  };
+
+  const onDown = (event) => {
+    if (!full() || event.button !== 0 || layers.ownControl(event.target)) return;
+    if (editor.drawing !== null || event.ctrlKey) {   // a click to drop or to pick up: not the map's drag
+      state.press = { x: event.clientX, y: event.clientY };
+      event.stopPropagation();
+      return;
+    }
+    const hit = editable(event);
+    if (hit === null) return;
+    state.drag = { hit, x: event.clientX, y: event.clientY, moved: false };
+    event.stopPropagation();   // not the map's own drag
+  };
+
+  const onMove = (event) => {
+    if (!full()) return;
+    state.pointer = { x: event.clientX, y: event.clientY, event };
+    if (state.drag !== null && Math.hypot(event.clientX - state.drag.x, event.clientY - state.drag.y) > DRAG_PX) {
+      state.drag.moved = true;
+    }
+    if (editor.drawing !== null) {
+      const reference = editor.selected !== null ? editor.selected.world[2] : view.camera.world.z;
+      editor.mapGhost = placeAt(event, reference);
+    }
+  };
+
+  const onUp = (event) => {
+    if (!full() || event.button !== 0) return;
+    const drag = state.drag;
+    state.drag = null;
+    const press = state.press;
+    state.press = null;
+    if (drag !== null) {
+      event.stopPropagation();
+      if (drag.moved) {
+        report(moveTo(drag.hit, event));
+      } else if (drag.hit.node) {
+        editor.select(drag.hit.node);
+      } else if (layers.option('behaviour.click') === true) {
+        layers.go(layers.local(event));   // a plain click on a dot: as before
+      }
+      return;
+    }
+    if (press === null || Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_PX) return;
+    event.stopPropagation();
+    if (editor.drawing !== null) {
+      const reference = editor.selected !== null ? editor.selected.world[2] : view.camera.world.z;
+      report(editor.drop(placeAt(event, reference), event.shiftKey));
+      editor.mapGhost = null;
+      return;
+    }
+    if (event.ctrlKey) {
+      const hit = editable(event);
+      if (hit === null) report([error('Nothing to pick up under the pointer.')]);
+      else report(hit.node ? carry.takeNode(hit.node) : carry.takeSpawn(hit.kind, hit.id));
+    }
+  };
+
+  const moveTo = (hit, event) => {
+    if (hit.node) return editor.moveNode(hit.node, placeAt(event, previousHeight(hit.node)));
+    if (changes.locked !== null) return [error(`${changes.locked}.`)];
+    const { owner, columns } = MOVED[hit.kind];
+    const point = placeAt(event, spawnHeight(hit.kind, hit.id, hit.point.z));
+    const base = [hit.point.x, hit.point.y, hit.point.z];
+    changes.edit(columns.map((field, i) => {
+      const before = changes.valueOf(owner, hit.id, field);
+      return { owner, key: hit.id, field, from: before === undefined ? base[i] : before.value, to: Number(point[i].toFixed(4)) };
+    }), `move ${hit.kind === 'c' ? 'NPC' : 'game object'} ${hit.id}`);
+    return [];
+  };
+
+  const onContext = (event) => {
+    if (!full() || !event.ctrlKey) return;
+    event.preventDefault();
+    event.stopPropagation();   // not a teleport
+    const top = carry.stack().at(-1);
+    let reference = view.camera.world.z;
+    if (top !== undefined && top.kind === 'n') {
+      const node = { spawn: top.id, point: top.point, world: [0, 0, view.camera.world.z] };
+      const all = editor.paths.allNodes(top.owner, top.key);
+      const index = all.findIndex((item) => item[0] === top.point);
+      if (index >= 0) node.world = all[index].slice(1, 4);
+      reference = index > 0 ? all[index - 1][3] : node.world[2];
+    } else if (top !== undefined) {
+      const store = top.kind === 'g' ? view.spawnStore.gameobjects : view.spawnStore.creatures;
+      const spawn = store.get(top.id);
+      reference = spawnHeight(top.kind, top.id, spawn === undefined ? reference : spawn.position[2]);
+    }
+    report(carry.putDownAtPoint(placeAt(event, reference)));
+  };
+
+  const onKey = (event) => {
+    const tag = event.target && event.target.tagName;
+    if (!full() || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.ctrlKey || event.altKey
+      || event.metaKey || event.key.toLowerCase() !== 'n') return;
+    report(editor.startNew());
+    if (state.pointer !== null && editor.drawing !== null) onMove(state.pointer.event);
+  };
+  window.addEventListener('keydown', onKey);
+
+  layers.register({ id: 'edit.overlay', group: 'Work', label: 'Editing', menu: false, live: true, order: 100,
+    attach: (mapView) => {
+      const container = mapView.container;
+      container.addEventListener('pointerdown', onDown, true);
+      // Leaflet pans the map from mousedown (which follows pointerdown): not while an edit has the press
+      container.addEventListener('mousedown', (event) => {
+        if (state.drag !== null || state.press !== null) event.stopPropagation();
+      }, true);
+      container.addEventListener('pointermove', onMove, true);
+      container.addEventListener('pointerup', onUp, true);
+      container.addEventListener('contextmenu', onContext, true);
+    },
+    draw: (frame) => drawOverlay(frame, editor, state, layers) });
+}
+
+function drawOverlay(frame, editor, state, layers) {
+  if (!frame.full) return;
+  const context = frame.context;
+  const selected = editor.selected;
+  if (selected !== null) {
+    const [sx, sy] = frame.toScreen(selected.world[0], selected.world[1]);
+    context.strokeStyle = RING;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(sx, sy, 8, 0, Math.PI * 2);
+    context.stroke();
+  }
+  if (editor.drawing !== null && editor.mapGhost) {
+    const { before, after } = editor.neighbours();
+    const at = frame.toScreen(editor.mapGhost[0], editor.mapGhost[1]);
+    context.strokeStyle = RING;
+    context.lineWidth = 1.5;
+    context.setLineDash([4, 3]);
+    context.beginPath();
+    if (before !== null) { context.moveTo(...frame.toScreen(before[0], before[1])); context.lineTo(...at); }
+    if (after !== null) { context.moveTo(...at); context.lineTo(...frame.toScreen(after[0], after[1])); }
+    context.stroke();
+    context.setLineDash([]);
+    context.fillStyle = RING;
+    context.beginPath();
+    context.arc(at[0], at[1], 4, 0, Math.PI * 2);
+    context.fill();
+  }
+  if (state.drag !== null && state.drag.moved && state.pointer !== null) {
+    const { x, y } = layers.worldAt(state.pointer.event);
+    const [sx, sy] = frame.toScreen(x, y);
+    context.strokeStyle = RING;
+    context.lineWidth = 2;
+    context.setLineDash([3, 3]);
+    context.beginPath();
+    context.arc(sx, sy, 7, 0, Math.PI * 2);
+    context.stroke();
+    context.setLineDash([]);
+  }
+}
+
+// The floor at (x, y) nearest `reference` (world z): the terrain's surface and every WMO surface straight below
+// a high point there, from what is loaded; none: the reference.
+export function floorNear(view, x, y, reference) {
+  const heights = [];
+  const raycaster = new Raycaster(worldToThree(x, y, PROBE, new Vector3()), new Vector3(0, -1, 0), 0, PROBE * 2);
+  const ground = view.streamer.groundBelow(raycaster);
+  if (ground !== undefined) heights.push(ground.point.y);
+  for (const instance of view.wmos.instances.values()) {
+    if (instance.group === null || !instance.group.visible || !instance.parts) continue;
+    for (const part of instance.parts) {
+      if (!raycaster.ray.intersectsSphere(part.sphere)) continue;
+      for (const mesh of part.object.children) {
+        if (!mesh.isMesh || mesh.userData.liquidKind !== undefined) continue;
+        for (const hit of raycaster.intersectObject(mesh, false)) heights.push(hit.point.y);
+      }
+    }
+  }
+  if (heights.length === 0) return reference;
+  return heights.reduce((best, h) => (Math.abs(h - reference) < Math.abs(best - reference) ? h : best));
+}

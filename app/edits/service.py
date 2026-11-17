@@ -52,7 +52,8 @@ __all__ = ["Change", "Conflict", "EditError", "EditService", "Saved", "save_or_c
 
 # A column's value: a number, a text, a list of ids (a quest list) or NULL; a row's existence
 # (ROW_FIELD): true, false or the row itself.
-type EditValue = int | float | str | list[int] | bool | dict[str, Any] | None
+# A waypoint path (app/spawns/creatures/paths.py): a list of nodes, each a list.
+type EditValue = int | float | str | list[int] | list[list[Any]] | bool | dict[str, Any] | None
 
 
 class EditOwner(Protocol):

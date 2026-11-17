@@ -8,6 +8,7 @@
 //   layers.redraw()                                  after something a layer draws changed outside a version()
 //   layers.hides = (point) -> boolean                a spawn point left out of every layer (a carried spawn,
 //                                                    edits/carry.js); redraw() after it changed
+//   layers.placed = (point) -> point                 a spawn point where the draft has it (a moved spawn)
 //   layers.attach(view), layers.detach(view)         a MinimapView (one per map), by the view itself
 //   layers.tick(view), layers.modeChanged(view)      every frame / small <-> full, by the view
 //
@@ -15,6 +16,7 @@
 //   group     the menu heading: 'Spawns', 'Work', 'Movement', 'Orientation' or 'Map behaviour'
 //   initial   on or off before the viewer chose; choices: { kind: 'choice', options: [[value, label]] }
 //   under     the id of the layer this one refines: indented under it in the menu
+//   menu      false: not in the menu, always drawn (the editing overlay, minimap/map_editing.js)
 //   order     drawing order, lower first (default 0): a backdrop such as the building maps is negative
 //   attach(view, layers)   called for each map's view (its data can be fetched there)
 //   draw      draws into frame.context (see Frame); a layer only for its choice (an option for another layer, or
@@ -65,6 +67,7 @@ export class MinimapLayers {
     this.failedLayers = new Set();
     this.layerMs = new Map();      // layer id -> ms of its last draw (the bench reads it)
     this.hides = () => false;
+    this.placed = (point) => point;
     this.mapMenu = new MapMenu(this);
     this.questList = new QuestList(this);
     this.registerBehaviour();
@@ -199,7 +202,7 @@ export class MinimapLayers {
   }
 
   shows(layer) {
-    return layer.draw !== undefined && this.option(layer.id) === true;
+    return layer.draw !== undefined && (layer.menu === false || this.option(layer.id) === true);
   }
 
   // --- Drawing -----------------------------------------------------------------------------
@@ -290,6 +293,18 @@ export class MinimapLayers {
       const { row, col } = tileOf(world.x, world.y);
       this.coordinates.textContent = `x ${world.x.toFixed(1)}   y ${world.y.toFixed(1)}   tile ${row}_${col}`;
     }
+  }
+
+  // A pointer event's place on the map in world axes ({x, y}), and the hover points under it (near()).
+  worldAt(event) {
+    const at = this.local(event);
+    return new Frame(this, this.view, null, this.view.container.clientWidth, this.view.container.clientHeight)
+      .toWorld(at.x, at.y);
+  }
+
+  hitsAt(event) {
+    this.pointer = this.local(event);
+    return this.near();
   }
 
   // The points under the pointer, nearest first: [{distance, item: {color, name, detail, go}}]; a point hoverable
@@ -470,7 +485,7 @@ export class MinimapLayers {
     const parts = [];
     for (const group of GROUPS) {
       // In registration order, each refining option ("under") right after the layer it refines.
-      const all = this.layers.filter((layer) => layer.group === group);
+      const all = this.layers.filter((layer) => layer.group === group && layer.menu !== false);
       const members = [];
       for (const layer of all.filter((one) => !one.under || !all.some((other) => other.id === one.under))) {
         members.push(layer, ...all.filter((one) => one.under === layer.id));
@@ -729,7 +744,10 @@ export function pointsInView(frame, buckets) {
   for (const { row, col } of frame.tilesInView()) {
     const bucket = buckets.get(row * 64 + col);
     if (bucket === undefined) continue;
-    for (const point of bucket) if (frame.inView(point.x, point.y) && !frame.owner.hides(point)) found.push(point);
+    for (const stored of bucket) {
+      const point = frame.owner.placed(stored);
+      if (frame.inView(point.x, point.y) && !frame.owner.hides(point)) found.push(point);
+    }
   }
   return found;
 }

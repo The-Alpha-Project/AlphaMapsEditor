@@ -3,8 +3,9 @@
 //
 //   const walkers = new NpcWalkers({ settings, store, spawns, floorAt, liquidOver, buildings })
 //   walkers.update(clock, eye)     once per frame after the play clock, before the models are animated
-//   walkers.draftOf = (spawnId) -> {column: value}   the NPC's spawn columns as the draft edits them (edits/
-//                                  npc_draft.js spawnEdits; '~carried': not shown); set by main.js
+//   draftOf(spawnId) -> {column: value}   the NPC's spawn columns as the draft edits them (edits/npc_draft.js
+//                                  spawnEdits; '~carried': not shown); pathsOf(document) -> the document's paths as
+//                                  the draft has them (paths/path_draft.js); both given by renderer/world_view.js
 //   walkers.rebuild()              play started: the routes built again from the loaded tiles and the draft, so an
 //                                  unsaved move, movement type or wander distance is what plays (renderer/
 //                                  world_view.js); a carried NPC does not walk
@@ -56,8 +57,9 @@ const LINK_HEIGHT = 1.5;        // yards above the route's height the floor look
 const SWIM_DEPTH = 0.75;        // x the collision box height: deeper liquid makes a unit swim (Unit_C.cpp)
 
 export class NpcWalkers {
-  constructor({ settings, store, spawns, floorAt, liquidOver, buildings }) {
-    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings });
+  constructor({ settings, store, spawns, floorAt, liquidOver, buildings, pathsOf = (document) => document.paths,
+    draftOf = () => ({}) }) {
+    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings, pathsOf, draftOf });
     this.walkers = new Map();     // instance key 'c<spawn id>' -> {route, motion, speed}
     this.followers = new Map();   // member key -> its formation link, until its leader's route is known
     this.seenVersion = -1;
@@ -68,7 +70,6 @@ export class NpcWalkers {
     this.quaternion = new Quaternion();
     this.scale = new Vector3();
     this.stats = { walkers: 0, placed: 0, floorLookups: 0, ms: 0 };
-    this.draftOf = () => ({});
   }
 
   rebuild() {
@@ -199,7 +200,7 @@ export class NpcWalkers {
     for (const [key, tile] of this.store.tiles) {
       if (tile.state !== 'loaded' || this.addedTiles.has(key)) continue;
       this.addedTiles.add(key);
-      for (const path of tile.document.paths) {
+      for (const path of this.pathsOf(tile.document)) {
         if (path.script_only || path.points.length === 0) continue;
         if (!this.edited(path.spawn, 2).walks) continue;
         const speed = path.always_run ? RUN_SPEED : WALK_SPEED;

@@ -18,6 +18,10 @@ import { showSaved, wireEditControls } from './edits/edit_controls.js';
 import { EditSync } from './edits/edit_sync.js';
 import { AddPanel } from './edits/add_panel.js';
 import { Carry, registerCarryCommands } from './edits/carry.js';
+import { PathDraft } from './paths/path_draft.js';
+import { PathEditor } from './paths/path_editor.js';
+import { floorNear, registerMapEditing } from './minimap/map_editing.js';
+import { MOVED } from './edits/placement.js';
 import { Placement } from './edits/placement.js';
 import { Dialogs } from './panels/dialog.js';
 import { EventStream } from './events/event_stream.js';
@@ -109,8 +113,14 @@ async function startWorld(settings, { changes, toolbar }) {
     toolbar.addButton({ id: 'add', label: 'Add', title: 'Add a game object: search its template, then place it',
       run: () => adder.open(), enabled: () => changes.locked === null });
     window.alphaMapsPlacement = placement;
-    // Carrying spawns (.pickup, .place): a stack in the draft, counted in the toolbar (edits/carry.js).
-    const carry = new Carry({ changes, view, inspector, placement, panels });
+    // NPC waypoint paths as the draft has them (paths/path_draft.js): the path view, the minimap and the walkers.
+    const pathDraft = new PathDraft({ changes, view });
+    view.pathsOf = (document) => pathDraft.paths(document);
+    view.pathsVersion = () => pathDraft.version;
+    window.alphaMapsPaths = pathDraft;
+    // Carrying spawns and path nodes (.pickup, .place, Ctrl+clicks): a stack in the draft, counted in the toolbar
+    // (edits/carry.js).
+    const carry = new Carry({ changes, view, inspector, placement, panels, paths: pathDraft, entryCounts });
     window.alphaMapsCarry = carry;
     const carried = toolbar.addStatus({ id: 'carried', text: () => (carry.count === 0 ? '' : `Carrying ${carry.count}`) });
     const showCarried = () => {
@@ -127,6 +137,24 @@ async function startWorld(settings, { changes, toolbar }) {
     editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version, entryCounts,
       onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
     window.alphaMapsEditSync = editing.sync;
+    editing.sync.paths = pathDraft;
+    editing.sync.carry = carry;
+    // Path nodes: select (click, path view on), N draws new ones (paths/path_editor.js); answered in the command output.
+    const pathEditor = new PathEditor({ changes, view, paths: pathDraft, placement, inspector, panels, entryCounts,
+      report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
+    window.alphaMapsPathEditor = pathEditor;
+    // The same edits on the full-screen map (minimap/map_editing.js); spawn dots where the draft has them.
+    registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor,
+      report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
+    view.minimapLayers.placed = (point) => {
+      const { owner, columns } = MOVED[point.kind === 'creature' ? 'c' : 'g'];
+      const moved = columns.map((column) => changes.valueOf(owner, point.id, column));
+      if (moved.every((value) => value === undefined)) return point;
+      const [x, y, z] = moved.map((value, i) => (value === undefined ? [point.x, point.y, point.z][i] : value.value));
+      return { ...point, x, y, z };
+    };
+    changes.onChange(() => view.minimapLayers.redraw());
+    window.alphaMapsFloorNear = (x, y, z) => floorNear(view, x, y, z);
     // NPC equipment sets in the draft show on the NPCs whose panels carry them (edits/npc_draft.js)
     draft.creatures.equipmentUsers = (entry) => [...inspector.open.values()]
       .filter((item) => item.kind === 'c' && item.detail !== null && item.detail.equipment_entry === entry)
@@ -134,7 +162,7 @@ async function startWorld(settings, { changes, toolbar }) {
     draft.apply();
     // Editing requires play to be off (edits/change_set.js lock): what plays is the draft (movement/npc_walkers.js
     // draftOf), and stopping play puts everything back to it (renderer/world_view.js resetMotion).
-    view.walkers.draftOf = (id) => draft.creatures.spawnEdits(id);
+    view.spawnEditsOf = (id) => draft.creatures.spawnEdits(id);
     view.onPlayChange((playing) => {
       if (!playing) { changes.unlock(); return; }
       placement.stop();
@@ -216,7 +244,9 @@ function keyHelp(settings) {
     '  WASD - move (hold the right mouse button to look)',
     '  Right-click (no drag) - inspect a game object (one panel each); Esc - close the focused panel',
     '  Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) / Ctrl+S - undo / redo / save',
-    '  Ctrl+left-click - pick up the spawn under the pointer; Ctrl+right-click - put the last one picked up down there',
+    '  Ctrl+left-click - pick up the spawn or path node under the pointer; Ctrl+right-click - put the last one picked up down there',
+    '  With the paths on (O): click a node to select it; N - a new node after it (click drops, Shift+click goes on, Esc cancels);',
+    '    N with an NPC panel focused and no node selected - add to its path, or start one (movement type waypoints)',
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map (right-click there: teleport) / hide minimap`,
     '  Enter, then a line without a dot - search the world (? shows the syntax; .find too)',

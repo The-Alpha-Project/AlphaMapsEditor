@@ -83,6 +83,7 @@ GET /api/gameobject-displays/<display id>
     a display as the tile document has it (a template's display in the draft)
 
 GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
+GET /api/creature-paths/template/<entry>   {entry, users}: the spawns walking an entry's shared path
     {"map", "row", "col",
      "paths":      [{spawn, position, orientation, source ("guid" | "entry" | "special"), script_only,
                      ignored, always_run, points: [[point, x, y, z, orientation, wait_ms]]}],
@@ -153,6 +154,13 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
 
     blueprint.add_url_rule(
         "/api/movement/<int:map_id>/<int:row>_<int:col>", view_func=movement, methods=["GET"]
+    )
+
+    def template_path_users(entry: int) -> tuple[Response, int]:
+        return jsonify({"entry": entry, "users": services.creature_template_paths.users(entry)}), 200
+
+    blueprint.add_url_rule(
+        "/api/creature-paths/template/<int:entry>", view_func=template_path_users, methods=["GET"]
     )
     return blueprint
 
@@ -383,7 +391,13 @@ def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> d
                 "source": path.source,
                 "script_only": path.script_only,
                 "ignored": path.ignored,
-                "points": [[p.point, *p.position, p.orientation, p.wait_ms] for p in path.points],
+                # [point, x, y, z, orientation, waittime, wander_distance, script_id]: a node as the path
+                # owners edit it (app/spawns/creatures/paths.py)
+                "points": [
+                    [p.point, *p.position, p.orientation, p.wait_ms, p.wander_distance, p.script_id]
+                    for p in path.points
+                ],
+                "entry": path.entry,
                 "orientation": path.orientation,
                 "always_run": path.always_run,
             }

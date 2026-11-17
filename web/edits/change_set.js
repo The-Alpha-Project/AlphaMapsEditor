@@ -246,6 +246,20 @@ export class ChangeSet {
     this.changed();
   }
 
+  // A page-only field renamed in place (no undo step; e.g. a carried node's '~carried:<point>' after a save
+  // numbered its path's nodes anew, edits/carry.js). The stacks are empty then.
+  renameLocal(owner, key, from, to) {
+    const id = fieldKey(owner, key, from);
+    const found = this.fields.get(id);
+    if (found === undefined || !isLocalField(from) || !isLocalField(to)) return;
+    this.fields.delete(id);
+    this.loaded.delete(id);
+    const next = fieldKey(owner, key, to);
+    this.fields.set(next, { ...found, field: to });
+    this.loaded.set(next, found.loaded);
+    this.changed();
+  }
+
   snapshot() {
     return { version: 1, fields: [...this.fields.values()].map((field) => ({ ...field })), loaded: [...this.loaded], undo: this.undoStack, redo: this.redoStack };
   }
@@ -284,10 +298,11 @@ function fieldKey(owner, key, field) {
   return `${owner}|${key}|${field}`;
 }
 
-// Numbers, texts and lists (a quest list) are the values; lists are the same when their items are.
+// Numbers, texts and lists (a quest list; a path: a list of nodes, each a list) are the values; lists are the
+// same when their items are, all the way down.
 function same(a, b) {
   if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => item === b[i]);
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => same(item, b[i]));
   }
   return a === b || (Number.isNaN(a) && Number.isNaN(b));
 }
