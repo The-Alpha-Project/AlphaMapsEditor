@@ -12,7 +12,9 @@
 //   paths.setGhost(segments | null)   thin lines [[from, to], ...] in world axes: a node being drawn
 //   paths.dispose()
 //
-// What is drawn, for the NPC spawns within render.paths_radius of the camera:
+// What is drawn, for the NPCs whose spawn point or any path node lies within render.paths_radius of the camera (a
+// long route that passes near is shown, wherever its NPC stands; the movement tiles are fetched PATH_REACH beyond
+// the radius, as a path is listed in its spawn's tile):
 //   waypoint paths   a line through the points in their order, closed when the NPC walks it round and round
 //                    (movement type 2), a dot per point, the point's number (and its wait, "4 · 30s") within
 //                    render.paths_label_radius; a dashed line from the spawn to the point it starts at (the
@@ -32,6 +34,7 @@ import {
 import { worldToThree } from '../renderer/coordinates.js';
 
 const NODE_PICK_PX = 9;         // how near the pointer a node must be to be picked
+const PATH_REACH = 1100;        // yards beyond render.paths_radius whose movement tiles are fetched (about two tiles)
 
 const LIFT = 0.15;              // yards above the points and the ground, against z-fighting
 const CIRCLE_SEGMENTS = 48;
@@ -86,7 +89,7 @@ export class PathView {
     if (!this.shown) return;
     if (this.version() !== this.builtVersion) this.forget();
     const radius = this.settings.value('render.paths_radius');
-    this.store.request(eye, radius);
+    this.store.request(eye, radius + PATH_REACH);
     for (const [key, stored] of this.store.tiles) {
       if (stored.state === 'loaded' && !this.tiles.has(key)) this.add(key, stored.document);
     }
@@ -216,7 +219,8 @@ export class PathView {
 
   npcShown(npc, eye, radius) {
     const [x, y, z] = npc.world;
-    if (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > radius) return false;
+    const near = ([px, py, pz]) => Math.hypot(px - eye.x, py - eye.y, pz - eye.z) <= radius;
+    if (!near([x, y, z]) && !npc.nodes.some((node) => near(node.world))) return false;
     if (npc.ignored && this.settings.value('spawns.show_ignored') !== true) return false;
     const instance = this.spawns.models.instances.get(`c${npc.id}`);
     return !(instance !== undefined && instance.drawn && instance.hidden);   // portal culling hides the creature
