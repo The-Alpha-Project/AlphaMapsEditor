@@ -5,7 +5,14 @@
 Files in sql/settings/ are named NNN_description.sql. NNN is the version.
 A file runs once: after it succeeds its version is stored in schema_version,
 and later runs only apply files with a higher version. That makes migrate()
-safe to call on every start.
+safe to call on every start (the app does, and its status monitor again every
+check).
+
+sql/settings/pending/ holds the migrations of a step not approved yet: only the
+test settings database gets them (`make test-db`, app/bootstrap/test_world.py
+passes pending_dir); the app never reads that folder. Approving the step moves
+them up into sql/settings/, and the real settings database takes them on its
+next check. A pending migration dropped before approval is simply deleted.
 
 This module never touches alpha-core's databases.
 """
@@ -95,15 +102,25 @@ def current_schema_version(server_pool: ConnectionPool, database: str) -> int:
 
 
 def migrate(
-    config: DatabaseConfig, server_pool: ConnectionPool, migrations_dir: Path, create_if_missing: bool
+    config: DatabaseConfig,
+    server_pool: ConnectionPool,
+    migrations_dir: Path,
+    create_if_missing: bool,
+    pending_dir: Path | None = None,
 ) -> MigrationResult:
-    """Bring the settings database up to the newest file in migrations_dir.
+    """Bring the settings database up to the newest file in migrations_dir (and pending_dir: the test
+    settings database only).
 
     Holds a MariaDB named lock while working, so two processes cannot run the
     same migration at once.
     """
     assert server_pool.max_size >= MIGRATION_CONNECTIONS, "migrate() needs a lock and a work connection"
     files = list_migration_files(migrations_dir)
+    if pending_dir is not None and pending_dir.is_dir():
+        files = sorted([*files, *list_migration_files(pending_dir)], key=lambda migration: migration.version)
+        versions = [migration.version for migration in files]
+        if len(versions) != len(set(versions)):
+            raise MigrationError(f"a pending migration in {pending_dir} shares a version number")
     with server_pool.connection() as lock_conn:
         with lock_conn.cursor() as cursor:
             cursor.execute(

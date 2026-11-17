@@ -6,7 +6,8 @@
 
 Output under cache/issues/v<VERSION>/:
 
-    issues.json   {"wmo_never_placed": [...], "terrain_hole_without_building": [...]}
+    issues.json   {"wmo_never_placed": [...], "terrain_hole_without_building": [...],
+                   "wmo_group_without_light": [...]}
 
 The renderer's own log (web/issues/data_issues.js) reads this file and adds each case under the same kind,
 so the data issues report (step 4) has both in one place.
@@ -22,6 +23,15 @@ so the data issues report (step 4) has both in one place.
                        up and down, on the chunk's height range. Each case: {map, tile [row, col],
                        chunk [index x, index y], blocks (uncovered), of (hole blocks), at [x, y, z]
                        (the first uncovered block's centre at the chunk's lowest height)}
+
+    wmo_group_without_light
+                       an interior WMO group (no 0x08 or 0x40 flag: the client lights it with its light
+                       maps or vertex colours) with no light at all: every light map black once decoded as
+                       the renderer decodes it (libs/wmo/lightmaps.py; Blackrock2's blocks hold the colours 1
+                       and 0 with every texel on the black one) and every vertex colour's RGB 0. The client
+                       draws it black (Blackrock's blackrock2.wmo, a Blackrock Spire never lit). The renderer
+                       reads this list for render.light_unlit_wmo_groups too. Each case: {model, source, group
+                       (index), name (MOGN, or null), placed (some map places the WMO)}
 
 Every WDT in the client is read, not only Map.dbc's maps: a WMO placed on any map is not "never placed".
 `maps` (tests) limits which maps are searched for holes. The whole list is rebuilt when any WDT or WMO
@@ -46,10 +56,13 @@ from libs.wdt.geometry import CHUNK_SIZE, TILE_SIZE, UNIT, X_MAX, is_hole
 from libs.wdt.placement import TILE_OFFSET, world_bounds
 from libs.wdt.tile import Tile
 from libs.wdt.wdt import WdtFile
+from libs.wmo.lightmaps import read_lightmaps
 from libs.wmo.root import parse_root
+from libs.wmo.wmo import read_wmo
 
 STEP = "issues"
-VERSION = 1
+VERSION = 2
+GROUP_EXTERIOR = 0x48  # the client: !(flags & 0x48) is an interior group (extractor/models/wmo.py)
 OUTPUT = "issues.json"
 COVER_MARGIN = 2.0  # yards a hole block's centre may lie outside a WMO's box sideways and still be covered
 COVER_RISE = 20.0  # yards above and below the box the chunk's heights may lie
@@ -61,6 +74,15 @@ class NeverPlaced:
     model: str
     source: str
     groups: int
+
+
+@dataclass(frozen=True, slots=True)
+class UnlitGroup:
+    model: str
+    source: str
+    group: int
+    name: str | None
+    placed: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,9 +125,11 @@ def run(
             if only is None or key in only:
                 holes.extend(bare_holes(key, tiles))
         never = [_never_placed(game, name, result) for name in wmos if name.lower() not in placed]
+        unlit = [case for name in wmos for case in _unlit_groups(game, name, name.lower() in placed, result)]
         document = {
             "wmo_never_placed": [asdict(case) for case in never],
             "terrain_hole_without_building": [asdict(case) for case in holes],
+            "wmo_group_without_light": [asdict(case) for case in unlit],
         }
         data = json.dumps(document, indent=1).encode("utf-8")
         write_served(output_dir / OUTPUT, data)
@@ -175,6 +199,36 @@ def _never_placed(game: GameData, name: str, result: StepResult) -> NeverPlaced:
     except (WdtError, StopIteration) as error:  # WmoError is a WdtError
         result.warnings.append(f"{name}: {error or 'no MOMO'}; listed with 0 groups")
     return NeverPlaced(model_relative(name), name, groups)
+
+
+def _unlit_groups(game: GameData, name: str, placed: bool, result: StepResult) -> list[UnlitGroup]:
+    """The interior groups of one WMO with every light map black and every vertex colour's RGB 0."""
+    try:
+        wmo = read_wmo(game.read(name))
+    except WdtError as error:  # WmoError is a WdtError
+        result.warnings.append(f"{name}: {error}; its groups' light not checked")
+        return []
+    found: list[UnlitGroup] = []
+    for index, group in enumerate(wmo.groups):
+        if group.flags & GROUP_EXTERIOR:
+            continue
+        try:
+            lightmaps = read_lightmaps(group)
+        except WdtError as error:
+            result.warnings.append(f"{name} group {index}: {error}; its light not checked")
+            continue
+        if not group_without_light(None if lightmaps is None else lightmaps.images, group.colors):
+            continue
+        info = wmo.root.groups[index] if index < len(wmo.root.groups) else None
+        found.append(UnlitGroup(model_relative(name), name, index, info.name if info else None, placed))
+    return found
+
+
+def group_without_light(images: tuple[np.ndarray, ...] | None, colors: np.ndarray) -> bool:
+    """Every decoded light map black (RGB) and every vertex colour's RGB 0."""
+    if colors.size and colors[:, :3].any():
+        return False
+    return not any(image.any() for image in images or ())
 
 
 def _fingerprint(game: GameData, names: list[str]) -> str:

@@ -137,6 +137,7 @@ export class WorldView {
     this.catalog = catalog;
     this.elements = elements;
     dataIssues.loadFound(loader, catalog).catch((error) => console.warn('data issues:', error));
+    dataIssues.ready = dataIssues.ready.catch(() => {});   // the WMOs wait for it (wmo/wmo_model.js), never fail on it
     this.terrainShared = createTerrainShared({ loader, catalog, memory: this.memory, renderer: this.renderer });
     this.modelTextures = new ModelTextures({
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,

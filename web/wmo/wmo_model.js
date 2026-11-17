@@ -30,6 +30,7 @@ import { geometryBytes } from '../stats/gpu_memory.js';
 import { CLAMP } from '../renderer/texture_pool.js';
 import { createWmoMaterial } from './wmo_material.js';
 import { portalGroupsOf } from './wmo_portals.js';
+import { dataIssues } from '../issues/data_issues.js';
 
 const MAX_BATCH_BYTES = 2 * 1024 * 1024;   // vertex data per merged batch (its first upload, at most)
 const BATCH_CELL = 64;                     // yards: groups are ordered by cell so a batch's groups lie together
@@ -178,8 +179,12 @@ export class WmoModel {
       for (const { row, fields } of rows) {
         const geometry = this.geometry(row, fields);
         bounds.union(geometry.boundingBox);
+        // a group without light (data issue wmo_group_without_light): materials of its own, for
+        // render.light_unlit_wmo_groups (wmo/wmo_material.js noLight)
+        const noLight = fields.interior === 1 && extras.group !== undefined
+          && dataIssues.withoutLight(this.path, extras.group);
         const material = extras.liquid === undefined
-          ? this.material(fields)
+          ? this.material(fields, noLight)
           : this.liquidMaterials.wmo(extras);
         const mesh = new Mesh(geometry, material);
         // The light map under a unit standing on this mesh (lights/entity_light.js, wmo/wmo_portals.js locateAt).
@@ -189,7 +194,7 @@ export class WmoModel {
         if (extras.liquid === undefined && extras.group !== undefined) {
           const center = geometry.boundingBox.getCenter(new Vector3());
           const cell = Math.floor(center.x / BATCH_CELL) * 4096 + Math.floor(center.z / BATCH_CELL);
-          this.ownMeshes.push({ mesh, key: this.materialKey(fields), group: extras.group, cell });
+          this.ownMeshes.push({ mesh, key: this.materialKey(fields, noLight), group: extras.group, cell });
         }
         if (extras.liquid !== undefined) {
           mesh.renderOrder = 1;
@@ -248,12 +253,13 @@ export class WmoModel {
       && z >= min[2] && z <= max[2]).map(({ group }) => group);
   }
 
-  materialKey(fields) {
-    return `${fields.material}|${fields.interior}|${fields.lightmap}|${fields.uv1 >= 0}|${fields.mocv >= 0}`;
+  materialKey(fields, noLight = false) {
+    return `${fields.material}|${fields.interior}|${fields.lightmap}|${fields.uv1 >= 0}|${fields.mocv >= 0}${
+      noLight ? '|nolight' : ''}`;
   }
 
-  material(fields) {
-    const key = this.materialKey(fields);
+  material(fields, noLight = false) {
+    const key = this.materialKey(fields, noLight);
     let material = this.materials.get(key);
     if (material !== undefined) return material;
     const gltf = this.meta.materials[fields.material];
@@ -268,6 +274,7 @@ export class WmoModel {
       ? this.acquire(this.meta.lightmaps[fields.lightmap], CLAMP, CLAMP) : null;
     material = createWmoMaterial(this.shared, this.wmoLight, gltf, {
       map, lightmap, interior, hasUv1: fields.uv1 >= 0, hasMocv: fields.mocv >= 0, ambient: this.meta.ambient,
+      noLight,
     });
     this.materials.set(key, material);
     return material;

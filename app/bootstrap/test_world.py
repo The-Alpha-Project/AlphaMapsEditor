@@ -7,7 +7,9 @@
 Drops and makes `target` (default alpha_world_test) again as a copy of `source` (default alpha_world):
 every table with its own definition and engine (CREATE TABLE ... LIKE, so MyISAM stays MyISAM), then its
 rows. The source is only read. Then the settings database named by DB_NAME (it must be a test one: it ends
-with _test) is made or migrated, and its alpha_core.world_database setting points at the copy, so an app
+with _test) is dropped and made again with every migration, the pending ones too (sql/settings/pending/: a
+step not approved yet, app/bootstrap/migrations.py), so a pending migration dropped before approval leaves
+nothing behind; its alpha_core.world_database setting points at the copy, so an app
 started with that DB_NAME (`make test-stack`) reads and writes only the copy, and logs its edits in the
 test settings database.
 """
@@ -55,7 +57,14 @@ def recreate(source: str, target: str) -> None:
         execute(pool, f"INSERT INTO {dst}.{table} SELECT * FROM {src}.{table}")
     log.info("copied %d tables from %s to %s", len(tables), source, target)
 
-    migrate(config.database, pool, config.settings_sql_dir, create_if_missing=True)
+    execute(pool, f"DROP DATABASE IF EXISTS {quote_identifier(settings_database)}")
+    migrate(
+        config.database,
+        pool,
+        config.settings_sql_dir,
+        create_if_missing=True,
+        pending_dir=config.settings_sql_dir / "pending",
+    )
     settings = quote_identifier(settings_database)
     execute(
         pool, f"UPDATE {settings}.settings SET value = %s WHERE setting_key = %s", (target, WORLD_SETTING)
