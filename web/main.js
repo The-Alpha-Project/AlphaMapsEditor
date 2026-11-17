@@ -133,7 +133,6 @@ async function startWorld(settings, { changes, toolbar }) {
       .map((item) => item.id);
     draft.apply();
     editing.sync.checkRestored().catch(() => {});
-    view.camera.onRightClick = (event) => inspector.inspect(event.clientX, event.clientY);
     settings.onChange(() => {
       view.applySettings();
       panels.applySettings();
@@ -156,6 +155,17 @@ async function startWorld(settings, { changes, toolbar }) {
     registerTimeCommands(commands, { view, settings });
     commands.addHelp(() => keyHelp(settings));
     registerCarryCommands(commands, carry);
+    // A right-click inspects; Alt+right-click picks the spawn under the pointer up, Ctrl+right-click puts the top of
+    // the carried stack down there (edits/carry.js), answered in the command output.
+    view.camera.onRightClick = (event) => {
+      if (event.altKey || event.ctrlKey) {
+        const lines = event.altKey ? carry.pickUpAt(event.clientX, event.clientY)
+          : carry.placeAt(event.clientX, event.clientY);
+        if (output.box !== null) output.box.show(lines);
+        return;
+      }
+      inspector.inspect(event.clientX, event.clientY);
+    };
     registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);
     new MapSearch({ layers: view.minimapLayers, search, box: output.box });
@@ -187,6 +197,7 @@ function keyHelp(settings) {
     '  WASD - move (hold the right mouse button to look)',
     '  Right-click (no drag) - inspect a game object (one panel each); Esc - close the focused panel',
     '  Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) / Ctrl+S - undo / redo / save',
+    '  Alt+right-click - pick up the spawn under the pointer; Ctrl+right-click - put the last one picked up down there',
     `  ${upper('camera.up_key')} / ${upper('camera.down_key')} - up / down`,
     `  ${key('minimap.toggle_key')} / ${key('minimap.hide_key')} - full-screen map (right-click there: teleport) / hide minimap`,
     '  Enter, then a line without a dot - search the world (? shows the syntax; .find too)',

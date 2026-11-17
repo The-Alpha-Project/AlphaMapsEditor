@@ -13,6 +13,8 @@
 //                                             for a game object, keeping its orientation; a click puts it down (its
 //                                             position columns and '~carried' back to null: one undo step);
 //                                             Shift+click puts it down and calls next(); Esc keeps it carried
+//   placement.putDownAt({ kind, id, name, seq }, clientX, clientY) -> boolean   the same move at once, on the
+//                                             surface under that point (Ctrl+right-click); false: no surface there
 //   placement.stop(), placement.active
 //
 // The preview is a spawn of its own in the store (PREVIEW_ID, `preview`: never picked, half see-through) moved in
@@ -95,6 +97,18 @@ export class Placement {
     this.hint.textContent = `Placing ${name}: left-click puts it down · Shift+click puts it down and takes the next `
       + '· Esc keeps it carried';
     document.body.append(this.hint);
+  }
+
+  putDownAt(move, clientX, clientY) {
+    this.startMove(move);
+    this.mouse = { x: clientX, y: clientY };
+    this.follow();
+    if (this.current === null || this.current.point === null) {
+      this.stop();
+      return false;
+    }
+    this.putDown(this.current, false);
+    return true;
   }
 
   stop() {
