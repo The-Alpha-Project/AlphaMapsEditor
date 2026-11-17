@@ -63,8 +63,9 @@ body {
   border-radius: 4px;
   font: 12px/1.35 ui-monospace, monospace;
   color: #e8f0e0;
-  pointer-events: none;
   white-space: pre;
+  user-select: text;   /* its text can be selected and copied (stats/stats_box.js) */
+  cursor: text;
 }
 
 /* Minimap: a small square top-right, or the whole page (M toggles, Esc goes back). */
