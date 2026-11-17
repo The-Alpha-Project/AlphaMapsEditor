@@ -4,6 +4,9 @@
 //   picker.pick(view, ndc) -> null | {key, id, distance, box: {matrix, min, max}}
 //       view  the WorldView (its camera, spawns, buildings and line of sight); ndc: {x, y} in -1..1
 //       box   the object's box to outline: min/max in its own axes, matrix to the scene (three.js axes)
+//   picker.gameObjectsBlock(view, origin, direction, reach, skip) -> boolean   whether a drawn game object model
+//       (not a WMO one: those are buildings, renderer/line_of_sight.js) lies on the ray within reach (three.js axes);
+//       skip: a key left out (search/search_3d.js: a beam's own match)
 //   picker.boxOf(view, key) -> null | box   the box of a spawn entry ('g<spawn id>', 'c<spawn id>') as shown now, without a
 //                                           click (an outline found again after Go or a map switch)
 //
@@ -52,6 +55,19 @@ export class SpawnPicker {
     if (best.distance > BLOCK_MARGIN
       && view.lineOfSight.pickBlocked(ray.origin, ray.direction, best.distance - BLOCK_MARGIN, best.key)) return null;
     return { ...best, id: Number(best.key.slice(1)) };
+  }
+
+  gameObjectsBlock(view, origin, direction, reach, skip = null) {
+    this.raycaster.set(origin, direction);
+    this.raycaster.far = reach;
+    const spawns = view.spawns;
+    for (const entry of spawns.entries.values()) {
+      if (entry.type !== 'gameobject' || entry.key === skip || entry.building || entry.preview) continue;
+      if (entry.instance === null || !entry.instance.drawn || entry.instance.hidden) continue;
+      const hit = this.hitModel(spawns, entry);
+      if (hit !== null && hit.distance < reach) return true;
+    }
+    return false;
   }
 
   boxOf(view, key) {
