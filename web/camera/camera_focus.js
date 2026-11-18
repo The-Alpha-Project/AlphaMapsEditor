@@ -1,121 +1,67 @@
-// F = focus (step 4, UI part 2): the camera turns to the selection and orbits around it, slowly, until the
-// selection changes or the camera is flown away (moved or turned by anything else: the movement keys, the look
-// drag, Go, a teleport).
+// F = focus (step 4, UI part 2): the camera in front of the selection, looking straight at it (its face, for an
+// NPC), once; nothing moves afterwards.
 //
-//   new CameraFocus({ view, inspector, paths, settings, report })
+//   new CameraFocus({ view, inspector, paths, report })
 //       paths: the PathEditor (paths/path_editor.js), for a selected path node; report(lines): command output
-//   focus.active    {key, distance, height, angle} while orbiting, else null
+//   focus.go() -> lines             what F does (the keymap's camera.focus)
 //
 // The selection: a selected path node first (a deliberate pick in the path view or on the map), else the focused
-// panel's spawn (NPC or game object: its box's centre, as the Go button aims, inspector/spawn_inspector.js
-// targetOf), followed every frame (a walking NPC is orbited as it walks). The orbit keeps the camera's distance
-// (within FOCUS_MIN and FOCUS_MAX yards; Go's distance when it was farther) and height above the target, turning
-// camera.focus_orbit_speed degrees a second. With nothing selected F says so. The key: the keymap's camera.focus.
+// panel's spawn (NPC or game object). A spawn is looked at from in front, along its orientation as the draft has
+// it, from the Go button's distance for its size and a little above (its box's centre: SpawnInspector.targetOf);
+// a path node, which mostly has no facing of its own, from the side the camera is on. With nothing selected F says
+// how to select.
 
 import { info } from '../commands/commands.js';
 import { keymap } from '../input/keymap.js';
 
-const FOCUS_MIN = 4;
-const FOCUS_MAX = 40;
+const MIN_YARDS = 4;          // the Go button's distance: the object's size x SIZE_FACTOR, within these
+const MAX_YARDS = 60;
+const SIZE_FACTOR = 2.2;
+const LIFT = 0.2;             // the camera this much of the distance above the centre
 const NODE_HEIGHT = 1;        // yards above a path node its centre is taken
-const MOVED = 0.01;           // yards or radians: the camera was moved by something else
+const NODE_YARDS = 8;
 const MAX_PITCH = Math.PI / 2 - 0.01;
 
 export class CameraFocus {
-  constructor({ view, inspector, paths, settings, report = () => {} }) {
-    Object.assign(this, { view, inspector, paths, settings, report });
-    this.active = null;
-    this.placed = null;   // where the orbit put the camera last
-    this.last = null;
+  constructor({ view, inspector, paths, report = () => {} }) {
+    Object.assign(this, { view, inspector, paths, report });
     keymap.on('camera.focus', () => {
-      this.report(this.start());
+      this.report(this.go());
       return true;
     });
-    // A movement key pressed (even tapped) or the look drag begun: flown away
-    window.addEventListener('keydown', (event) => {
-      if (this.active === null || keymap.typing(event) || event.code.startsWith('Shift')) return;
-      if (keymap.heldCodes().has(event.code)) this.stop();
-    });
-    const tick = (now) => {
-      const seconds = this.last === null ? 0 : Math.min((now - this.last) / 1000, 0.25);
-      this.last = now;
-      this.tick(seconds);
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
   }
 
-  // The selection's key and centre (world axes), or null.
-  target() {
+  go() {
+    const camera = this.view.camera;
     const node = this.paths.selected;
     if (node !== null) {
       const [x, y, z] = node.world;
-      return { key: `node|${node.owner}|${node.key}|${node.point}`, centre: { x, y, z: z + NODE_HEIGHT }, size: 2 };
+      const centre = { x, y, z: z + NODE_HEIGHT };
+      const from = Math.atan2(camera.world.y - y, camera.world.x - x);
+      this.look(centre, Number.isFinite(from) ? from : camera.facing + Math.PI, NODE_YARDS);
+      return [info('Focus on the selected path node.')];
     }
     const selected = this.inspector.selected;
-    if (selected === null) return null;
-    const item = this.inspector.open.get(selected.key);
-    if (item === undefined || item.detail === null || !this.view.map.ids.includes(item.map)) return null;
-    const { centre, size } = this.inspector.targetOf(item, true);
-    return { key: selected.key, centre, size };
-  }
-
-  start() {
-    const target = this.target();
-    if (target === null) {
+    const item = selected === null ? undefined : this.inspector.open.get(selected.key);
+    if (item === undefined || item.detail === null || !this.view.map.ids.includes(item.map)) {
       return [info('Focus: nothing selected. Focus a panel (right-click a spawn) or select a path node, then press '
         + `${keymap.binding('camera.focus')}.`)];
     }
-    const camera = this.view.camera;
-    const { centre } = target;
-    const flat = Math.hypot(camera.world.x - centre.x, camera.world.y - centre.y);
-    const near = Math.max(FOCUS_MIN, Math.min(target.size * 2.2, FOCUS_MAX));
-    const distance = Math.min(Math.max(flat, FOCUS_MIN), Math.max(near, Math.min(flat, FOCUS_MAX)));
-    const height = Math.min(Math.max(camera.world.z - centre.z, -distance * 0.5), distance * 1.5);
-    const angle = flat < 0.01 ? camera.facing + Math.PI : Math.atan2(camera.world.y - centre.y, camera.world.x - centre.x);
-    this.active = { key: target.key, distance, height, angle };
-    this.placed = null;
-    this.orbit(target.centre);
-    return [info(`Focus on ${target.key.startsWith('node|') ? 'the selected path node' : `${target.key[0] === 'c' ? 'NPC'
-      : 'game object'} ${target.key.slice(1)}`}: orbiting; move the camera or change the selection to stop.`)];
+    const { centre, size } = this.inspector.targetOf(item, true);
+    const { orientation } = this.inspector.kindPlace(item);
+    this.look(centre, orientation, Math.min(Math.max(size * SIZE_FACTOR, MIN_YARDS), MAX_YARDS));
+    return [info(`Focus on ${item.kind === 'c' ? 'NPC' : 'game object'} ${item.id}, from in front.`)];
   }
 
-  stop() {
-    this.active = null;
-    this.placed = null;
-  }
-
-  tick(seconds) {
-    if (this.active === null) return;
+  // The camera `distance` yards from `centre` in the direction `angle` (world radians), a little above, looking at it.
+  look(centre, angle, distance) {
     const camera = this.view.camera;
-    if (camera.looking && camera.press !== null && camera.press.dragging) {
-      this.stop();
-      return;
-    }
-    const placed = this.placed;
-    if (placed !== null && (Math.hypot(camera.world.x - placed.x, camera.world.y - placed.y, camera.world.z - placed.z) > MOVED
-      || Math.abs(camera.facing - placed.facing) > MOVED || Math.abs(camera.pitch - placed.pitch) > MOVED)) {
-      this.stop();   // flown away
-      return;
-    }
-    const target = this.target();
-    if (target === null || target.key !== this.active.key) {
-      this.stop();   // the selection changed
-      return;
-    }
-    this.active.angle += (Number(this.settings.value('camera.focus_orbit_speed') ?? 12) * Math.PI / 180) * seconds;
-    this.orbit(target.centre);
-  }
-
-  orbit(centre) {
-    const { distance, height, angle } = this.active;
-    const camera = this.view.camera;
+    const lift = distance * LIFT;
     camera.world.x = centre.x + Math.cos(angle) * distance;
     camera.world.y = centre.y + Math.sin(angle) * distance;
-    camera.world.z = centre.z + height;
+    camera.world.z = centre.z + lift;
     camera.facing = Math.atan2(centre.y - camera.world.y, centre.x - camera.world.x);
-    camera.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(-height, distance)));
+    camera.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, Math.atan2(-lift, distance)));
     camera.place();
-    this.placed = { x: camera.world.x, y: camera.world.y, z: camera.world.z, facing: camera.facing, pitch: camera.pitch };
   }
 }

@@ -78,7 +78,7 @@ const ACTIONS = [
   ['camera.sprint', 'Camera', 'Faster while held', 'held', 'Shift', 'keys.camera_sprint', 'held'],
   ['camera.speed', 'Camera', 'Speed level', '3d', '1-9', 'keys.camera_speed', 'key'],
   ['camera.look', 'Camera', 'Look around', '3d', 'RightDrag', 'keys.camera_look', 'mouse'],
-  ['camera.focus', 'Camera', 'Focus: turn to the selection and orbit it (until it changes or the camera moves)', 'global', 'f', 'keys.camera_focus', 'key'],
+  ['camera.focus', 'Camera', 'Focus: the camera in front of the selection, looking at it', 'global', 'f', 'keys.camera_focus', 'key'],
   ['map.go', 'Map', 'Go there (full-screen map; the small map: always)', 'map', 'LeftClick', 'keys.map_go', 'mouse'],
   ['map.teleport', 'Map', 'Teleport there (full-screen map)', 'map', 'RightClick', 'keys.map_teleport', 'mouse'],
   ['map.drag', 'Map', 'Move a path node, an NPC or a game object (full-screen map)', 'map item', 'LeftDrag', 'keys.map_drag', 'mouse'],

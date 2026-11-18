@@ -86,9 +86,10 @@ const KINDS = {
     detailUrl: (item) => `/api/creatures/${item.id}`,
     tileSections: (spawn) => npcTileSections(spawn),
     issues: (detail) => issuesOf(`c${detail.id}`, detail.display.model),
-    place: (item) => {
-      const [x, y, z] = item.detail.position;
-      return { x, y, z, orientation: item.detail.orientation };
+    place: (item, inspector) => {
+      const [x, y, z] = ['x', 'y', 'z'].map((axis, i) => inspector.draftValue(item, `position_${axis}`,
+        item.detail.position[i]));
+      return { x, y, z, orientation: inspector.draftValue(item, 'orientation', item.detail.orientation) };
     },
   },
 };
@@ -488,8 +489,15 @@ export class SpawnInspector {
     writeAddress(detail.map, camera);
   }
 
+  // A spawn's place and orientation as the draft has it ({x, y, z, orientation}; F = focus, camera/camera_focus.js).
+  kindPlace(item) {
+    return KINDS[item.kind].place(item, this);
+  }
+
+  // A spawn column as the draft has it (the spawn's own owner: 'gameobject' or 'creature'), else `base`.
   draftValue(item, column, base) {
-    const found = this.changes === null || item.kind !== 'g' ? undefined : this.changes.valueOf(OWNER, item.id, column);
+    const owner = item.kind === 'g' ? OWNER : 'creature';
+    const found = this.changes === null ? undefined : this.changes.valueOf(owner, item.id, column);
     return found === undefined ? base : found.value;
   }
 
