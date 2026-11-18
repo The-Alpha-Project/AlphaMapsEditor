@@ -199,7 +199,7 @@ export class WorldView {
     const pathsShown = this.paths !== undefined && this.paths.shown;
     this.paths = new PathView({ scene: this.scene, settings: this.settings, store: this.movementStore,
       spawns: this.spawns, terrain: this.streamer, pathsOf: (document) => this.pathsOf(document),
-      version: () => this.pathsVersion() });
+      version: () => this.pathsVersion(), flyCamera: this.camera });
     this.walkers = new NpcWalkers({ settings: this.settings, store: this.movementStore, spawns: this.spawns,
       pathsOf: (document) => this.pathsOf(document), draftOf: (id) => this.spawnEditsOf(id),
       floorAt: (position, reach) => this.portalView.floorAt(position, this.wmos.instances.values(), this.streamer,

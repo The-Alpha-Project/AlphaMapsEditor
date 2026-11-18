@@ -7,6 +7,7 @@
 import { readStart } from './camera/address.js';
 import { keymap } from './input/keymap.js';
 import { CameraFocus } from './camera/camera_focus.js';
+import { TopView } from './camera/top_view.js';
 import { CheatSheet, keyLines } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
@@ -148,6 +149,9 @@ async function startWorld(settings, { changes, toolbar }) {
     window.alphaMapsPathEditor = pathEditor;
     // F: the camera in front of the selection, looking at it (camera/camera_focus.js)
     window.alphaMapsFocus = new CameraFocus({ view, inspector, paths: pathEditor,
+      report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
+    // T: the top view with its height cut (camera/top_view.js)
+    window.alphaMapsTopView = new TopView({ view, settings, focus: window.alphaMapsFocus,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     // The same edits on the full-screen map (minimap/map_editing.js); spawn dots where the draft has them.
     registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor,

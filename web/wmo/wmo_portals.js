@@ -95,6 +95,11 @@ export class PortalView {
   // camera: the three.js camera (world matrices current); instances: placed WMOs ({group, parts, placement,
   // record}); terrain: the TerrainStreamer, for the ground under the camera (groundBelow).
   update(camera, instances, terrain) {
+    if (this.everything) {   // the top view (camera/top_view.js): every group of every building, the terrain whole
+      this.viewer = null;
+      this.reach = new Map();
+      return null;
+    }
     const placed = [...instances].filter((instance) => instance.group !== null && instance.parts !== null);
     this.viewer = this.locate(camera, placed, terrain);
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);

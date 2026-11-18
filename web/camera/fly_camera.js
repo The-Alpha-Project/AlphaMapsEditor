@@ -15,17 +15,35 @@
 //
 // The start comes from the settings (world.start_*) unless `start` names
 // other values (main.js reads them from the page address).
+//
+// The top view (step 4, UI part 3; camera/top_view.js owns the mode): camera.camera is then an orthographic camera
+// straight down, north up, centred on top.x, top.y, standing at the height cut top.cut with its near plane there,
+// so everything above the cut is not drawn (roofs, upper floors, tree crowns); top.half yards from the centre to the
+// top edge of the view (the zoom). world is (x, y, cut) meanwhile (streaming and levels of detail measure from it).
+// The movement keys pan (W north, S south, A west, D east, at the view's height a second x the speed level's share),
+// up and down move the cut. The look drag does nothing.
+//   camera.enterTop({x, y, cut, half}), camera.exitTop()   back where the camera was
+//   camera.top                       {x, y, cut, half} or null
+//   camera.zoomTop(ndcX, ndcY, factor)   the half-height times factor, the point under (ndcX, ndcY) kept in place
+//   camera.pointTop(ndcX, ndcY) -> {x, y}   the world point under a point of the view
 
-import { PerspectiveCamera, Vector3 } from 'three';
+import { OrthographicCamera, PerspectiveCamera, Vector3 } from 'three';
 import { keymap } from '../input/keymap.js';
 import { worldToThree } from '../renderer/coordinates.js';
 
 const MAX_PITCH = Math.PI / 2 - 0.01;
+const TOP_DEPTH = 4000;      // yards below the cut the top view draws
+const TOP_HALF = [3, 2500];  // the top view's zoom: yards from the centre to the top edge
+const TOP_PAN = 1.0;         // the view's height a second at speed level 1
+const TOP_CUT_SPEED = 6;     // yards a second the up and down keys move the cut
 
 export class FlyCamera {
   constructor(canvas, settings, start) {
     this.settings = settings;
-    this.camera = new PerspectiveCamera(settings.value('camera.fov'), 1, 1, 1000);
+    this.perspective = new PerspectiveCamera(settings.value('camera.fov'), 1, 1, 1000);
+    this.ortho = new OrthographicCamera(-1, 1, 1, -1, 0, TOP_DEPTH);
+    this.top = null;
+    this.aspect = 1;
     const first = (key, setting) => (start[key] === undefined ? settings.value(setting) : start[key]);
     this.world = { x: first('x', 'world.start_x'), y: first('y', 'world.start_y'), z: first('z', 'world.start_z') };
     this.facing = first('facing', 'world.start_facing');
@@ -38,24 +56,64 @@ export class FlyCamera {
     this.place();
   }
 
+  // The camera drawn with: the perspective one, or the top view's orthographic one.
+  get camera() {
+    return this.top === null ? this.perspective : this.ortho;
+  }
+
   applySettings() {
-    this.camera.fov = this.settings.value('camera.fov');
-    this.camera.updateProjectionMatrix();
+    this.perspective.fov = this.settings.value('camera.fov');
+    this.perspective.updateProjectionMatrix();
   }
 
   setAspect(aspect) {
-    this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix();
+    this.aspect = aspect;
+    this.perspective.aspect = aspect;
+    this.perspective.updateProjectionMatrix();
+    if (this.top !== null) this.place();
   }
 
   setFar(far) {
-    if (Math.abs(this.camera.far - far) < 1) return;
-    this.camera.far = far;
-    this.camera.updateProjectionMatrix();
+    if (Math.abs(this.perspective.far - far) < 1) return;
+    this.perspective.far = far;
+    this.perspective.updateProjectionMatrix();
+  }
+
+  enterTop({ x, y, cut, half }) {
+    if (this.top === null) this.saved = { world: { ...this.world }, facing: this.facing, pitch: this.pitch };
+    this.top = { x, y, cut, half: Math.min(Math.max(half, TOP_HALF[0]), TOP_HALF[1]) };
+    this.place();
+  }
+
+  exitTop() {
+    if (this.top === null) return;
+    this.top = null;
+    if (this.saved) {
+      this.world = { ...this.saved.world };
+      this.facing = this.saved.facing;
+      this.pitch = this.saved.pitch;
+    }
+    this.place();
+  }
+
+  pointTop(ndcX, ndcY) {
+    const { x, y, half } = this.top;
+    // screen up is north (+x), screen right is east (-y)
+    return { x: x + ndcY * half, y: y - ndcX * half * this.aspect };
+  }
+
+  zoomTop(ndcX, ndcY, factor) {
+    const before = this.pointTop(ndcX, ndcY);
+    const half = Math.min(Math.max(this.top.half * factor, TOP_HALF[0]), TOP_HALF[1]);
+    this.top.half = half;
+    this.top.x = before.x - ndcY * half;
+    this.top.y = before.y + ndcX * half * this.aspect;
+    this.place();
   }
 
   // Unit vector the camera looks along, world axes.
   forward() {
+    if (this.top !== null) return { x: 0, y: 0, z: -1 };
     const flat = Math.cos(this.pitch);
     return { x: Math.cos(this.facing) * flat, y: Math.sin(this.facing) * flat, z: Math.sin(this.pitch) };
   }
@@ -69,6 +127,7 @@ export class FlyCamera {
 
   // Called once per frame with the seconds since the last frame.
   update(seconds) {
+    if (this.top !== null) { this.updateTop(seconds); return; }
     const forward = this.forward();
     const right = { x: Math.sin(this.facing), y: -Math.cos(this.facing) };   // world: 90 degrees clockwise
     let along = 0;
@@ -89,14 +148,56 @@ export class FlyCamera {
     this.place();
   }
 
+  // The top view: the movement keys pan, up and down move the cut.
+  updateTop(seconds) {
+    if (keymap.typing({ target: document.activeElement })) return;
+    let north = 0;
+    let west = 0;
+    let up = 0;
+    if (keymap.held('camera.forward')) north += 1;
+    if (keymap.held('camera.back')) north -= 1;
+    if (keymap.held('camera.left')) west += 1;
+    if (keymap.held('camera.right')) west -= 1;
+    if (keymap.held('camera.up') || keymap.held('camera.up_alt')) up += 1;
+    if (keymap.held('camera.down') || keymap.held('camera.down_alt')) up -= 1;
+    if (north === 0 && west === 0 && up === 0) return;
+    const multipliers = String(this.settings.value('camera.speed_multipliers')).split(',').map(Number);
+    const level = Math.min(Math.max(this.level, 1), multipliers.length);
+    const share = multipliers[level - 1] / multipliers[0];
+    const sprint = keymap.held('camera.sprint') ? this.settings.value('camera.sprint_multiplier') : 1;
+    const step = this.top.half * 2 * TOP_PAN * Math.sqrt(share) * sprint * seconds;
+    this.top.x += north * step;
+    this.top.y += west * step;
+    this.top.cut += up * TOP_CUT_SPEED * sprint * seconds;
+    this.place();
+  }
+
   place() {
-    worldToThree(this.world.x, this.world.y, this.world.z, this.camera.position);
+    if (this.top !== null) { this.placeTop(); return; }
+    const camera = this.perspective;
+    worldToThree(this.world.x, this.world.y, this.world.z, camera.position);
     const forward = this.forward();
     const target = worldToThree(this.world.x + forward.x, this.world.y + forward.y, this.world.z + forward.z,
       new Vector3());
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(target);
-    this.camera.updateMatrixWorld();
+    camera.up.set(0, 1, 0);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    this.moved = true;
+  }
+
+  placeTop() {
+    const { x, y, cut, half } = this.top;
+    const camera = this.ortho;
+    camera.left = -half * this.aspect;
+    camera.right = half * this.aspect;
+    camera.top = half;
+    camera.bottom = -half;
+    camera.updateProjectionMatrix();
+    worldToThree(x, y, cut, camera.position);
+    camera.up.copy(worldToThree(1, 0, 0, new Vector3()));   // north up on screen
+    camera.lookAt(worldToThree(x, y, cut - 1, new Vector3()));
+    camera.updateMatrixWorld();
+    this.world = { x, y, z: cut };
     this.moved = true;
   }
 
@@ -137,6 +238,7 @@ export class FlyCamera {
   }
 
   turn(dx, dy) {
+    if (this.top !== null) return;   // straight down in the top view
     const radians = (this.settings.value('camera.mouse_sensitivity') * Math.PI) / 180;
     this.facing -= dx * radians;
     this.pitch = Math.min(Math.max(this.pitch - dy * radians, -MAX_PITCH), MAX_PITCH);

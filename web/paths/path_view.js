@@ -45,8 +45,10 @@ const LABEL_HEIGHT = 0.032;     // sprite height as a share of the view (size do
 const GOLDEN = 0.6180339887;
 
 export class PathView {
-  constructor({ scene, settings, store, spawns, terrain, pathsOf = (document) => document.paths, version = () => 0 }) {
-    Object.assign(this, { scene, settings, store, spawns, terrain, pathsOf, version });
+  constructor({ scene, settings, store, spawns, terrain, pathsOf = (document) => document.paths, version = () => 0,
+    flyCamera = null }) {
+    Object.assign(this, { scene, settings, store, spawns, terrain, pathsOf, version, flyCamera });
+    this.labelScale = 1;
     this.builtVersion = version();
     this.selected = null;
     this.marker = null;
@@ -118,6 +120,23 @@ export class PathView {
       }
     }
     for (const [key, sprite] of this.labels) sprite.visible = wantedLabels.has(key);
+    this.scaleLabels();
+  }
+
+  // The labels' size on screen kept in the top view: there a fixed-size sprite is measured in yards (an orthographic
+  // camera), so it is scaled by the perspective's cot(fov / 2) x the view's half-height.
+  scaleLabels() {
+    const fly = this.flyCamera;
+    const scale = fly !== null && fly.top !== null ? fly.perspective.projectionMatrix.elements[5] * fly.top.half : 1;
+    if (Math.abs(scale - this.labelScale) < 1e-6) return;
+    this.labelScale = scale;
+    for (const sprite of this.labels.values()) this.sizeLabel(sprite);
+  }
+
+  sizeLabel(sprite) {
+    sprite.scale.set(LABEL_HEIGHT * sprite.userData.aspect * this.labelScale, LABEL_HEIGHT * this.labelScale, 1);
+    sprite.updateMatrix();
+    sprite.updateMatrixWorld();
   }
 
   // Everything built goes (the draft changed): built again from the documents on this frame.
@@ -301,7 +320,8 @@ export class PathView {
       const { texture, aspect } = this.labelTexture(label.text);
       sprite = new Sprite(new SpriteMaterial({ map: texture, sizeAttenuation: false, depthWrite: false,
         transparent: true, opacity: label.dim ? 0.6 : 1 }));
-      sprite.scale.set(LABEL_HEIGHT * aspect, LABEL_HEIGHT, 1);
+      sprite.userData.aspect = aspect;
+      sprite.scale.set(LABEL_HEIGHT * aspect * this.labelScale, LABEL_HEIGHT * this.labelScale, 1);
       sprite.center.set(0.5, -0.4);   // above the point
       sprite.position.copy(label.position);
       sprite.matrixAutoUpdate = false;   // the scene never updates world matrices (renderer/world_view.js)

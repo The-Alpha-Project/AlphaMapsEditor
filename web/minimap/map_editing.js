@@ -17,14 +17,12 @@
 // the camera) the reference height stays. The editing overlay (a live layer, not in the Show menu) rings the
 // selected node and draws the node being drawn and a dragged item.
 
-import { Raycaster, Vector3 } from 'three';
 import { error } from '../commands/commands.js';
 import { MOVED } from '../edits/placement.js';
 import { keymap } from '../input/keymap.js';
-import { worldToThree } from '../renderer/coordinates.js';
+import { floorNear } from '../renderer/floor_near.js';
 
 const DRAG_PX = 4;
-const PROBE = 3000;           // yards above a place the floor search starts
 const RING = '#ffffff';
 
 export function registerMapEditing(layers, { view, changes, carry, editor, report }) {
@@ -228,23 +226,4 @@ function drawOverlay(frame, editor, state, layers) {
   }
 }
 
-// The floor at (x, y) nearest `reference` (world z): the terrain's surface and every WMO surface straight below
-// a high point there, from what is loaded; none: the reference.
-export function floorNear(view, x, y, reference) {
-  const heights = [];
-  const raycaster = new Raycaster(worldToThree(x, y, PROBE, new Vector3()), new Vector3(0, -1, 0), 0, PROBE * 2);
-  const ground = view.streamer.groundBelow(raycaster);
-  if (ground !== undefined) heights.push(ground.point.y);
-  for (const instance of view.wmos.instances.values()) {
-    if (instance.group === null || !instance.group.visible || !instance.parts) continue;
-    for (const part of instance.parts) {
-      if (!raycaster.ray.intersectsSphere(part.sphere)) continue;
-      for (const mesh of part.object.children) {
-        if (!mesh.isMesh || mesh.userData.liquidKind !== undefined) continue;
-        for (const hit of raycaster.intersectObject(mesh, false)) heights.push(hit.point.y);
-      }
-    }
-  }
-  if (heights.length === 0) return reference;
-  return heights.reduce((best, h) => (Math.abs(h - reference) < Math.abs(best - reference) ? h : best));
-}
+export { floorNear };

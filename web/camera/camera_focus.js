@@ -3,7 +3,8 @@
 //
 //   new CameraFocus({ view, inspector, paths, report })
 //       paths: the PathEditor (paths/path_editor.js), for a selected path node; report(lines): command output
-//   focus.go() -> lines             what F does (the keymap's camera.focus)
+//   focus.go() -> lines             what F does (the keymap's camera.focus); in the top view: the view centred on it
+//   focus.selection() -> {centre, size, angle, kind} | null   the selection's centre (world axes), for the top view
 //
 // The selection: a selected path node first (a deliberate pick in the path view or on the map), else the focused
 // panel's spawn (NPC or game object). A spawn is looked at from in front, along its orientation as the draft has
@@ -31,26 +32,39 @@ export class CameraFocus {
     });
   }
 
-  go() {
+  selection() {
     const camera = this.view.camera;
     const node = this.paths.selected;
     if (node !== null) {
       const [x, y, z] = node.world;
-      const centre = { x, y, z: z + NODE_HEIGHT };
       const from = Math.atan2(camera.world.y - y, camera.world.x - x);
-      this.look(centre, Number.isFinite(from) ? from : camera.facing + Math.PI, NODE_YARDS);
-      return [info('Focus on the selected path node.')];
+      return { centre: { x, y, z: z + NODE_HEIGHT }, size: 2, angle: Number.isFinite(from) ? from : camera.facing + Math.PI,
+        distance: NODE_YARDS, kind: 'node', label: 'the selected path node' };
     }
     const selected = this.inspector.selected;
     const item = selected === null ? undefined : this.inspector.open.get(selected.key);
-    if (item === undefined || item.detail === null || !this.view.map.ids.includes(item.map)) {
+    if (item === undefined || item.detail === null || !this.view.map.ids.includes(item.map)) return null;
+    const { centre, size } = this.inspector.targetOf(item, true);
+    const { orientation } = this.inspector.kindPlace(item);
+    return { centre, size, angle: orientation, distance: Math.min(Math.max(size * SIZE_FACTOR, MIN_YARDS), MAX_YARDS),
+      kind: item.kind, label: `${item.kind === 'c' ? 'NPC' : 'game object'} ${item.id}` };
+  }
+
+  go() {
+    const target = this.selection();
+    if (target === null) {
       return [info('Focus: nothing selected. Focus a panel (right-click a spawn) or select a path node, then press '
         + `${keymap.binding('camera.focus')}.`)];
     }
-    const { centre, size } = this.inspector.targetOf(item, true);
-    const { orientation } = this.inspector.kindPlace(item);
-    this.look(centre, orientation, Math.min(Math.max(size * SIZE_FACTOR, MIN_YARDS), MAX_YARDS));
-    return [info(`Focus on ${item.kind === 'c' ? 'NPC' : 'game object'} ${item.id}, from in front.`)];
+    const camera = this.view.camera;
+    if (camera.top !== null) {   // the top view: centred on it
+      camera.top.x = target.centre.x;
+      camera.top.y = target.centre.y;
+      camera.place();
+      return [info(`Top view centred on ${target.label}.`)];
+    }
+    this.look(target.centre, target.angle, target.distance);
+    return [info(`Focus on ${target.label}${target.kind === 'node' ? '' : ', from in front'}.`)];
   }
 
   // The camera `distance` yards from `centre` in the direction `angle` (world radians), a little above, looking at it.

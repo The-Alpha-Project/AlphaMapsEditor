@@ -409,3 +409,8 @@ button.inline-result.highlighted, .inspector-copy button.inline-result.highlight
   background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .18); }
 .cheat-clash kbd { border-color: #ff8a80; color: #ff8a80; }
 .cheat-conflict { color: #ff8a80; }
+
+/* The top view's line (camera/top_view.js): the height cut and the keys */
+.top-indicator { position: fixed; left: 50%; bottom: .6rem; transform: translateX(-50%); z-index: 6; margin: 0;
+  padding: .3rem .7rem; border-radius: 6px; background: rgba(0, 0, 0, .6); color: #e8f0e0;
+  font: 12px/1.35 ui-monospace, monospace; pointer-events: none; white-space: nowrap; }

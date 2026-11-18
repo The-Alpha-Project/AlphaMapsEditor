@@ -35,8 +35,9 @@
 // held key meets the key actions of 3d). The page warns once per new conflict (onConflict), and the cheat
 // sheet marks them.
 
-const SCOPES_MEET = (a, b) => a === b || a === 'global' || b === 'global'
-  || (a === 'held' && (b === '3d')) || (b === 'held' && (a === '3d'));
+// the top view is the 3D view seen straight down: its scope meets the 3D view's and the held keys'
+const VIEW_3D = new Set(['3d', 'held', 'top']);
+const SCOPES_MEET = (a, b) => a === b || a === 'global' || b === 'global' || (VIEW_3D.has(a) && VIEW_3D.has(b));
 const NAMED = new Set(['Enter', 'Escape', 'Delete', 'Backspace', 'Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
   'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Insert']);
 const BUTTONS = { Left: 0, Middle: 1, Right: 2 };
@@ -67,6 +68,10 @@ const ACTIONS = [
   ['view.stats', 'View', 'Stats box', 'global', 'i', 'render.stats_toggle_key', 'key'],
   ['view.map', 'View', 'Full-screen map', 'global', 'm', 'minimap.toggle_key', 'key'],
   ['view.minimap', 'View', 'Hide or show the small minimap', 'global', 'M', 'minimap.hide_key', 'key'],
+  ['view.top', 'Top view', 'Top view: straight down, on the selection or the camera (again: back)', 'global', 't', 'keys.view_top', 'key'],
+  ['view.top_zoom', 'Top view', 'Zoom towards the pointer', 'top', 'Wheel', 'keys.view_top_zoom', 'mouse'],
+  ['view.top_cut', 'Top view', 'Move the height cut (nothing above it is drawn)', 'top', 'Shift+Wheel', 'keys.view_top_cut', 'mouse'],
+  ['view.top_cut_reset', 'Top view', 'Height cut back to just above the floor', 'top', 'r', 'keys.view_top_cut_reset', 'key'],
   ['camera.forward', 'Camera', 'Forward', 'held', 'w', 'keys.camera_forward', 'held'],
   ['camera.back', 'Camera', 'Back', 'held', 's', 'keys.camera_back', 'held'],
   ['camera.left', 'Camera', 'Left', 'held', 'a', 'keys.camera_left', 'held'],
