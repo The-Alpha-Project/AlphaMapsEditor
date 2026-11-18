@@ -6,6 +6,7 @@
 
 import { readStart } from './camera/address.js';
 import { keymap } from './input/keymap.js';
+import { CameraFocus } from './camera/camera_focus.js';
 import { CheatSheet, keyLines } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
@@ -145,6 +146,9 @@ async function startWorld(settings, { changes, toolbar }) {
     const pathEditor = new PathEditor({ changes, view, paths: pathDraft, placement, inspector, panels, entryCounts,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     window.alphaMapsPathEditor = pathEditor;
+    // F: the camera orbits the selection (camera/camera_focus.js)
+    window.alphaMapsFocus = new CameraFocus({ view, inspector, paths: pathEditor, settings,
+      report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     // The same edits on the full-screen map (minimap/map_editing.js); spawn dots where the draft has them.
     registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
