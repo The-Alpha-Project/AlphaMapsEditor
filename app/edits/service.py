@@ -17,6 +17,9 @@ write. A value is a number, a text, (quest relations) a list of numbers, or (ROW
 existence: False -> {column: value} adds a row under a temporary negative key (the owner's update answers the
 real key; the saved rows are answered under the temporary key, so the page can swap them), True -> False
 deletes one. Existence is compared as present or absent; the log keeps the whole row, for the patches.
+A row of an owner keyed by another owner's key (EDIT_KEY_OF: an NPC's addon and its own path, keyed by the
+spawn id) may come under a new spawn's temporary key (edit UI step 4): it is written after the spawn, under
+the real key the spawn got, in the same transaction; it has nothing to conflict with (the spawn is new).
 
 Save, in one transaction on one connection (alpha-core's world database and our own log database are on the
 same MariaDB server, so one transaction spans both):
@@ -60,6 +63,7 @@ class EditOwner(Protocol):
     """What an owner offers the edit service (app/spawns/gameobjects/owner.py and its neighbours)."""
 
     EDIT_KEY_COLUMN: str
+    # optional: EDIT_KEY_OF = "<owner>": its key is that owner's (a new row's temporary key maps over)
 
     def edit_tables(self) -> list[tuple[str, str]]: ...
     def log_table(self, column: str) -> tuple[str, str]: ...
@@ -200,14 +204,21 @@ class EditService:
             keys: dict[tuple[str, int], int] = {}  # a temporary key -> the row's real key
             for (owner_name, key), wanted in rows.items():
                 owner = self._owners[owner_name]
+                target = key
+                if self._dependent(owner, key):  # a new spawn's own row: under the key the spawn just got
+                    target = keys[(owner.EDIT_KEY_OF, key)]  # type: ignore[attr-defined]
+                    locked = owner.lock_row(tx, target, list(wanted))
+                    if locked is None:
+                        raise EditError(f"{owner_name} {key}: no row to write for the new spawn")
+                    current[(owner_name, key)] = locked
                 before = current[(owner_name, key)]
                 values = {
                     column: self._value(owner, column, change.value) for column, change in wanted.items()
                 }
-                owner.check_row(tx, key, values, before)
-                _merge(affected, owner.affects(key, before))
-                real = owner.update_row(tx, key, values, before)
-                keys[(owner_name, key)] = key if real is None else real
+                owner.check_row(tx, target, values, before)
+                _merge(affected, owner.affects(target, before))
+                real = owner.update_row(tx, target, values, before)
+                keys[(owner_name, key)] = target if real is None else real
                 after = owner.lock_row(tx, keys[(owner_name, key)], list(values))
                 if after is None and values.get(ROW_FIELD) is False:
                     after = {ROW_FIELD: False}  # deleted
@@ -233,6 +244,10 @@ class EditService:
                     "edits to it are refused for now"
                 )
 
+    def _dependent(self, owner: EditOwner, key: int) -> bool:
+        """A row keyed by a new spawn's temporary key (written after it, under its real key)."""
+        return key < 0 and getattr(owner, "EDIT_KEY_OF", None) is not None
+
     def _compare(
         self, tx: Transaction, rows: Mapping[tuple[str, int], dict[str, Change]]
     ) -> tuple[list[Conflict], dict[tuple[str, int], Row]]:
@@ -240,6 +255,10 @@ class EditService:
         current: dict[tuple[str, int], Row] = {}
         for (owner_name, key), wanted in rows.items():
             owner = self._owners[owner_name]
+            if self._dependent(
+                owner, key
+            ):  # new: nothing to conflict with (save() locks it under its real key)
+                continue
             row = owner.lock_row(tx, key, list(wanted))
             if row is None:
                 conflicts.extend(
@@ -276,7 +295,17 @@ class EditService:
             if change.field in row:
                 raise EditError(f"{change.owner} {change.key} {change.field} is in the save twice")
             row[change.field] = change
-        return rows
+        # a new row first, then the rest: a new spawn's own rows need its real key (_dependent)
+        new = {k: v for k, v in rows.items() if ROW_FIELD in v and isinstance(v[ROW_FIELD].value, dict)}
+        for owner_name, key in rows:
+            parent = getattr(self._owners[owner_name], "EDIT_KEY_OF", None)
+            if key < 0 and parent is not None:
+                added = rows.get((parent, key), {}).get(ROW_FIELD)
+                if added is None or not isinstance(added.value, dict):
+                    raise EditError(
+                        f"{owner_name} {key} belongs to a new {parent} row that is not in the save"
+                    )
+        return {**new, **{k: v for k, v in rows.items() if k not in new}}
 
     def _write_log(
         self,

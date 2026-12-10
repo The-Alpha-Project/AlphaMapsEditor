@@ -16,12 +16,14 @@ from app.edits.service import Change, EditService
 from app.events.hub import EventHub
 from app.spawns.creatures.addons import CreatureAddons
 from app.spawns.creatures.owner import NEW_SPAWN_DEFAULTS, CreatureSpawns
+from app.spawns.creatures.paths import CreaturePaths
 from app.spawns.creatures.rows import blocking, references_to
 from libs.wdt.geometry import tile_of
 
 NEW = {
     "spawn_entry1": 241,
     **NEW_SPAWN_DEFAULTS,
+    "mana_percent": 0.0,
     "map": 0,
     "position_x": -9462.0,
     "position_y": 1.0,
@@ -49,6 +51,7 @@ class _World:
         self.grouped = grouped
         self.last = 0
         self.written: list[str] = []
+        self.paths: dict[int, list[tuple[Any, ...]]] = {}
 
     def fetch_one(self, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
         if "information_schema" in sql:
@@ -76,10 +79,40 @@ class _World:
             return [{"leader_guid": 1, "member_guid": params[0]}] if params[0] in self.grouped else []
         if "npc_gossip" in sql:
             return [{"textid": 8}] if params[0] == REMY else []
+        if "creature_movement" in sql:
+            columns = ("x", "y", "z", "o", "w", "d", "s")
+            return [
+                {
+                    "point": n,
+                    **dict(
+                        zip(
+                            (
+                                "position_x",
+                                "position_y",
+                                "position_z",
+                                "orientation",
+                                "waittime",
+                                "wander_distance",
+                                "script_id",
+                            ),
+                            node[2:],
+                            strict=True,
+                        )
+                    ),
+                }
+                for n, node in enumerate(self.paths.get(params[0], []), start=1)
+                if columns
+            ]
         raise AssertionError(sql)
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         self.written.append(sql)
+        if "creature_movement" in sql:
+            if sql.startswith("DELETE"):
+                self.paths.pop(params[0], None)
+            else:
+                self.paths.setdefault(params[0], []).append(params)
+            return 1
         for table, rows in self.tables.items():
             if sql.startswith(f"INSERT INTO `alpha_world_test`.{table}"):
                 columns = re.findall(r"`(\w+)`", sql.split("(", 1)[1].split(")")[0])
@@ -102,6 +135,7 @@ def _service(monkeypatch: pytest.MonkeyPatch, world: _World) -> EditService:
     owners = {
         "creature": CreatureSpawns(None, _Settings()),  # type: ignore[arg-type]
         "creature_addon": CreatureAddons(None, _Settings()),  # type: ignore[arg-type]
+        "creature_movement": CreaturePaths(_Settings()),  # type: ignore[arg-type]
     }
     return EditService(None, "alphamapsedit_test", owners, EventHub())  # type: ignore[arg-type]
 
@@ -132,8 +166,6 @@ def test_a_new_npc_needs_its_place_a_known_type_and_a_temporary_id(monkeypatch: 
             [Change("creature", -1, "__exists", False, NEW), Change("creature", -1, "movement_type", 0, 1)],
             "test",
         )
-    with pytest.raises(ValueError, match="not saved yet"):
-        service.save([Change("creature_addon", -1, "stand_state", 0, 1)], "test")
 
 
 def test_a_pooled_or_formation_npc_cannot_be_deleted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,3 +230,26 @@ def test_the_references_name_gossip_and_formations() -> None:
         ("npc_gossip", "its gossip text"),
     ]
     assert [r.table for r in blocking(found)] == ["creature_groups"]
+
+
+def test_a_new_npcs_own_looks_and_path_are_written_under_its_real_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _World()
+    path = [[-1, -9462.0, 1.0, 63.85, 0.0, 6000, 0.0, 0], [-2, -9450.0, 5.0, 63.9, 0.0, 0, 0.0, 0]]
+    saved = _service(monkeypatch, world).save(
+        [  # the dependent rows first, as a page may send them: the spawn still goes first
+            Change("creature_addon", -1, "stand_state", 0, 1),
+            Change("creature_movement", -1, "points", [], path),
+            Change("creature", -1, "__exists", False, NEW),
+        ],
+        "test",
+    )
+    assert world.tables["creature_addon"][4100001]["stand_state"] == 1
+    assert [node[1] for node in world.paths[4100001]] == [1, 2]
+    assert world.paths[4100001][0][6] == 6000
+    assert saved.rows["creature_addon"]["-1"]["stand_state"] == 1
+    assert saved.affected["creature_path"]["keys"] == [4100001]
+
+
+def test_a_new_npcs_own_row_needs_the_npc_in_the_same_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="belongs to a new creature row that is not in the save"):
+        _service(monkeypatch, _World()).save([Change("creature_addon", -1, "stand_state", 0, 1)], "test")

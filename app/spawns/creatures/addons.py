@@ -3,7 +3,8 @@
 """The one owner of a spawn's addon row (alpha_world.creature_addon, by guid = spawn id): read for the panel,
 edited (NPC step B, app/edits/field_owner.py, EDIT_OWNER "creature_addon"); a spawn without a row gets one on
 its first addon edit, made from alpha-core's column defaults (EDIT_DEFAULTS). Deleted with its spawn (edit UI
-step 3: ROW_FIELD true -> false, app/edits/field_owner.py, sent by the page in the spawn's delete).
+step 3: ROW_FIELD true -> false, app/edits/field_owner.py, sent by the page in the spawn's delete). A new
+spawn's addon is edited under its temporary key and written after it, under its real id (step 4).
 
     owner = CreatureAddons(pool, settings)
     owner.get(spawn_id) -> Row | None     display, mount, equipment, stand, sheath and emote states, auras
@@ -27,6 +28,7 @@ class CreatureAddons(FieldEditing):
     EDIT_KEY_COLUMN = "guid"
     EDIT_FIELDS = ADDON
     EDIT_ROWS = True  # for the delete with its spawn; a row is added by its first edit (EDIT_DEFAULTS)
+    EDIT_KEY_OF = "creature"  # a new spawn's addon comes under its temporary key (app/edits/service.py)
     # alpha-core's column defaults (etc/databases/world/world.sql): what a spawn without a row behaves as
     EDIT_DEFAULTS = {
         "display_id": 0,

@@ -114,9 +114,6 @@ export class PathEditor {
         return [error('Select a path node first (the path view, O: click a node), or focus an NPC\'s panel.')];
       }
       const path = this.paths.pathOf(focused.id);
-      if (path === null && focused.id < 0) {   // its own path is kept by its spawn id, which it gets when saved
-        return [error('Save the new NPC first, then give it a path (N).')];
-      }
       if (path === null) {
         const started = this.startPath(focused.id);
         if (Array.isArray(started)) return started;

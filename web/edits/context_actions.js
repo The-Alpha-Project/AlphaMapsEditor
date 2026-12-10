@@ -48,10 +48,8 @@ export class ContextActions {
       edit({ label: 'Turn to face…', key: this.key('turn.face'), run: () => loaded(() => this.report(this.turning.start())) }),
       edit({ label: 'Duplicate', key: this.key('spawn.copy'), run: () => loaded(() => this.inspector.copySpawn(id, kind)) }),
       edit({ label: 'Pick up', key: this.key('stack.pickup'), run: () => this.report(this.carry.takeSpawn(kind, id)) }),
-      ...(npc ? [id < 0 ? { label: 'Give it a path…', key: this.key('path.new_node'), disabled: true,
-        title: 'Save the new NPC first: a path is kept by its spawn id.', run: () => {} }
-        : edit({ label: this.editor.paths.pathOf(id) === null ? 'Give it a path…' : 'Add path points…',
-          key: this.key('path.new_node'), run: () => loaded(() => this.report(this.editor.startNew())) })] : []),
+      ...(npc ? [edit({ label: this.editor.paths.pathOf(id) === null ? 'Give it a path…' : 'Add path points…',
+        key: this.key('path.new_node'), run: () => loaded(() => this.report(this.editor.startNew())) })] : []),
       'separator',
       { label: 'Copy id', run: () => this.copy(String(id), `${npc ? 'NPC' : 'Game object'} spawn id ${id} copied.`) },
       { label: 'Copy .tel line', run: () => this.copyTel(this.inspector.placeOf(key)) },

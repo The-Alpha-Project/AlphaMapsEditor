@@ -54,6 +54,9 @@ class CreaturePaths:
     EDIT_KEY_COLUMN = "id"
     TABLE = "creature_movement"
     KIND = "keys"  # what the page reloads after a save: the spawn
+    EDIT_KEY_OF: str | None = (
+        "creature"  # a new spawn's path comes under its temporary key (app/edits/service.py)
+    )
 
     def __init__(self, settings: SettingsOwner) -> None:
         self._settings = settings
@@ -138,6 +141,7 @@ class CreatureTemplatePaths(CreaturePaths):
     EDIT_KEY_COLUMN = "entry"
     TABLE = "creature_movement_template"
     KIND = "entries"
+    EDIT_KEY_OF = None  # keyed by the entry
 
     def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
         super().__init__(settings)

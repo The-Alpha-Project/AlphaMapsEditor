@@ -7,7 +7,8 @@
     owner.overview(map_id) -> list[MapPoint]   every spawn of the map (None: of every map) as a point
     owner.detail(spawn_id) -> (row, pools) | None   every spawn column and its pools (the NPC inspector)
     owner.new_row(entry, map_id, temp_id) -> Row     a spawn not saved yet as its row would be:
-                                                    NEW_SPAWN_DEFAULTS (the page's draft holds its place)
+                                                    NEW_SPAWN_DEFAULTS, mana 100 % when its NPC type has
+                                                    mana, else 0 (the page's draft holds its place)
     owner.references(spawn_id) -> [Reference]       what names the spawn by its id (rows.py), for the delete
                                                     dialog
 
@@ -56,7 +57,7 @@ WORLD_DATABASE_SETTING = "alpha_core.world_database"
 # A new spawn's columns before it is placed (edit UI step 3): the most common values of alpha-core's spawns
 # (2026-12-10: respawn 300 s for 21 855 of 38 542 spawns not ignored, health 100 %, flags 0, visibility 0),
 # but standing still where it is put (the most common is wandering 5 yards: a placed NPC is placed to stand
-# there) and mana 100 % (the column's default; 0 %, the most common, leaves a caster without mana).
+# there). Mana is not a default: 100 % when the NPC type has mana, else 0 (new_row, _MANA_SQL).
 NEW_SPAWN_DEFAULTS: dict[str, Any] = {
     "spawn_entry2": 0,
     "spawn_entry3": 0,
@@ -65,7 +66,6 @@ NEW_SPAWN_DEFAULTS: dict[str, Any] = {
     "spawntimesecsmax": 300,
     "wander_distance": 0.0,
     "health_percent": 100.0,
-    "mana_percent": 100.0,
     "movement_type": 0,
     "spawn_flags": 0,
     "visibility_mod": 0.0,
@@ -119,6 +119,16 @@ FROM {db}.{table} AS r
 LEFT JOIN {db}.quest_template AS q ON q.entry = r.quest
 WHERE r.entry = %s
 ORDER BY r.quest
+"""
+
+
+# Whether an NPC type has mana as alpha-core gives it (StatManager._get_creature_base_stats: the class's mana
+# at its level from creature_classlevelstats, times the type's mana_multiplier), at its lowest level.
+_MANA_SQL = """
+SELECT t.mana_multiplier,
+       (SELECT c.mana FROM {db}.creature_classlevelstats AS c
+        WHERE c.class = t.unit_class AND c.level = LEAST(t.level_min, 255) LIMIT 1) AS mana
+FROM {db}.creature_template AS t WHERE t.entry = %s
 """
 
 
@@ -207,10 +217,16 @@ class CreatureSpawns(FieldEditing):
         return row, pools
 
     def new_row(self, entry: int, map_id: int, temp_id: int) -> Row:
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        found = fetch_one(self._pool, _MANA_SQL.format(db=database), (entry,)) if entry else None
+        has_mana = (
+            found is not None and float(found["mana_multiplier"] or 0) > 0 and int(found["mana"] or 0) > 0
+        )
         return {
             "spawn_id": temp_id,
             "spawn_entry1": entry,
             **NEW_SPAWN_DEFAULTS,
+            "mana_percent": 100.0 if has_mana else 0.0,
             "map": map_id,
             "position_x": 0.0,
             "position_y": 0.0,

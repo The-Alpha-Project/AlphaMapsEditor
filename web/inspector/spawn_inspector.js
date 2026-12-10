@@ -520,9 +520,9 @@ export class SpawnInspector {
     this.placement.start({ hit, columns, name: `copy of ${hit.name}` });
   }
 
-  // An NPC's copy: its spawn columns as the draft has them (its NPC types, respawn, movement...), placed with the
-  // look its NPC type gives it. Its addon (a pose, model, mount of its own) and its own path are rows of other
-  // owners, keyed by the spawn id a new spawn does not have yet: not copied (the hint says so).
+  // An NPC's copy: its spawn columns as the draft has them (its NPC types, respawn, movement...) and its own looks
+  // (its addon's values that differ from alpha-core's defaults: pose, model, mount, ...), written under the copy's
+  // temporary key; not its own path (the hint says so).
   async copyNpc(id) {
     const item = this.open.get(`c${id}`);
     if (item === undefined || item.detail === null || this.placement === null) return;
@@ -535,12 +535,21 @@ export class SpawnInspector {
     const entry = columns.spawn_entry1 || columns.spawn_entry2 || columns.spawn_entry3 || columns.spawn_entry4;
     if (!entry) return;
     columns.spawn_entry1 = entry;
-    const hit = await npcHit(entry, columns);
+    const defaults = item.detail.addon_defaults || {};
+    const base = item.detail.values.addon ?? defaults;
+    const looks = {};
+    for (const column of Object.keys(defaults)) {
+      const found = this.changes === null ? undefined : this.changes.valueOf('creature_addon', id, column);
+      const value = found === undefined ? base[column] : found.value;
+      if (value !== defaults[column]) looks[column] = [defaults[column], value];
+    }
+    const hit = await npcHit(entry, columns, Object.fromEntries(Object.entries(looks).map(([c, [, to]]) => [c, to])));
     if (hit === null) return;
-    const own = [item.detail.values.addon !== null && 'its own looks',
-      this.paths !== null && this.paths.pathOf(id)?.owner === 'creature_movement' && 'its own path'].filter(Boolean);
+    const ownPath = (this.paths !== null && this.paths.pathOf(id)?.owner === 'creature_movement')
+      || item.detail.movement?.path?.source === 'guid';
     this.placement.start({ kind: 'c', hit, columns, name: `copy of ${this.nameOf(item.key)}`,
-      note: own.length === 0 ? '' : `${own.join(' and ')} not copied (save, then set them)` });
+      rows: Object.keys(looks).length === 0 ? [] : [{ owner: 'creature_addon', columns: looks }],
+      note: ownPath ? 'its own path is not copied' : '' });
   }
 
   // Delete: asked first; a reference that refuses it (a MyISAM table, an NPC's formation) leaves "Ignore instead".
@@ -688,10 +697,10 @@ export class SpawnInspector {
 
 // What an NPC is placed with (edits/placement.js): {entry, creature, displays}, its look for these spawn columns as
 // a tile document would have it (POST /api/creatures/<negative id>/look), or null.
-export async function npcHit(entry, columns = {}) {
+export async function npcHit(entry, columns = {}, addon = {}) {
   const spawn = Object.fromEntries(Object.entries(columns).filter(([, value]) => typeof value === 'number'));
   const response = await fetch('/api/creatures/-1/look', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ spawn: { ...spawn, spawn_entry1: entry } }) });
+    body: JSON.stringify({ spawn: { ...spawn, spawn_entry1: entry }, addon }) });
   if (!response.ok) return null;
   const document = await response.json();
   return { entry, creature: document.creature, displays: document.creature_displays };

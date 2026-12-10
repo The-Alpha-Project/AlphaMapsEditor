@@ -42,7 +42,7 @@ export class EditSync {
     const result = await this.changes.save();
     if (result.saved !== undefined) {
       if (this.carry) this.carry.renumber(sentPaths);
-      if (this.paths) this.paths.hold(result.saved.rows);
+      if (this.paths) this.paths.hold(realKeys(result.saved.rows));
       // New spawns: shown under their real ids at once, and an open panel follows (the reload brings the rest).
       for (const [temp, columns] of Object.entries(result.saved.rows.gameobject || {})) {
         const row = columns[ROW];
@@ -202,16 +202,40 @@ const SHARED = { gameobject_template: 'Template', gameobject_quests: 'Quests of 
 const PATH_OWNERS = new Set(['creature_movement', 'creature_movement_template']);
 
 // Owners whose rows are added and deleted whole (a spawn); and the rows a spawn deleted takes along (its addon,
-// sent as its own delete; its path as an empty list, kept).
+// sent as its own delete; its path as an empty list, kept). A new NPC's own rows (its addon, its own path) go under
+// its temporary key, as plain fields: the server writes them after it, with its real id (app/edits/service.py);
+// dropped when the NPC is no longer added.
 const ROW_OWNERS = new Set(['gameobject', 'creature', 'creature_addon']);
-const SPAWN_ROWS = { creature_addon: 'creature' };
+const SPAWN_ROWS = { creature_addon: 'creature', creature_movement: 'creature' };
+
+// The saved rows with a new NPC's own rows (its addon, its path) under the real id it got, not its temporary key.
+function realKeys(rows) {
+  const real = new Map();
+  for (const [temp, columns] of Object.entries(rows.creature || {})) {
+    const row = columns[ROW];
+    if (Number(temp) < 0 && row && typeof row === 'object') real.set(temp, String(row.spawn_id));
+  }
+  if (real.size === 0) return rows;
+  const out = { ...rows };
+  for (const owner of Object.keys(SPAWN_ROWS)) {
+    if (rows[owner]) out[owner] = Object.fromEntries(Object.entries(rows[owner]).map(([key, columns]) => [real.get(key) ?? key, columns]));
+  }
+  return out;
+}
 
 export function foldRows(pending) {
   const rows = new Map();   // 'owner|key' -> {exists, columns}
   const out = [];
   const deleted = new Set(pending.filter((field) => field.field === ROW && field.value === false && field.key >= 0)
     .map((field) => `${field.owner}|${field.key}`));
+  const added = new Set(pending.filter((field) => field.field === ROW && field.value === true && field.key < 0)
+    .map((field) => `${field.owner}|${field.key}`));
   for (const field of pending) {
+    const parent = SPAWN_ROWS[field.owner];
+    if (parent !== undefined && field.key < 0) {   // a new spawn's own row
+      if (added.has(`${parent}|${field.key}`) && field.field !== ROW) out.push(field);
+      continue;
+    }
     if (!ROW_OWNERS.has(field.owner)) { out.push(field); continue; }
     // the addon of a spawn deleted: only its own delete (an edit would make a row for a spawn that is gone)
     const spawn = SPAWN_ROWS[field.owner];

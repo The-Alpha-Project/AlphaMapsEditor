@@ -12,7 +12,9 @@
 //                                             (POST /api/creatures/<negative id>/look); columns: the new spawn's
 //                                             columns but its map and position (the new spawn's defaults for Add,
 //                                             the copied spawn's for Copy); orientation null: facing the camera;
-//                                             note: said after the hint (what a copy leaves out)
+//                                             note: said after the hint (what a copy leaves out); rows: more
+//                                             rows of the new spawn, keyed by its key ([{owner, columns: {column:
+//                                             [from, to]}}]: a copied NPC's own looks), in the same undo step
 //   placement.startMove({ kind, id, name, seq, next })   move mode (.place, edits/carry.js): the carried spawn
 //                                             itself ('g' game object or 'c' NPC) follows the mouse, half see-through
 //                                             for a game object, keeping its orientation; a click puts it down (its
@@ -87,10 +89,11 @@ export class Placement {
     return this.current !== null;
   }
 
-  start({ kind = 'g', hit, columns, name, note = '' }) {
+  start({ kind = 'g', hit, columns, name, note = '', rows = [] }) {
     this.stop();
     if (this.changes.locked !== null) return;   // playing: no new edits (edits/change_set.js lock)
-    this.current = { kind, hit, columns, name, point: null, orientation: NEW[kind].orientationOf(columns) ?? null };
+    this.current = { kind, hit, columns, name, rows, point: null,
+      orientation: NEW[kind].orientationOf(columns) ?? null };
     const store = this.view.spawnStore;
     if (kind === 'c') {
       for (const [display, doc] of Object.entries(hit.displays)) store.creatureDisplays.set(Number(display), doc);
@@ -207,6 +210,8 @@ export class Placement {
     this.changes.edit([
       { owner: kind.owner, key, field: '__exists', from: false, to: true },
       ...Object.entries(columns).map(([field, to]) => ({ owner: kind.owner, key, field, from: null, to })),
+      ...current.rows.flatMap(({ owner, columns: more }) => Object.entries(more)
+        .map(([field, [from, to]]) => ({ owner, key, field, from, to }))),
     ], `add ${current.name}`);
     if (!keepGoing) {
       const placed = current.kind;
