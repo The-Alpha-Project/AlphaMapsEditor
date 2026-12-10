@@ -1,13 +1,18 @@
-// Placing a game object (step 4.5a), for Add and Copy: a half see-through preview of the template's model follows
-// the mouse, standing on the surface under the cursor (the terrain, a building's floor or a doodad:
-// renderer/line_of_sight.js surfaceHit). A left click places it: a new spawn in the change set (a temporary key,
-// its '__exists' true and every column, one undo step), shown at once by edits/draft_view.js. Shift+click places
-// and keeps going; Esc (before anything else) or the toolbar's mode ending stops. Nothing is written until Save.
+// Placing a game object (step 4.5a) or an NPC (edit UI step 3), for Add and Copy: a half see-through preview of
+// its model follows the mouse, standing on the surface under the cursor (the terrain, a building's floor or a
+// doodad: renderer/line_of_sight.js surfaceHit). A left click places it: a new spawn in the change set (a
+// temporary key, its '__exists' true and every column, one undo step), shown at once by edits/draft_view.js (an
+// NPC by edits/npc_draft.js). Shift+click places and keeps going; Esc (before anything else) or the toolbar's mode
+// ending stops. Nothing is written until Save.
 //
 //   const placement = new Placement({ view, changes, templates, panels })
-//   placement.start({ hit, columns, name })   hit: the template (GET /api/gameobject-templates); columns: the new
-//                                             spawn's columns but its map and position (template defaults for Add,
-//                                             the copied spawn's for Copy); orientation null: facing the camera
+//   placement.start({ kind, hit, columns, name, note })   kind 'g' (default) or 'c'. hit: a game object's
+//                                             template (GET /api/gameobject-templates), or an NPC's
+//                                             {entry, creature, displays}: its look as a tile document has it
+//                                             (POST /api/creatures/<negative id>/look); columns: the new spawn's
+//                                             columns but its map and position (the new spawn's defaults for Add,
+//                                             the copied spawn's for Copy); orientation null: facing the camera;
+//                                             note: said after the hint (what a copy leaves out)
 //   placement.startMove({ kind, id, name, seq, next })   move mode (.place, edits/carry.js): the carried spawn
 //                                             itself ('g' game object or 'c' NPC) follows the mouse, half see-through
 //                                             for a game object, keeping its orientation; a click puts it down (its
@@ -18,7 +23,8 @@
 //   placement.startMove({ kind, id, name, drag: true }), placement.dragTo(clientX, clientY), placement.endDrag()
 //                                             a selected spawn dragged (edits/gestures.js): the same following
 //                                             of the surface, put down at the release (its position, one undo step)
-//   placement.placeAt({ hit, columns, name }, [x, y, z])   a new game object there at once (the context menu)
+//   placement.placeAt({ kind, hit, columns, name }, [x, y, z])   a new spawn there at once (the context menu)
+//   placement.onPlaced(kind, id)              after a new spawn is placed and the mode ended
 //   placement.stop(), placement.active
 //
 // The preview is a spawn of its own in the store (PREVIEW_ID, `preview`: never picked, half see-through) moved in
@@ -27,7 +33,13 @@
 import { Vector2 } from 'three';
 import { keymap } from '../input/keymap.js';
 
-const OWNER = 'gameobject';
+// a new spawn's owner and its entry, map, position and orientation columns, per kind
+const NEW = {
+  g: { owner: 'gameobject', entry: 'spawn_entry', map: 'spawn_map', position: ['spawn_positionX', 'spawn_positionY',
+    'spawn_positionZ'], orientation: 'spawn_orientation', orientationOf: (columns) => columns.spawn_orientation },
+  c: { owner: 'creature', entry: 'spawn_entry1', map: 'map', position: ['position_x', 'position_y', 'position_z'],
+    orientation: 'orientation', orientationOf: (columns) => columns.orientation },
+};
 const CARRIED = '~carried';   // edits/carry.js
 // a moved spawn's owner and position columns, per kind
 export const MOVED = {
@@ -42,7 +54,7 @@ export class Placement {
   constructor({ view, changes, templates, panels, draft = null }) {
     Object.assign(this, { view, changes, templates, draft });
     this.current = null;   // {hit, columns, name, point, orientation}
-    this.onPlaced = null;  // (key) after a new spawn is placed and the mode ended (not while Shift+click goes on)
+    this.onPlaced = null;  // (kind, key) after a new spawn is placed and the mode ended (not while Shift+click goes on)
     this.mouse = null;
     this.press = null;
     this.hint = null;
@@ -75,20 +87,29 @@ export class Placement {
     return this.current !== null;
   }
 
-  start({ hit, columns, name }) {
+  start({ kind = 'g', hit, columns, name, note = '' }) {
     this.stop();
     if (this.changes.locked !== null) return;   // playing: no new edits (edits/change_set.js lock)
-    this.templates.set(hit.entry, hit);
-    this.current = { hit, columns, name, point: null, orientation: columns.spawn_orientation ?? null };
+    this.current = { kind, hit, columns, name, point: null, orientation: NEW[kind].orientationOf(columns) ?? null };
     const store = this.view.spawnStore;
-    store.gameobjectDisplays.set(hit.display, hit.display_doc);
-    store.gameobjects.set(PREVIEW_ID, { id: PREVIEW_ID, entry: hit.entry, exists: true, name: hit.name, type: hit.type,
-      position: [0, 0, -100000], orientation: 0, rotation: [0, 0, 0, 1], rotation_stored: [0, 0, 0, 0],
-      display: hit.display, scale: hit.size, state: columns.spawn_state ?? 1, ignored: false, preview: true });
-    this.view.spawns.refreshGameObject(PREVIEW_ID);
+    if (kind === 'c') {
+      for (const [display, doc] of Object.entries(hit.displays)) store.creatureDisplays.set(Number(display), doc);
+      store.creatures.set(PREVIEW_ID, { ...hit.creature, id: PREVIEW_ID, position: [0, 0, -100000], orientation: 0,
+        ignored: false, preview: true });
+      this.view.spawns.refreshCreature(PREVIEW_ID);
+    } else {
+      this.templates.set(hit.entry, hit);
+      store.gameobjectDisplays.set(hit.display, hit.display_doc);
+      store.gameobjects.set(PREVIEW_ID, { id: PREVIEW_ID, entry: hit.entry, exists: true, name: hit.name,
+        type: hit.type, position: [0, 0, -100000], orientation: 0, rotation: [0, 0, 0, 1],
+        rotation_stored: [0, 0, 0, 0], display: hit.display, scale: hit.size, state: columns.spawn_state ?? 1,
+        ignored: false, preview: true });
+      this.view.spawns.refreshGameObject(PREVIEW_ID);
+    }
     this.hint = document.createElement('p');
     this.hint.className = 'placement-hint';
-    this.hint.textContent = `Placing ${name}: left-click places · Shift+click places and keeps going · Esc cancels`;
+    this.hint.textContent = `Placing ${name}: left-click places · Shift+click places and keeps going · Esc cancels`
+      + (note ? ` · ${note}` : '');
     document.body.append(this.hint);
   }
 
@@ -133,10 +154,9 @@ export class Placement {
       this.draft.setMoving(null);
       return;
     }
-    this.view.spawnStore.gameobjects.delete(PREVIEW_ID);
-    this.view.spawns.refreshGameObject(PREVIEW_ID);
-    if (this.hint !== null) this.hint.remove();
-    this.hint = null;
+    const store = this.view.spawnStore;
+    if (store.creatures.delete(PREVIEW_ID)) this.view.spawns.refreshCreature(PREVIEW_ID);
+    if (store.gameobjects.delete(PREVIEW_ID)) this.view.spawns.refreshGameObject(PREVIEW_ID);
   }
 
   // The preview onto the surface under the mouse.
@@ -161,12 +181,14 @@ export class Placement {
       else this.view.spawns.placeCreature(id, point, current.facing);
       return;
     }
-    const preview = this.view.spawnStore.gameobjects.get(PREVIEW_ID);
+    const npc = current.kind === 'c';
+    const preview = (npc ? this.view.spawnStore.creatures : this.view.spawnStore.gameobjects).get(PREVIEW_ID);
     if (preview !== undefined) {
       preview.position = point;
       preview.orientation = current.facing;
     }
-    this.view.spawns.placeGameObject(PREVIEW_ID, point, current.facing, current.hit.size);
+    if (npc) this.view.spawns.placeCreature(PREVIEW_ID, point, current.facing);
+    else this.view.spawns.placeGameObject(PREVIEW_ID, point, current.facing, current.hit.size);
   }
 
   // A new spawn where the preview stands: one undo step.
@@ -178,17 +200,18 @@ export class Placement {
       return;
     }
     const key = this.changes.newKey();
-    const [x, y, z] = current.point;
-    const columns = { ...current.columns, spawn_entry: current.hit.entry, spawn_map: this.view.map.id,
-      spawn_positionX: round(x), spawn_positionY: round(y), spawn_positionZ: round(z),
-      spawn_orientation: round(current.facing) };
+    const kind = NEW[current.kind];
+    const columns = { ...current.columns, [kind.entry]: current.hit.entry, [kind.map]: this.view.map.id,
+      [kind.orientation]: round(current.facing) };
+    kind.position.forEach((column, i) => { columns[column] = round(current.point[i]); });
     this.changes.edit([
-      { owner: OWNER, key, field: '__exists', from: false, to: true },
-      ...Object.entries(columns).map(([field, to]) => ({ owner: OWNER, key, field, from: null, to })),
+      { owner: kind.owner, key, field: '__exists', from: false, to: true },
+      ...Object.entries(columns).map(([field, to]) => ({ owner: kind.owner, key, field, from: null, to })),
     ], `add ${current.name}`);
     if (!keepGoing) {
+      const placed = current.kind;
       this.stop();
-      if (this.onPlaced) this.onPlaced(key);   // main.js: the new spawn selected, its panel open
+      if (this.onPlaced) this.onPlaced(placed, key);   // main.js: the new spawn selected, its panel open
     }
   }
 
@@ -258,10 +281,10 @@ export class Placement {
     return true;
   }
 
-  // A new game object at a world point at once (the context menu's "Add a game object here"): one undo step, the
-  // same edit as a click in the placement mode, facing the camera.
-  placeAt({ hit, columns, name }, point) {
-    this.start({ hit, columns, name });
+  // A new spawn at a world point at once (the context menu's "Add an NPC here", "Add a game object here"): one
+  // undo step, the same edit as a click in the placement mode, facing the camera.
+  placeAt({ kind = 'g', hit, columns, name }, point) {
+    this.start({ kind, hit, columns, name });
     if (this.current === null) return null;
     const eye = this.view.camera.world;
     this.current.point = point;

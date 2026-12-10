@@ -8,6 +8,11 @@
 //   npcs.release(id)                  after a save: the stored spawn shows again
 //   npcs.spawnEdits(id) -> {column: value}   the spawn's columns the draft edits (movement/npc_walkers.js draftOf:
 //                                     what plays)
+//   npcs.adopt(temp, real)            after a save: a new NPC shown under its real id until its tile comes again
+// New NPCs (edit UI step 3: a negative key whose '__exists' is true in the draft) are put into the spawn store under
+// their temporary ids while they are on the current map ('map'), as the look route builds them for the draft's
+// columns (the stored spawn a new spawn's defaults), and taken out when the draft no longer adds them (undo); an NPC
+// the draft deletes ('__exists' false) is not shown.
 // A change of position or orientation alone moves the NPC's model in place (spawn_streamer.js placeCreature): it is
 // not built again, so no marker shows while it is turned or moved.
 //
@@ -26,6 +31,7 @@ const LOCAL = new Set(['position_x', 'position_y', 'position_z', 'orientation', 
   'spawntimesecsmax', 'movement_type', 'wander_distance', 'health_percent', 'mana_percent', 'spawn_flags',
   'visibility_mod', '~carried']);
 const CARRIED = '~carried';   // edits/carry.js: a carried NPC is not shown, but while it is being moved
+const ROW = '__exists';       // a row's existence (app/edits/service.py ROW_FIELD)
 
 export class NpcDraft {
   constructor({ changes, view, moving = () => null }) {
@@ -35,6 +41,10 @@ export class NpcDraft {
     this.asking = new Map();     // spawn id -> the key being asked
     this.equipmentUsers = () => [];
     this.built = new Map();      // spawn id -> {look, ignored}: what its model was last built with
+    this.synthetic = new Map();  // temporary id -> the new NPC put into the store (its tile document)
+    this.left = new Map();       // temporary id -> a new NPC as it last stood, once the draft no longer adds it (a
+                                 // save: adopt)
+    this.deleted = new Set();    // spawn ids the draft deletes
   }
 
   // Built again only when its look or ignored changed (or it has no model yet); else moved in place.
@@ -75,8 +85,10 @@ export class NpcDraft {
 
   apply() {
     const edits = this.edits();
+    const previous = this.current;
     this.current = edits;
     const store = this.view.spawnStore;
+    this.applyRows(edits, previous);
     const now = new Set([...edits[SPAWN].keys(), ...edits[ADDON].keys()].filter((id) => store.creatures.has(id)));
     if (edits[TEMPLATE].size > 0) {
       for (const [id, spawn] of store.creatures) if (edits[TEMPLATE].has(this.entryOf(id, spawn, edits))) now.add(id);
@@ -103,6 +115,66 @@ export class NpcDraft {
     }
   }
 
+  // The draft's new NPCs into the store (on this map; each once its look is known), the ones it no longer adds out;
+  // the ones it deletes hidden.
+  applyRows(edits, previous) {
+    const store = this.view.spawnStore;
+    const adding = new Set();
+    const deleted = new Set();
+    for (const field of this.changes.shown()) {
+      if (field.owner !== SPAWN || field.field !== ROW) continue;
+      if (field.key < 0 && field.value === true) adding.add(field.key);
+      if (field.key >= 0 && field.value === false) deleted.add(field.key);
+    }
+    for (const id of adding) {
+      const own = edits[SPAWN].get(id) || {};
+      if (this.synthetic.has(id) || !this.view.map.ids.includes(own.map)) continue;
+      const body = this.bodyOf(id, { entries: [], entry: null }, edits);
+      if (body.look === null) continue;
+      const key = JSON.stringify(body.look);
+      if (this.asking.get(id) === key) continue;
+      this.asking.set(id, key);
+      this.fetchLook(id, body.look).then((document) => {
+        if (this.asking.get(id) !== key) return;
+        this.asking.delete(id);
+        if (document === null || this.synthetic.has(id)) return;
+        const spawn = { ...document.creature, id, temporary: true };
+        this.synthetic.set(id, spawn);
+        store.creatures.set(id, spawn);
+        this.looks.set(id, { key, creature: document.creature });
+        this.apply();
+      }, () => this.asking.delete(id));
+    }
+    for (const [id, spawn] of [...this.synthetic]) {
+      if (adding.has(id)) continue;
+      const own = (previous && previous[SPAWN].get(id)) || {};
+      this.left.set(id, { ...spawn, position: ['position_x', 'position_y', 'position_z'].map((column, i) => own[column]
+        ?? spawn.position[i]), orientation: own.orientation ?? spawn.orientation });
+      this.synthetic.delete(id);
+      store.creatures.delete(id);
+      this.looks.delete(id);
+      this.built.delete(id);
+      this.view.spawns.refreshCreature(id);
+    }
+    const changed = [...deleted, ...this.deleted].filter((id) => deleted.has(id) !== this.deleted.has(id));
+    this.deleted = deleted;
+    for (const id of changed) this.view.spawns.refreshCreature(id);
+  }
+
+  // After a save: the new NPC under its real id at once (its tile, fetched again, then brings the stored one).
+  adopt(temp, real) {
+    const spawn = this.left.get(temp);
+    this.left.delete(temp);
+    if (spawn === undefined) return;
+    this.view.spawnStore.creatures.set(real, { ...spawn, id: real, temporary: false });
+    this.view.spawns.refreshCreature(real);
+  }
+
+  fetchLook(id, look) {
+    return fetch(`/api/creatures/${id}/look`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(look) }).then((response) => (response.ok ? response.json() : null));
+  }
+
   // What the server needs for the look (null: nothing that changes it), from the draft.
   bodyOf(id, spawn, edits) {
     const own = edits[SPAWN].get(id) || {};
@@ -118,9 +190,7 @@ export class NpcDraft {
   ask(id, key, look) {
     if (this.asking.get(id) === key) return;
     this.asking.set(id, key);
-    fetch(`/api/creatures/${id}/look`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(look) })
-      .then((response) => (response.ok ? response.json() : null))
+    this.fetchLook(id, look)
       .then((document) => {
         if (this.asking.get(id) !== key) return;   // a newer draft state was asked meanwhile
         this.asking.delete(id);
@@ -134,6 +204,7 @@ export class NpcDraft {
   }
 
   effective(id, spawn) {
+    if (this.deleted.has(id)) return null;   // deleted in the draft
     if (!this.shown.has(id)) return spawn;
     const look = this.looks.get(id);
     const own = (this.current && this.current[SPAWN].get(id)) || {};

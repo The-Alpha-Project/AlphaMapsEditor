@@ -362,8 +362,9 @@ function openEditor(text, edit, ready = false) {
   }
 }
 
-// A field that opened by itself lets go as soon as the person turns to the world: a press anywhere outside it
-// (a click or drag in 3D or on the map, a right-drag look) ends the edit as leaving the field does, and a
+// A field that opened by itself lets go as soon as the person turns to the world: a press outside the panels,
+// dialogs and menus (a click or drag in 3D or on the map, a right-drag look) ends the edit as leaving the field
+// does, and a
 // flying key pressed before anything was typed closes it without a change, so flying starts at once (the
 // keymap already counts the key as held) - not in a search, where every letter is a name's. Returns the
 // function that removes the listeners.
@@ -371,7 +372,8 @@ function holdUntilTheWorld(form, input, leave, finish, flying) {
   const start = input.value;
   const touched = () => input.value !== start;
   const press = (event) => {
-    if (form.contains(event.target)) return;
+    // the world only: a press in a panel, dialog or menu moves the focus as any press does (focusout above)
+    if (!(event.target instanceof Element) || event.target.closest('.dock-panel, .dialog-backdrop, .context-menu')) return;
     if (touched()) leave(); else finish(undefined);
   };
   const key = (event) => {

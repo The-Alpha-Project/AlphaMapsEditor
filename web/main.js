@@ -117,11 +117,11 @@ async function startWorld(settings, { changes, toolbar }) {
     const inspector = new SpawnInspector({ view, panels, settings, changes, templates, entryCounts });
     const draft = new DraftView({ changes, view, templates });
     new ConflictPanel({ changes, panels });
-    // Adding, copying and deleting game objects (step 4.5a).
+    // Adding, copying and deleting game objects (step 4.5a) and NPCs (edit UI step 3).
     const placement = new Placement({ view, changes, templates, panels, draft });
     inspector.setTools({ placement, dialogs: new Dialogs(panels) });
     const adder = new AddPanel({ panels, placement, view });
-    toolbar.addButton({ id: 'add', label: 'Add', title: 'Add a game object: search its template, then place it',
+    toolbar.addButton({ id: 'add', label: 'Add', title: 'Add an NPC or a game object: search its type, then place it',
       run: () => adder.open(), enabled: () => changes.locked === null });
     window.alphaMapsPlacement = placement;
     // NPC waypoint paths as the draft has them (paths/path_draft.js): the path view, the minimap and the walkers.
@@ -229,10 +229,10 @@ async function startWorld(settings, { changes, toolbar }) {
       actionsFor: (target) => actions.menuFor(target, null).items });
     new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu, actions, changes,
       panels, report });
-    placement.onPlaced = (id) => {   // a new spawn: selected, its panel open with Respawn time ready to type
-      selection.select({ kind: 'g', id, key: `g${id}` });
-      inspector.prepare(`g${id}`, 'respawn');
-    };   // a new spawn: its panel opens
+    placement.onPlaced = (kind, id) => {   // a new spawn: selected, its panel open with Respawn time ready to type
+      selection.select({ kind, id, key: `${kind}${id}` });
+      inspector.prepare(`${kind}${id}`, 'respawn');
+    };
     registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor, selection, menu, actions,
       settings, report });
     wireModeButtons(toolbar, { view, changes, settings });

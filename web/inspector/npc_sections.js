@@ -36,6 +36,8 @@ const WHY = {
   questTitle: 'Titles belong to quest_template (a quest panel later)',
 };
 const WHY_KEY = 'The row\'s key: never changed here';
+const WHY_NEW = 'A new NPC: save it first. This spawn\'s own values (creature_addon) are kept by its spawn id, which '
+  + 'it gets when it is saved.';
 const MOVEMENT = [{ value: 0, label: 'Stands still' }, { value: 1, label: 'Wanders' }, { value: 2, label: 'Walks a path' }];
 const WANDER_START = 5;   // yards: a spawn set to wander with radius 0 gets this (alpha-core: 0 does not move)
 
@@ -183,7 +185,9 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   // A spawn without an addon row shows alpha-core's defaults (editable: the first edit makes the row); a server
   // that sends no defaults (an older one) leaves the addon's rows read only.
   const addonValues = values.addon === null ? detail.addon_defaults ?? null : values.addon;
-  const addonEditing = addonValues === null ? null : editing('addon', id);
+  // a new NPC (not saved yet) has no spawn id for its own rows: its addon waits for the save
+  const addonEditing = addonValues === null || detail.new ? null : editing('addon', id);
+  const newOnly = ([label, cell]) => (detail.new ? [label, { ...cell, readOnly: WHY_NEW }] : [label, cell]);
   const draft = (owner, column, base) => (edit === null ? base : edit.field(owner, owner === 'creature' ? id
     : owner === 'creature_template' ? detail.entry : id, column, base).value);
   const spawnValue = (column) => draft('creature', column, values.spawn[column]);
@@ -234,15 +238,15 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   if (movement === 1) behaviour.push(fieldRow(spawnFields.get('wander_distance'), values.spawn, labels, spawnEditing));
   const stored = detail.movement.path;   // the loaded summary, when the paths of its tiles are not loaded
   if (movement === 2 || path !== null || stored !== null) {
-    behaviour.push(['Path', { text: path !== null ? pathText(path, movement) : storedPathText(stored, movement),
-      readOnly: WHY.path }]);
+    behaviour.push(['Path', { text: detail.new && path === null ? 'Save the new NPC first, then give it a path.'
+      : path !== null ? pathText(path, movement) : storedPathText(stored, movement), readOnly: WHY.path }]);
   }
   const group = detail.movement.group;
   if (group !== null) behaviour.push(['Formation', { text: formationText(group, id), readOnly: WHY.formation }]);
   if (addonValues !== null) {
-    behaviour.push(fieldRow(addonFields.get('stand_state'), addonValues, labels, addonEditing, { plain: true }));
-    behaviour.push(fieldRow({ ...addonFields.get('emote_state'), zero: 'nothing' }, addonValues, labels, addonEditing,
-      { plain: true }));
+    behaviour.push(newOnly(fieldRow(addonFields.get('stand_state'), addonValues, labels, addonEditing, { plain: true })));
+    behaviour.push(newOnly(fieldRow({ ...addonFields.get('emote_state'), zero: 'nothing' }, addonValues, labels,
+      addonEditing, { plain: true })));
   }
 
   // --- Quests -------------------------------------------------------------------------------------------
@@ -256,7 +260,7 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   const moreRows = [
     ...rows(fields.spawn, values.spawn, labels, spawnEditing, (field) => !PLACED.has(field.column)),
     ...(addonValues === null ? [] : rows(fields.addon, addonValues, labels, addonEditing,
-      (field) => !PLACED.has(field.column))),
+      (field) => !PLACED.has(field.column)).map(newOnly)),
     ['Map', { text: String(detail.map), readOnly: 'Moving to another map comes with the move tool' }],
     ['Spawn id', { text: String(id), copy: String(id), copyLabel: 'Copy the spawn id', readOnly: WHY_KEY }],
     ['Teleport', { text: `.tel coords ${detail.map} ${exact} ${fixed(orientation)}`,
@@ -318,6 +322,7 @@ function summaryOf(detail, templateValue, templateFields, labels, edit) {
   const flags = templateValue('npc_flags');
   const field = templateFields.get('npc_flags');
   if (flags && field) parts.push(field.bits.filter(([bit]) => flags & bit).map(([, label]) => label).join(', '));
+  if (detail.new) parts.push('not saved yet');
   return parts.join(' · ');
 }
 
@@ -346,7 +351,9 @@ function looksRows(detail, { addonValue, addonFields, addonValues, addonEditing,
   const name = (kind, value) => (labels[kind] || {})[String(value)] ?? (edit === null ? undefined : edit.label(kind, value));
   const whose = (own) => (own ? 'this spawn only' : 'from the NPC type');
   const cell = (column, text, own) => {
-    if (addonEditing === null) return { text: `${text} (${whose(own)})`, readOnly: 'No creature_addon row' };
+    if (addonEditing === null) {
+      return { text: `${text} (${whose(own)})`, readOnly: detail.new ? WHY_NEW : 'No creature_addon row' };
+    }
     const [, value] = fieldRow(addonFields.get(column), addonValues, labels, addonEditing);
     return { ...value, text: `${text} (${whose(own)})`, title: `${addonFields.get(column).note || ''} Editing it `
       + 'here changes this spawn only.'.trim() };

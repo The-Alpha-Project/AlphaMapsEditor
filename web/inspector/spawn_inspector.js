@@ -3,7 +3,7 @@
 // outlines it (inspector/selection_outline.js). What differs per kind is in KINDS: the detail's route
 // (GET /api/gameobjects/<spawn id>, GET /api/creatures/<spawn id>), the title and sections (inspector/go_sections.js,
 // inspector/npc_sections.js), and where it stands. Panels are keyed 'g<spawn id>' and 'c<spawn id>' (the two
-// tables' ids overlap). Game objects are editable (below); NPCs read only for now (NPC step A).
+// tables' ids overlap). Both are editable (below).
 //
 //   const inspector = new SpawnInspector({ view, panels, settings, changes, templates, entryCounts })
 //       changes    the change set (edits/change_set.js): every edit made in a panel goes there, nothing else
@@ -32,12 +32,15 @@
 // key stops play, everything goes back to the data, and the fields unlock. No NPC is paused on its own.
 // Go: from the camera's side when the spawn is on this map and near, else in front of it by its orientation;
 // on another map the map switches as .tel does; the page address follows.
-// Adding, copying, deleting game objects (step 4.5a): a panel can show a spawn not saved yet (a negative key:
-// its detail from GET /api/gameobject-templates/<entry>/new-spawn, the draft holds its columns); Copy (the
-// panel's action or Ctrl+D on the focused panel) starts the placement with the spawn's draft columns; Delete
-// (the action or the Delete key) asks first, naming what refers to the spawn (GET /api/gameobjects/<id>/
-// references), and offers "Ignore instead" (alpha-core's soft delete); a reference in a MyISAM table leaves only
-// that. After a save a new spawn's panel moves to its real id (rekey). The tools come with setTools.
+// Adding, copying, deleting game objects (step 4.5a) and NPCs (edit UI step 3): a panel can show a spawn not
+// saved yet (a negative key: its detail from GET /api/gameobject-templates/<entry>/new-spawn or
+// /api/creature-templates/<entry>/new-spawn, the draft holds its columns); Duplicate (the action bar, the context
+// menu or Ctrl+D on the selection) starts the placement with the spawn's draft columns; Delete (the same, or the
+// Delete key) asks first, naming what refers to the spawn (GET /api/gameobjects/<id>/references,
+// /api/creatures/<id>/references), and offers "Ignore instead" (alpha-core's soft delete); a reference that
+// refuses the delete (a MyISAM table, an NPC's formation) leaves only that. An NPC's delete takes its addon row and
+// its own path along (one undo step). After a save a new spawn's panel moves to its real id (rekey). The tools
+// come with setTools.
 // Editing (step 4.3): a panel's editable rows (inspector/go_sections.js) go through editorFor, which turns them
 // into change set steps; the panel shows the draft's values. An orientation edit also turns the stored rotation
 // (spawn_rotation0..3) by the same angle around the up axis when it is set; when its z and w are 0, alpha-core
@@ -90,7 +93,7 @@ const KINDS = {
     tile: (view, id) => view.spawnStore.creatures.get(id),
     title: (source, id) => npcTitle(source === undefined ? null : source.name, id),
     detailTitle: (detail, id) => npcTitle(detail.values.template === null ? null : detail.values.template.name, id),
-    detailUrl: (item) => `/api/creatures/${item.id}`,
+    detailUrl: (item, inspector) => inspector.npcDetailUrl(item.id),
     tileSections: (spawn) => npcTileSections(spawn),
     issues: (detail) => issuesOf(`c${detail.id}`, detail.display.model),
     place: (item, inspector) => {
@@ -242,6 +245,14 @@ export class SpawnInspector {
     const entry = this.draftValue({ id, kind: 'g' }, 'spawn_entry', 0);
     const map = this.draftValue({ id, kind: 'g' }, 'spawn_map', this.view.map.id);
     return `/api/gameobject-templates/${entry}/new-spawn?map=${map}&id=${id}`;
+  }
+
+  // A new NPC spawn (negative id) likewise: its NPC type's detail, the draft holds its columns.
+  npcDetailUrl(id) {
+    if (id >= 0) return `/api/creatures/${id}`;
+    const entry = this.draftValue({ id, kind: 'c' }, 'spawn_entry1', 0);
+    const map = this.draftValue({ id, kind: 'c' }, 'map', this.view.map.id);
+    return `/api/creature-templates/${entry}/new-spawn?map=${map}&id=${id}`;
   }
 
   load(item, panel, spawn) {
@@ -472,27 +483,30 @@ export class SpawnInspector {
     for (const key of [...this.open.keys()]) this.panels.close(panelId(key));
   }
 
-  // After a save: a new game object spawn's panel under its real id.
-  rekey(temp, real) {
-    if (!this.open.has(`g${temp}`)) return;
-    this.panels.close(panelId(`g${temp}`));
-    this.openPanel(`g${real}`);
+  // After a save: a new spawn's panel under its real id (kind 'g' or 'c').
+  rekey(temp, real, kind = 'g') {
+    if (!this.open.has(`${kind}${temp}`)) return;
+    const focused = this.selected !== null && this.selected.key === `${kind}${temp}`;
+    this.panels.close(panelId(`${kind}${temp}`));
+    this.openPanel(`${kind}${real}`);
+    if (focused) this.panels.focus(panelId(`${kind}${real}`));
   }
 
-  // 'copy' or 'delete' on the focused panel's game object -> whether it was taken (the key consumed: Ctrl+D is
-  // then not the browser's bookmark).
+  // 'copy' or 'delete' on the focused panel's spawn -> whether it was taken (the key consumed: Ctrl+D is then not
+  // the browser's bookmark).
   onKey(what) {
     if (this.changes === null || this.changes.locked !== null) return false;
     if (document.querySelector('.dialog-backdrop') !== null) return false;
-    const id = this.selected === null || this.selected.kind !== 'g' ? null : this.selected.id;
-    if (id === null) return false;   // game objects only, for now
-    if (what === 'copy') this.copySpawn(id);
-    else this.deleteSpawn(id);
+    const selected = this.selected;
+    if (selected === null) return false;
+    if (what === 'copy') this.copySpawn(selected.id, selected.kind);
+    else this.deleteSpawn(selected.id, selected.kind);
     return true;
   }
 
   // Copy: the placement with this spawn's columns as the draft has them (but its map and place).
-  async copySpawn(id) {
+  async copySpawn(id, kind = 'g') {
+    if (kind === 'c') { await this.copyNpc(id); return; }
     const item = this.open.get(`g${id}`);
     if (item === undefined || item.detail === null || this.placement === null) return;
     const edit = this.editorFor(item);
@@ -506,20 +520,49 @@ export class SpawnInspector {
     this.placement.start({ hit, columns, name: `copy of ${hit.name}` });
   }
 
-  // Delete: asked first; references in MyISAM tables refuse it ("Ignore instead" stays).
-  async deleteSpawn(id) {
-    const item = this.open.get(`g${id}`);
+  // An NPC's copy: its spawn columns as the draft has them (its NPC types, respawn, movement...), placed with the
+  // look its NPC type gives it. Its addon (a pose, model, mount of its own) and its own path are rows of other
+  // owners, keyed by the spawn id a new spawn does not have yet: not copied (the hint says so).
+  async copyNpc(id) {
+    const item = this.open.get(`c${id}`);
+    if (item === undefined || item.detail === null || this.placement === null) return;
+    const spawn = item.detail.values.spawn;
+    const columns = {};
+    for (const column of Object.keys(spawn)) {
+      if (['spawn_id', 'map', 'position_x', 'position_y', 'position_z'].includes(column)) continue;
+      columns[column] = this.draftValue(item, column, spawn[column]);
+    }
+    const entry = columns.spawn_entry1 || columns.spawn_entry2 || columns.spawn_entry3 || columns.spawn_entry4;
+    if (!entry) return;
+    columns.spawn_entry1 = entry;
+    const hit = await npcHit(entry, columns);
+    if (hit === null) return;
+    const own = [item.detail.values.addon !== null && 'its own looks',
+      this.paths !== null && this.paths.pathOf(id)?.owner === 'creature_movement' && 'its own path'].filter(Boolean);
+    this.placement.start({ kind: 'c', hit, columns, name: `copy of ${this.nameOf(item.key)}`,
+      note: own.length === 0 ? '' : `${own.join(' and ')} not copied (save, then set them)` });
+  }
+
+  // Delete: asked first; a reference that refuses it (a MyISAM table, an NPC's formation) leaves "Ignore instead".
+  async deleteSpawn(id, kind = 'g') {
+    const key = `${kind}${id}`;
+    const item = this.open.get(key);
     if (item === undefined || item.detail === null || this.dialogs === null) return;
-    const name = item.detail.template === null ? 'game object' : item.detail.template.name;
-    const references = id < 0 ? [] : await (await fetch(`/api/gameobjects/${id}/references`)).json();
+    const npc = kind === 'c';
+    const name = this.nameOf(key);
+    const owner = npc ? 'creature' : OWNER;
+    const route = npc ? `/api/creatures/${id}/references` : `/api/gameobjects/${id}/references`;
+    const references = id < 0 ? [] : await (await fetch(route)).json();
     const blocking = references.filter((ref) => ref.blocks);
     const items = references.map((ref) => `${ref.table} (${ref.engine}) ${ref.row}: ${ref.why}`);
     const ignore = { label: 'Ignore instead', value: 'ignore', kind: 'primary' };
     const cancel = { label: 'Cancel', value: 'cancel' };
+    const formation = blocking.some((ref) => ref.table === 'creature_groups');
     const answer = await this.dialogs.ask(blocking.length > 0 ? {
       title: `${name} ${id} cannot be deleted`,
-      message: 'A MyISAM table refers to it; those tables cannot take part in the save\'s transaction, and the reference '
-        + 'would point at nothing. Ignore it instead (alpha-core\'s soft delete: the server does not spawn it).',
+      message: (formation ? 'It walks in a formation (creature_groups), which this editor does not change yet. '
+        : 'A MyISAM table refers to it; those tables cannot take part in the save\'s transaction, and the reference '
+        + 'would point at nothing. ') + 'Ignore it instead (alpha-core\'s soft delete: the server does not spawn it).',
       items, buttons: [ignore, cancel],
     } : {
       title: `Delete ${name} ${id}?`,
@@ -528,11 +571,40 @@ export class SpawnInspector {
       items, buttons: [{ label: 'Delete', value: 'delete', kind: 'danger' }, ...(id < 0 ? [] : [ignore]), cancel],
     });
     if (answer === 'delete') {
-      this.changes.edit([{ owner: OWNER, key: id, field: '__exists', from: true, to: false }], `delete ${name} ${id}`);
-      this.panels.close(panelId(`g${id}`));
+      if (npc) await this.loadOwnPath(item);
+      this.changes.edit([{ owner, key: id, field: '__exists', from: true, to: false }, ...(npc ? this.npcRows(item) : [])],
+        `delete ${name} ${id}`);
+      this.panels.close(panelId(key));
     } else if (answer === 'ignore') {
-      this.editorFor(item).set(OWNER, id, { ignored: 1 }, 'ignore');
+      this.editorFor(item).set(owner, id, { ignored: 1 }, 'ignore');
     }
+  }
+
+  // An NPC with a path of its own: the movement tile with it fetched first when it is not loaded (movement tiles
+  // come only while the path view is on or playing), so its delete can take the path along. Waits up to 5 s.
+  async loadOwnPath(item) {
+    if (item.id < 0 || this.paths === null || item.detail.movement.path?.source !== 'guid') return;
+    if (this.paths.pathOf(item.id) !== null) return;
+    const [x, y] = item.detail.position;
+    this.view.movementStore.request({ x, y }, 1);
+    for (let waited = 0; waited < 5000 && this.paths.pathOf(item.id) === null; waited += 100) {
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+    }
+  }
+
+  // What a stored NPC's delete takes along: its addon row, and its own path (as an empty list).
+  npcRows(item) {
+    if (item.id < 0) return [];
+    const rows = [];
+    if (item.detail.values.addon !== null) {
+      rows.push({ owner: 'creature_addon', key: item.id, field: '__exists', from: true, to: false });
+    }
+    const path = this.paths === null ? null : this.paths.pathOf(item.id);
+    if (path !== null && path.owner === 'creature_movement' && path.key === item.id) {
+      const nodes = this.paths.allNodes('creature_movement', item.id);
+      if (nodes.length > 0) rows.push({ owner: 'creature_movement', key: item.id, field: 'points', from: nodes, to: [] });
+    }
+    return rows;
   }
 
   closed(key) {
@@ -612,6 +684,17 @@ export class SpawnInspector {
     // three.js (x, y, z) is world (-y, z, -x)
     return { centre: { x: -middle.z, y: -middle.x, z: middle.y }, size: Math.max(extent.x, extent.y, extent.z) };
   }
+}
+
+// What an NPC is placed with (edits/placement.js): {entry, creature, displays}, its look for these spawn columns as
+// a tile document would have it (POST /api/creatures/<negative id>/look), or null.
+export async function npcHit(entry, columns = {}) {
+  const spawn = Object.fromEntries(Object.entries(columns).filter(([, value]) => typeof value === 'number'));
+  const response = await fetch('/api/creatures/-1/look', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ spawn: { ...spawn, spawn_entry1: entry } }) });
+  if (!response.ok) return null;
+  const document = await response.json();
+  return { entry, creature: document.creature, displays: document.creature_displays };
 }
 
 // The loaded values of the editable columns, as the database stores them (app/spawns/gameobjects/owner.py).

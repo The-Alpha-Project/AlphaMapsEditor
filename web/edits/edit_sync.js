@@ -51,6 +51,13 @@ export class EditSync {
           this.inspector.rekey(Number(temp), row.spawn_id);
         }
       }
+      for (const [temp, columns] of Object.entries(result.saved.rows.creature || {})) {
+        const row = columns[ROW];
+        if (Number(temp) < 0 && row && typeof row === 'object') {
+          this.draft.creatures.adopt(Number(temp), row.spawn_id);
+          this.inspector.rekey(Number(temp), row.spawn_id, 'c');
+        }
+      }
       this.draft.hold(result.saved.rows);
       this.onSaved(result.saved);
       await this.reload(result.saved.affected);
@@ -146,13 +153,17 @@ export class EditSync {
 
   // NPCs a batch touched (NPC step B): the loaded tiles of its spawns, of the loaded spawns of its entries, and
   // for an equipment set every loaded NPC tile (which spawns carry a set is the server's); then each as stored,
-  // and any open panel.
+  // and any open panel. An NPC added comes with its tile, one deleted as gone (edit UI step 3).
   async reloadCreatures(touched) {
     const store = this.view.spawnStore;
     const keys = new Set(touched.keys || []);
     const entries = touched.entries || [];
     const all = (touched.equipment || []).length > 0;
+    const gone = new Set(touched.gone || []);
     const tiles = new Map();
+    for (const [map, row, col] of touched.tiles || []) {
+      if (this.view.map.ids.includes(map)) tiles.set(`${row}_${col}`, [row, col]);
+    }
     for (const [id, spawn] of store.creatures) {
       if (!(all || keys.has(id) || entries.includes(spawn.entry))) continue;
       keys.add(id);
@@ -171,10 +182,12 @@ export class EditSync {
     }));
     for (const id of keys) {
       if (found.has(id)) store.creatures.set(id, found.get(id));
+      else if (gone.has(id)) store.creatures.delete(id);
       this.draft.creatures.release(id);
       this.view.spawns.refreshCreature(id);
     }
-    this.inspector.reloadKeys([...keys].map((id) => `c${id}`), entries, (touched.equipment || []));
+    this.inspector.reloadKeys([...keys].filter((id) => !gone.has(id)).map((id) => `c${id}`), entries,
+      (touched.equipment || []));
   }
 }
 
@@ -188,11 +201,21 @@ const SHARED = { gameobject_template: 'Template', gameobject_quests: 'Quests of 
   creature_movement_template: 'Shared path of NPC entry' };
 const PATH_OWNERS = new Set(['creature_movement', 'creature_movement_template']);
 
+// Owners whose rows are added and deleted whole (a spawn); and the rows a spawn deleted takes along (its addon,
+// sent as its own delete; its path as an empty list, kept).
+const ROW_OWNERS = new Set(['gameobject', 'creature', 'creature_addon']);
+const SPAWN_ROWS = { creature_addon: 'creature' };
+
 export function foldRows(pending) {
   const rows = new Map();   // 'owner|key' -> {exists, columns}
   const out = [];
+  const deleted = new Set(pending.filter((field) => field.field === ROW && field.value === false && field.key >= 0)
+    .map((field) => `${field.owner}|${field.key}`));
   for (const field of pending) {
-    if (field.owner !== 'gameobject') { out.push(field); continue; }
+    if (!ROW_OWNERS.has(field.owner)) { out.push(field); continue; }
+    // the addon of a spawn deleted: only its own delete (an edit would make a row for a spawn that is gone)
+    const spawn = SPAWN_ROWS[field.owner];
+    if (spawn !== undefined && deleted.has(`${spawn}|${field.key}`) && field.field !== ROW) continue;
     const id = `${field.owner}|${field.key}`;
     if (!rows.has(id)) rows.set(id, { owner: field.owner, key: field.key, exists: undefined, columns: [] });
     const row = rows.get(id);

@@ -6,6 +6,14 @@
     owner.in_tile(map_id, row, col) -> list[CreatureSpawn]
     owner.overview(map_id) -> list[MapPoint]   every spawn of the map (None: of every map) as a point
     owner.detail(spawn_id) -> (row, pools) | None   every spawn column and its pools (the NPC inspector)
+    owner.new_row(entry, map_id, temp_id) -> Row     a spawn not saved yet as its row would be:
+                                                    NEW_SPAWN_DEFAULTS (the page's draft holds its place)
+    owner.references(spawn_id) -> [Reference]       what names the spawn by its id (rows.py), for the delete
+                                                    dialog
+
+Editing (NPC step B, edit UI step 3): every column by its field (app/edits/field_owner.py), and whole rows:
+a new spawn (ROW_FIELD with its columns, under a temporary negative key) and a delete, refused while a pool
+(MyISAM) or a formation names the spawn (rows.py).
 
 Queried per map (the table's only index) and filtered on x/y without an
 index (decided in step 2, measured at about 24 ms per tile over the network).
@@ -33,14 +41,36 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.database.pool import ConnectionPool
-from app.database.queries import Row, fetch_all, fetch_one, quote_identifier
-from app.edits.field_owner import FieldEditing
+from app.database.queries import Row, Transaction, fetch_all, fetch_one, quote_identifier
+from app.edits.field_owner import ROW_FIELD, FieldEditing
 from app.settings.owner import SettingsOwner
+from app.spawns.creatures.rows import REQUIRED_COLUMNS, blocking, references_to
 from app.spawns.creatures.types import SPAWN as SPAWN_FIELDS
+from app.spawns.gameobjects.rows import Reference
 from app.spawns.overview import MapPoint, quest_bits, quest_entries
 from app.spawns.tiles import tile_bounds
+from libs.wdt.geometry import tile_of
 
 WORLD_DATABASE_SETTING = "alpha_core.world_database"
+
+# A new spawn's columns before it is placed (edit UI step 3): the most common values of alpha-core's spawns
+# (2026-12-10: respawn 300 s for 21 855 of 38 542 spawns not ignored, health 100 %, flags 0, visibility 0),
+# but standing still where it is put (the most common is wandering 5 yards: a placed NPC is placed to stand
+# there) and mana 100 % (the column's default; 0 %, the most common, leaves a caster without mana).
+NEW_SPAWN_DEFAULTS: dict[str, Any] = {
+    "spawn_entry2": 0,
+    "spawn_entry3": 0,
+    "spawn_entry4": 0,
+    "spawntimesecsmin": 300,
+    "spawntimesecsmax": 300,
+    "wander_distance": 0.0,
+    "health_percent": 100.0,
+    "mana_percent": 100.0,
+    "movement_type": 0,
+    "spawn_flags": 0,
+    "visibility_mod": 0.0,
+    "ignored": 0,
+}
 
 _SQL = """
 SELECT s.spawn_id, s.spawn_entry1, s.spawn_entry2, s.spawn_entry3, s.spawn_entry4,
@@ -128,10 +158,25 @@ class CreatureSpawns(FieldEditing):
     EDIT_KEY_COLUMN = "spawn_id"
     EDIT_FIELDS = SPAWN_FIELDS
     EDIT_PAIRS = (("spawntimesecsmin", "spawntimesecsmax"),)
+    EDIT_ROWS = True
+    EDIT_ROW_REQUIRED = REQUIRED_COLUMNS
+    EDIT_ROW_FIXED = ("map",)
 
     def affects(self, key: int, row: Row) -> dict[str, dict[str, list[Any]]]:
-        del row
+        """The spawn; for a row added or deleted also its tile, and a deleted one as gone (pages drop it)."""
+        if row.get(ROW_FIELD) is False:  # not there: a new row's temporary key (nothing), or one deleted
+            return {} if key < 0 else {"creature": {"keys": [key], "gone": [key]}}
+        if isinstance(row.get(ROW_FIELD), dict):
+            tile_row, tile_col = tile_of(float(row["position_x"]), float(row["position_y"]))
+            return {"creature": {"keys": [key], "tiles": [[int(row["map"]), tile_row, tile_col]]}}
         return {"creature": {"keys": [key]}}
+
+    def delete_refused(self, tx: Transaction, key: int) -> str | None:
+        refused = blocking(references_to(tx, str(self._settings.get_value(WORLD_DATABASE_SETTING)), key))
+        if not refused:
+            return None
+        listed = "; ".join(f"{r.table} ({r.engine}) {r.row}: {r.why}" for r in refused)
+        return f"spawn {key} cannot be deleted: {listed}. Ignore the spawn instead"
 
     def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
         self._pool = pool
@@ -160,6 +205,27 @@ class CreatureSpawns(FieldEditing):
         entry = next((int(row[f"spawn_entry{i}"]) for i in range(1, 5) if int(row[f"spawn_entry{i}"])), 0)
         pools = fetch_all(self._pool, _POOLS_SQL.format(db=database), (spawn_id, entry))
         return row, pools
+
+    def new_row(self, entry: int, map_id: int, temp_id: int) -> Row:
+        return {
+            "spawn_id": temp_id,
+            "spawn_entry1": entry,
+            **NEW_SPAWN_DEFAULTS,
+            "map": map_id,
+            "position_x": 0.0,
+            "position_y": 0.0,
+            "position_z": 0.0,
+            "orientation": 0.0,
+        }
+
+    def references(self, spawn_id: int) -> list[Reference]:
+        pool = self._pool
+
+        class _PoolReader:
+            def fetch_all(self, sql: str, params: tuple[Any, ...] = ()) -> list[Row]:
+                return fetch_all(pool, sql, params)
+
+        return references_to(_PoolReader(), str(self._settings.get_value(WORLD_DATABASE_SETTING)), spawn_id)
 
     def overview(self, map_id: int | None) -> list[MapPoint]:
         """Every spawn of a map as a point (the minimap), or of every map with None (the search)."""

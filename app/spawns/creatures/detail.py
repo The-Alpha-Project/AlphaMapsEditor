@@ -4,6 +4,9 @@
 each table; read only. No queries of its own.
 
     creature_detail_document(spawn_id, services) -> dict | None   None: no such spawn
+    new_creature_document(entry, map_id, temp_id, services) -> dict | None   a spawn not saved yet ("new":
+        true): its NPC type's record and the spawn at the new spawn's defaults (owner.py new_row); None: no
+        such NPC type
 
     {"id", "map", "entry" (the shown one: spawn_entry1, else the first non-zero), "position", "orientation",
      "fields":  {"spawn" | "addon" | "equipment" | "template": [field]}   app/spawns/creatures/types.py
@@ -49,12 +52,25 @@ def creature_detail_document(spawn_id: int, services: SpawnServices) -> dict[str
     found = services.creatures.detail(spawn_id)
     if found is None:
         return None
-    spawn_row, pools = found
+    return _document(spawn_id, found[0], found[1], services)
+
+
+def new_creature_document(
+    entry: int, map_id: int, temp_id: int, services: SpawnServices
+) -> dict[str, Any] | None:
+    if services.creature_templates.get(entry) is None:
+        return None
+    document = _document(temp_id, services.creatures.new_row(entry, map_id, temp_id), [], services)
+    document["new"] = True
+    return document
+
+
+def _document(spawn_id: int, spawn_row: Row, pools: list[Row], services: SpawnServices) -> dict[str, Any]:
     entry = next(
         (int(spawn_row[f"spawn_entry{i}"]) for i in range(1, 5) if int(spawn_row[f"spawn_entry{i}"])), 0
     )
     template = services.creature_templates.get(entry) if entry else None
-    addon = services.creature_addons.get(spawn_id)
+    addon = services.creature_addons.get(spawn_id) if spawn_id >= 0 else None
     equipment_entry, source = None, None
     if addon is not None and int(addon["equipment_id"]) > 0:
         equipment_entry, source = int(addon["equipment_id"]), "addon"
@@ -89,7 +105,9 @@ def creature_detail_document(spawn_id: int, services: SpawnServices) -> dict[str
         "equipment_users": services.equipment.users(equipment_entry) if equipment_entry else 0,
         "addon_defaults": services.creature_addons.EDIT_DEFAULTS,
         "quests": {"starts": [_quest(q) for q in starts], "ends": [_quest(q) for q in ends]},
-        "movement": services.movement.for_spawn(spawn_id, entry),
+        "movement": services.movement.for_spawn(spawn_id, entry)
+        if spawn_id >= 0
+        else {"path": None, "group": None},
         "pools": [
             {
                 "kind": p["kind"],

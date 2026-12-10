@@ -46,15 +46,18 @@ export class ContextActions {
       ...extra,
       { label: 'Focus', key: this.key('camera.focus'), run: () => this.report(this.focus.go()) },
       edit({ label: 'Turn to face…', key: this.key('turn.face'), run: () => loaded(() => this.report(this.turning.start())) }),
-      ...(npc ? [] : [edit({ label: 'Duplicate', key: this.key('spawn.copy'), run: () => loaded(() => this.inspector.copySpawn(id)) })]),
+      edit({ label: 'Duplicate', key: this.key('spawn.copy'), run: () => loaded(() => this.inspector.copySpawn(id, kind)) }),
       edit({ label: 'Pick up', key: this.key('stack.pickup'), run: () => this.report(this.carry.takeSpawn(kind, id)) }),
-      ...(npc ? [edit({ label: this.editor.paths.pathOf(id) === null ? 'Give it a path…' : 'Add path points…',
-        key: this.key('path.new_node'), run: () => loaded(() => this.report(this.editor.startNew())) })] : []),
+      ...(npc ? [id < 0 ? { label: 'Give it a path…', key: this.key('path.new_node'), disabled: true,
+        title: 'Save the new NPC first: a path is kept by its spawn id.', run: () => {} }
+        : edit({ label: this.editor.paths.pathOf(id) === null ? 'Give it a path…' : 'Add path points…',
+          key: this.key('path.new_node'), run: () => loaded(() => this.report(this.editor.startNew())) })] : []),
       'separator',
       { label: 'Copy id', run: () => this.copy(String(id), `${npc ? 'NPC' : 'Game object'} spawn id ${id} copied.`) },
       { label: 'Copy .tel line', run: () => this.copyTel(this.inspector.placeOf(key)) },
-      ...(npc ? [] : ['separator', edit({ label: 'Delete…', key: this.key('spawn.delete'), danger: true,
-        run: () => loaded(() => this.inspector.deleteSpawn(id)) })]),
+      'separator',
+      edit({ label: 'Delete…', key: this.key('spawn.delete'), danger: true,
+        run: () => loaded(() => this.inspector.deleteSpawn(id, kind)) }),
     ];
     const kindName = npc ? 'NPC' : 'game object';
     const label = this.selection.label(target);   // its name, or "NPC 80326" before its panel has loaded
@@ -84,7 +87,8 @@ export class ContextActions {
     const where = at === null ? 'Here' : `Here · ${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)}`;
     const items = [...extra];
     if (point !== null) {
-      items.push(edit({ label: 'Add a game object here…', run: () => this.adder.open({ at: point }) }));
+      items.push(edit({ label: 'Add an NPC here…', run: () => this.adder.open({ at: point, kind: 'c' }) }));
+      items.push(edit({ label: 'Add a game object here…', run: () => this.adder.open({ at: point, kind: 'g' }) }));
       if (top !== undefined) {
         items.push(edit({ label: `Put down ${top.name}`, key: this.key('stack.place'),
           run: () => this.report(this.carry.putDownAtPoint(point)) }));

@@ -32,7 +32,8 @@
 // An NPC's stand and emote states (creature_addon, step 3.8d) pick what it plays while it stands, frozen or
 // playing (unitState); its Stand varies while playing by the client's pick (mdx/mdx_tracks.js StandSchedule).
 // Placement (step 4.5a): a spawn with `preview` (edits/placement.js) is drawn half see-through, is never picked
-// (entry.preview), and moves with placeGameObject(id, [x, y, z], orientation) without being built again.
+// (entry.preview), and moves with placeGameObject(id, [x, y, z], orientation) without being built again (an NPC's,
+// edit UI step 3, with placeCreature).
 // Edits (step 4.3): a game object is shown as the draft has it (draft(id, spawn) -> the spawn as edited, from
 // edits/draft_view.js), and refreshGameObject(id) builds it again after the draft or the stored spawn changed;
 // an NPC likewise (NPC step B: creatureDraft(id, spawn), refreshCreature(id): its model, mount, rider and worn
@@ -150,7 +151,9 @@ export class SpawnStreamer {
     } else if (display !== undefined && display.model !== null) {
       const matrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
         new Vector3().setScalar(spawn.scale));
-      instance = this.addInstance(`c${id}`, this.creatureVariant(spawn.display, display), 'creature', spawn, matrix);
+      const variant = spawn.preview ? this.creatureVariant(spawn.display, display, alphaOf(display) * PREVIEW_ALPHA)
+        : this.creatureVariant(spawn.display, display);   // the placement preview (edits/placement.js): half see-through
+      instance = this.addInstance(`c${id}`, variant, 'creature', spawn, matrix);
       const state = unitState(id, spawn);
       if (instance !== undefined && state !== undefined) instance.state = state;
       this.addWorn(id, spawn, display, matrix);
@@ -162,7 +165,8 @@ export class SpawnStreamer {
       : display === undefined ? null : display.collision_height;
     const collisionHeight = height === null || height === undefined ? null
       : height * (mountDisplay !== null ? 1 : spawn.scale);
-    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance, collisionHeight });
+    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance, collisionHeight,
+      preview: spawn.preview === true });
   }
 
   // A walking NPC's place (three.js), from movement/npc_walkers.js: its entry follows, so its marker walks too

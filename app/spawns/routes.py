@@ -53,7 +53,15 @@ POST /api/creatures/<spawn_id>/look   (the NPC draft in 3D, read only; nothing i
     body {"spawn": {column: value}, "addon": {...}, "template": {...},
           "equipment": {set entry: {column: value}}}: the draft's values over the stored ones
     -> {"creature": the spawn as a tile document has it, "creature_displays": {id: display}}: display, scale,
-    weapons, mount, stand and emote state as they would be
+    weapons, mount, stand and emote state as they would be. A negative spawn id is a spawn not saved yet: the
+    draft's spawn values (spawn_entry1 its NPC type) over a new spawn's defaults.
+
+GET /api/creature-templates/<entry>/new-spawn?map=<map>&id=<temporary id>
+    the detail document of an NPC spawn not saved yet (edit UI step 3): as GET /api/creatures/<id>, the spawn
+    at its defaults (creatures/owner.py NEW_SPAWN_DEFAULTS), no addon, path or pools, "new": true
+GET /api/creatures/<spawn id>/references
+    [{table, engine, row, why, blocks}]: what names this NPC spawn by its id (creatures/rows.py); blocks: a
+    pool (MyISAM) or a formation, so a delete is refused
 
 GET /api/gameobjects/<spawn_id>     (the GO inspector, read only; 404 when no such spawn)
     {"id", "entry", "map", "position", "orientation",
@@ -96,13 +104,15 @@ from typing import Any
 
 from flask import Blueprint, Response, jsonify, request
 
+from app.database.queries import Row
 from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
 from app.references.owner import KINDS, ReferenceOwner
-from app.spawns.creatures.detail import creature_detail_document
+from app.spawns.creatures.detail import creature_detail_document, new_creature_document
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn, QuestLink
 from app.spawns.creatures.owner import _spawn as _creature_spawn
+from app.spawns.creatures.rows import blocking
 from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn
 from app.spawns.gameobjects.types import (
     TYPE_NAMES,
@@ -176,6 +186,35 @@ def _add_creature_routes(blueprint: Blueprint, services: SpawnServices) -> None:
 
     blueprint.add_url_rule("/api/creatures/<int:spawn_id>", view_func=creature, methods=["GET"])
 
+    def new_creature(entry: int) -> tuple[Response, int]:
+        try:
+            map_id = int(request.args.get("map", "0"))
+            temp_id = int(request.args.get("id", "-1"))
+        except ValueError:
+            return jsonify({"error": "map and id are numbers"}), 400
+        document = new_creature_document(entry, map_id, min(temp_id, -1), services)
+        if document is None:
+            return jsonify({"error": f"no creature_template {entry}"}), 404
+        return jsonify(document), 200
+
+    blueprint.add_url_rule(
+        "/api/creature-templates/<int:entry>/new-spawn", view_func=new_creature, methods=["GET"]
+    )
+
+    def creature_references(spawn_id: int) -> tuple[Response, int]:
+        found = services.creatures.references(spawn_id)
+        stops = set(map(id, blocking(found)))
+        return jsonify(
+            [
+                {"table": r.table, "engine": r.engine, "row": r.row, "why": r.why, "blocks": id(r) in stops}
+                for r in found
+            ]
+        ), 200
+
+    blueprint.add_url_rule(
+        "/api/creatures/<int:spawn_id>/references", view_func=creature_references, methods=["GET"]
+    )
+
     def creature_look(spawn_id: int) -> tuple[Response, int]:
         body = request.get_json(silent=True) or {}
         document = creature_look_document(spawn_id, body, services)
@@ -183,7 +222,9 @@ def _add_creature_routes(blueprint: Blueprint, services: SpawnServices) -> None:
             return jsonify({"error": f"no creature spawn {spawn_id}"}), 404
         return jsonify(document), 200
 
-    blueprint.add_url_rule("/api/creatures/<int:spawn_id>/look", view_func=creature_look, methods=["POST"])
+    blueprint.add_url_rule(
+        "/api/creatures/<int(signed=True):spawn_id>/look", view_func=creature_look, methods=["POST"]
+    )
 
 
 def _add_minimap_routes(blueprint: Blueprint, services: SpawnServices) -> None:
@@ -614,7 +655,12 @@ def creature_look_document(
     """One NPC as a tile document would show it with the draft's values (app/spawns/creatures/owner.py _spawn,
     tile_document's helpers): what the page needs to draw a draft display, scale, equipment, mount or
     state."""
-    found = services.creatures.detail(spawn_id)
+    if spawn_id < 0:  # a spawn not saved yet: the draft names its NPC type
+        spawn_draft = _numbers(draft.get("spawn"))
+        new = services.creatures.new_row(int(spawn_draft.get("spawn_entry1") or 0), 0, spawn_id)
+        found: tuple[Row, list[Row]] | None = (new, [])
+    else:
+        found = services.creatures.detail(spawn_id)
     if found is None:
         return None
     spawn_row = {**found[0], **_numbers(draft.get("spawn"))}
@@ -622,7 +668,7 @@ def creature_look_document(
     entry = next((e for e in entries if e), 0)
     template = services.creature_templates.get(entry) if entry else None
     template = None if template is None else {**template, **_numbers(draft.get("template"))}
-    addon_row = services.creature_addons.get(spawn_id)
+    addon_row = services.creature_addons.get(spawn_id) if spawn_id >= 0 else None
     addon_draft = _numbers(draft.get("addon"))
     if addon_row is None and addon_draft:
         addon_row = {**(services.creature_addons.EDIT_DEFAULTS or {}), "guid": spawn_id}
