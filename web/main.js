@@ -8,6 +8,7 @@ import { readStart } from './camera/address.js';
 import { keymap } from './input/keymap.js';
 import { CameraFocus } from './camera/camera_focus.js';
 import { TopView } from './camera/top_view.js';
+import { CameraZoom } from './camera/camera_zoom.js';
 import { CheatSheet, keyLines } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
@@ -150,6 +151,8 @@ async function startWorld(settings, { changes, toolbar }) {
     // F: the camera in front of the selection, looking at it (camera/camera_focus.js)
     window.alphaMapsFocus = new CameraFocus({ view, inspector, paths: pathEditor,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
+    // The wheel in 3D: towards the pointer, or the selection after F (camera/camera_zoom.js)
+    new CameraZoom({ view, settings, focus: window.alphaMapsFocus, placement });
     // T: the top view with its height cut (camera/top_view.js)
     window.alphaMapsTopView = new TopView({ view, settings, focus: window.alphaMapsFocus,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });

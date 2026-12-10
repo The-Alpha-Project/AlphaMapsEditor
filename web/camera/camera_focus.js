@@ -57,14 +57,32 @@ export class CameraFocus {
         + `${keymap.binding('camera.focus')}.`)];
     }
     const camera = this.view.camera;
-    if (camera.top !== null) {   // the top view: centred on it
+    if (camera.top !== null) {   // the top view: centred on it (and the wheel zooms about it)
       camera.top.x = target.centre.x;
       camera.top.y = target.centre.y;
+      camera.top.anchored = true;
       camera.place();
       return [info(`Top view centred on ${target.label}.`)];
     }
     this.look(target.centre, target.angle, target.distance);
+    this.anchor = { centre: target.centre, placed: this.snapshot() };   // the 3D zoom moves towards it (camera_zoom.js)
     return [info(`Focus on ${target.label}${target.kind === 'node' ? '' : ', from in front'}.`)];
+  }
+
+  // Where the camera is, to tell whether something else moved it since (the anchor then no longer holds).
+  snapshot() {
+    const c = this.view.camera;
+    return { x: c.world.x, y: c.world.y, z: c.world.z, facing: c.facing, pitch: c.pitch };
+  }
+
+  // The selection F looked at, while the camera has not been moved by anything else since (the 3D zoom keeps it).
+  anchored() {
+    if (!this.anchor || this.view.camera.top !== null) return null;
+    const now = this.snapshot();
+    const then = this.anchor.placed;
+    const same = Math.hypot(now.x - then.x, now.y - then.y, now.z - then.z) < 0.01
+      && Math.abs(now.facing - then.facing) < 1e-4 && Math.abs(now.pitch - then.pitch) < 1e-4;
+    return same ? this.anchor.centre : null;
   }
 
   // The camera `distance` yards from `centre` in the direction `angle` (world radians), a little above, looking at it.

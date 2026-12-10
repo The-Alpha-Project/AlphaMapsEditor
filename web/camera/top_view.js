@@ -8,13 +8,15 @@
 // trees. It starts CUT_ABOVE yards above the floor under the selection or the camera (renderer/floor_near.js
 // floorBelow); Shift+wheel moves it (CUT_STEP a notch), the up and down keys too, R puts it back. A small line at
 // the bottom says the cut's height and how far it is above that floor.
-// Zoom: the wheel, towards the point under the pointer (ZOOM_PER_NOTCH a notch). The movement keys pan.
+// Zoom: the wheel (the keymap's camera.zoom, shared with the 3D view: camera/camera_zoom.js), camera.zoom_per_notch a
+// notch, towards the point under the pointer; centred on the selection (T opened on one, or F pressed in the top
+// view) about the centre, so the selection stays there until the view is panned. The movement keys pan.
 // Everything that works in 3D works in the top view, through the same camera (camera.camera is the orthographic
 // one): placing, dragging, Ctrl+clicks and the carried stack, path nodes and N (each casts its ray from the view).
 // While it is on: streaming covers the visible area (the radii, page-only overrides of their settings, at least
 // the view's half-diagonal, within CAPS), fog is off, and portal culling is off (every group of every building is
 // drawn, the terrain whole: wmo/wmo_portals.js everything). Keys and wheel through the keymap (input/keymap.js):
-// view.top (T), view.top_zoom (Wheel), view.top_cut (Shift+Wheel), view.top_cut_reset (R).
+// view.top (T), camera.zoom (Wheel), view.top_cut (Shift+Wheel), view.top_cut_reset (R).
 
 import { info } from '../commands/commands.js';
 import { keymap } from '../input/keymap.js';
@@ -23,7 +25,6 @@ import { floorBelow } from '../renderer/floor_near.js';
 const CUT_ABOVE = 3;          // yards above the floor the cut starts (above an NPC's head, under most ceilings)
 const CUT_STEP = 0.5;         // yards a wheel notch moves the cut
 const START_HALF = 25;        // yards from the centre to the top edge when the top view opens
-const ZOOM_PER_NOTCH = 1.15;
 const MARGIN = 20;            // yards beyond the view's half-diagonal streamed
 // radius settings overridden while the top view is on, each at least the view's reach and at most its cap
 const CAPS = {
@@ -71,7 +72,7 @@ export class TopView {
     // the floor under the selection (its feet: a little under its centre) or under the camera's eye
     const height = target === null ? camera.world.z : target.centre.z;
     this.floor = floorBelow(this.view, x, y, height);
-    camera.enterTop({ x, y, cut: this.floor + CUT_ABOVE, half: START_HALF });
+    camera.enterTop({ x, y, cut: this.floor + CUT_ABOVE, half: START_HALF, anchored: target !== null });
     this.view.portalView.everything = true;
     return [info(`Top view${target === null ? '' : ` on ${target.label}`}: wheel zooms, Shift+wheel moves the height cut `
       + `(${keymap.binding('view.top_cut_reset')} resets it), ${keymap.binding('view.top')} goes back.`)];
@@ -91,12 +92,14 @@ export class TopView {
       event.preventDefault();
       this.view.camera.top.cut -= notches * CUT_STEP;   // the wheel away from you raises it
       this.view.camera.place();
-    } else if (keymap.mouse('view.top_zoom', event, 'wheel')) {
+    } else if (keymap.mouse('camera.zoom', event, 'wheel')) {
       event.preventDefault();
+      // centred on the selection (T on one, or F): about the centre, so it stays there; else towards the pointer
       const rect = this.view.canvas.getBoundingClientRect();
-      const ndcX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      const ndcY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-      this.view.camera.zoomTop(ndcX, ndcY, ZOOM_PER_NOTCH ** notches);
+      const anchored = this.view.camera.top.anchored;
+      const ndcX = anchored ? 0 : ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = anchored ? 0 : -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      this.view.camera.zoomTop(ndcX, ndcY, Number(this.settings.value('camera.zoom_per_notch') ?? 1.15) ** notches);
     }
   }
 

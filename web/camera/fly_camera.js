@@ -20,10 +20,11 @@
 // straight down, north up, centred on top.x, top.y, standing at the height cut top.cut with its near plane there,
 // so everything above the cut is not drawn (roofs, upper floors, tree crowns); top.half yards from the centre to the
 // top edge of the view (the zoom). world is (x, y, cut) meanwhile (streaming and levels of detail measure from it).
-// The movement keys pan (W north, S south, A west, D east, at the view's height a second x the speed level's share),
+// The movement keys pan (W north, S south, A west, D east, at 0.6 of the view's height a second; Shift faster),
 // up and down move the cut. The look drag does nothing.
 //   camera.enterTop({x, y, cut, half}), camera.exitTop()   back where the camera was
-//   camera.top                       {x, y, cut, half} or null
+//   camera.top                       {x, y, cut, half, anchored} or null; anchored: centred on the selection (T on
+//                                    one, or F): the wheel zooms about the centre, until the view is panned
 //   camera.zoomTop(ndcX, ndcY, factor)   the half-height times factor, the point under (ndcX, ndcY) kept in place
 //   camera.pointTop(ndcX, ndcY) -> {x, y}   the world point under a point of the view
 
@@ -34,7 +35,7 @@ import { worldToThree } from '../renderer/coordinates.js';
 const MAX_PITCH = Math.PI / 2 - 0.01;
 const TOP_DEPTH = 4000;      // yards below the cut the top view draws
 const TOP_HALF = [3, 2500];  // the top view's zoom: yards from the centre to the top edge
-const TOP_PAN = 1.0;         // the view's height a second at speed level 1
+const TOP_PAN = 0.6;         // the view's height a second (x camera.sprint_multiplier with Shift)
 const TOP_CUT_SPEED = 6;     // yards a second the up and down keys move the cut
 
 export class FlyCamera {
@@ -79,9 +80,9 @@ export class FlyCamera {
     this.perspective.updateProjectionMatrix();
   }
 
-  enterTop({ x, y, cut, half }) {
+  enterTop({ x, y, cut, half, anchored = false }) {
     if (this.top === null) this.saved = { world: { ...this.world }, facing: this.facing, pitch: this.pitch };
-    this.top = { x, y, cut, half: Math.min(Math.max(half, TOP_HALF[0]), TOP_HALF[1]) };
+    this.top = { x, y, cut, half: Math.min(Math.max(half, TOP_HALF[0]), TOP_HALF[1]), anchored };
     this.place();
   }
 
@@ -161,11 +162,9 @@ export class FlyCamera {
     if (keymap.held('camera.up') || keymap.held('camera.up_alt')) up += 1;
     if (keymap.held('camera.down') || keymap.held('camera.down_alt')) up -= 1;
     if (north === 0 && west === 0 && up === 0) return;
-    const multipliers = String(this.settings.value('camera.speed_multipliers')).split(',').map(Number);
-    const level = Math.min(Math.max(this.level, 1), multipliers.length);
-    const share = multipliers[level - 1] / multipliers[0];
+    if (north !== 0 || west !== 0) this.top.anchored = false;   // panned: the wheel zooms about the pointer again
     const sprint = keymap.held('camera.sprint') ? this.settings.value('camera.sprint_multiplier') : 1;
-    const step = this.top.half * 2 * TOP_PAN * Math.sqrt(share) * sprint * seconds;
+    const step = this.top.half * 2 * TOP_PAN * sprint * seconds;
     this.top.x += north * step;
     this.top.y += west * step;
     this.top.cut += up * TOP_CUT_SPEED * sprint * seconds;
