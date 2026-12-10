@@ -10,7 +10,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | --- | --- |
 | `main.js` | Entry point: builds the parts, wires events, starts the 3D view once the settings are there. The address can give the camera's start: `/#map=0&x=…&y=…&z=…&facing=…&pitch=…` |
 | `events/` | One `EventSource` for the whole page; passes events on by topic (settings, status). |
-| `settings/` | `LiveSettings` (the client's copy of the settings) and the settings table. |
+| `settings/` | `LiveSettings` (the client's copy of the settings) and the settings table, with its filter box (the search owner's language, matched by the server). |
 | `status/` | The status panel. |
 | `renderer/world_view.js` | The 3D view: renderer, scene and frame loop (camera → minimap → light → uniforms → streaming → sky → rendering → stats). |
 | `renderer/coordinates.js` | World axes ↔ three.js axes, tiles and distances (the same numbers as `libs/wdt/geometry.py`). |

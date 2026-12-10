@@ -4,6 +4,9 @@
 
     owner = SearchOwner(pool, settings, creatures, gameobjects, locations)
     owner.search(text, map_id, include_ignored=False, limit=100) -> SearchResult   raises QueryError
+    owner.settings(text) -> [setting key]   the settings whose name, label (the name in words), description or
+                                            group match the query (the Status and settings filter, edit UI
+                                            step 4); the same language, without types; raises QueryError
 
 What is searched: every NPC and game object spawn on every map (through the spawn owners' overview), every
 teleport location (through the LocationOwner), and quests by title or id (quest_template, read here), which
@@ -162,6 +165,39 @@ class SearchOwner:
                     found.update(named.keys)
         return found
 
+    # --- settings ------------------------------------------------------------------------------
+
+    def settings(self, text: str) -> list[str]:
+        """The keys of the settings the query matches, in the settings' order; an empty query: every one."""
+        listed = self._settings.list_settings()
+        if not text.strip():
+            return [setting.key for setting in listed]
+        node = parse(text)
+        texts = {
+            setting.key: (setting.key, setting_label(setting.key), setting.description, setting.category)
+            for setting in listed
+        }
+        budget = RegexBudget()
+        found = self._settings_matching(node, texts, set(texts), budget)
+        return [setting.key for setting in listed if setting.key in found]
+
+    def _settings_matching(
+        self, node: Node, texts: dict[str, tuple[str, ...]], universe: set[str], budget: RegexBudget
+    ) -> set[str]:
+        if isinstance(node, Term):
+            if node.type is not None:
+                raise QueryError("settings have no types (npc:, go:, quest:, tel:)", node.position)
+            try:
+                test = _test(node)
+                budget.check()
+            except RegexRefused as error:
+                raise QueryError(str(error), node.position) from error
+            return {key for key, parts in texts.items() if any(test(part) for part in parts)}
+        if isinstance(node, Not):
+            return universe - self._settings_matching(node.operand, texts, universe, budget)
+        parts = [self._settings_matching(operand, texts, universe, budget) for operand in node.operands]
+        return set.intersection(*parts) if isinstance(node, And) else set.union(*parts)
+
     def _tiers(self, index: _Index, term: Term) -> set[Key]:
         if term.kind == "number":
             return self._term(index, term, RegexBudget())
@@ -234,6 +270,11 @@ class SearchOwner:
         named["quest"] = list(quests.values())
         universe = {type_: {key for key in hits if key[0] == type_} for type_ in ("npc", "go", "tel")}
         return _Index(hits, named, spawn_ids, universe)
+
+
+def setting_label(key: str) -> str:
+    """A setting's name in words: "render.play_key" -> "play key" (the part after its group)."""
+    return key.rsplit(".", 1)[-1].replace("_", " ")
 
 
 def _term_types(term: Term) -> list[str]:

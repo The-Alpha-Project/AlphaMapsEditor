@@ -71,6 +71,8 @@ function main() {
     groups: document.querySelector('#settings-groups'),
     version: document.querySelector('#settings-version'),
     message: document.querySelector('#settings-message'),
+    search: document.querySelector('#settings-search'),
+    searchMessage: document.querySelector('#settings-search-message'),
   });
 
   // Edits: the one change set (draft, undo, redo) and its toolbar buttons; every panel's edits go through it.

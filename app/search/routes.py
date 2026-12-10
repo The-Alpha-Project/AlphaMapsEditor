@@ -8,6 +8,10 @@ GET /api/search?q=<query>&map=<current map>&ignored=0|1&limit=<per type, default
         types "npc", "go", "tel"; hits on the current map first, at most `limit` per type; on_map: every match
         on the current map
     400 {"error", "position"}   an invalid query: the message and where (0-based)
+
+GET /api/search/settings?q=<query>
+    200 {"keys": [setting key]}   the settings whose name, label, description or group match (every one for an
+                                  empty query); 400 as above
 """
 
 from typing import Any
@@ -57,4 +61,13 @@ def build_search_blueprint(owner: SearchOwner) -> Blueprint:
         return jsonify(document), 200
 
     blueprint.add_url_rule("/api/search", view_func=search, methods=["GET"])
+
+    def settings() -> tuple[Response, int]:
+        try:
+            keys = owner.settings(request.args.get("q", ""))
+        except QueryError as error:
+            return jsonify({"error": error.message, "position": error.position}), 400
+        return jsonify({"keys": keys}), 200
+
+    blueprint.add_url_rule("/api/search/settings", view_func=settings, methods=["GET"])
     return blueprint

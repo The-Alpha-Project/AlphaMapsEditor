@@ -1,6 +1,11 @@
 // Status-page table of all settings, grouped by category. Editing a value
 // saves it through LiveSettings; the update then comes back over SSE like any
 // other change, so this tab and every other open tab update the same way.
+// The filter box (edit UI step 4) shows only the settings the search owner finds for what is typed (GET
+// /api/search/settings: name, label, description and group, the search language without types), as you type;
+// a group with none left is hidden; an invalid query says why and shows everything.
+
+const FILTER_DELAY_MS = 150;
 
 export class SettingsTable {
   constructor(liveSettings, elements) {
@@ -9,7 +14,44 @@ export class SettingsTable {
     this.versionLabel = elements.version;
     this.message = elements.message;
     this.rows = new Map();   // key -> <tr>
+    this.search = elements.search ?? null;
+    this.searchMessage = elements.searchMessage ?? null;
+    this.request = 0;
+    this.timer = null;
+    if (this.search !== null) {
+      this.search.addEventListener('input', () => {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.filter(), FILTER_DELAY_MS);
+      });
+    }
     liveSettings.onChange((changedKeys) => this.render(changedKeys));
+  }
+
+  // Only the settings the query finds; every one for an empty query or an invalid one (which says why).
+  async filter() {
+    const request = ++this.request;
+    const text = this.search.value;
+    let keys = null;
+    let said = '';
+    if (text.trim() !== '') {
+      try {
+        const response = await fetch(`/api/search/settings?q=${encodeURIComponent(text)}`);
+        const body = await response.json();
+        if (response.ok) keys = new Set(body.keys);
+        else said = `${body.error} (at ${body.position + 1}): showing every setting.`;
+      } catch (error) {
+        said = `The search did not answer (${error.message}).`;
+      }
+    }
+    if (request !== this.request) return;   // a newer query is on its way
+    for (const [key, row] of this.rows) row.hidden = keys !== null && !keys.has(key);
+    for (const table of this.groups.querySelectorAll('table')) {
+      const shown = [...table.rows].some((row) => !row.hidden);
+      table.hidden = !shown;
+      table.previousElementSibling.hidden = !shown;   // its heading
+    }
+    if (keys !== null && keys.size === 0) said = 'No setting matches.';
+    if (this.searchMessage !== null) this.searchMessage.textContent = said;
   }
 
   render(changedKeys) {
@@ -37,6 +79,7 @@ export class SettingsTable {
       sections.push(heading, table);
     }
     this.groups.replaceChildren(...sections);
+    if (this.search !== null && this.search.value.trim() !== '') this.filter();
   }
 
   buildRow(setting) {
