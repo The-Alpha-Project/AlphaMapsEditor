@@ -16,7 +16,8 @@
 //   inspector.onFocused(listener), inspector.nameOf(key), inspector.loaded(key) -> Promise<item | null>
 //   inspector.placeOf(key) -> {x, y, z, orientation} | null   as the draft has it
 //   inspector.turn(key, radians)          one undo step (a game object's stored rotation turns with it)
-//   inspector.goTo(key)                   the camera a few yards from the spawn, looking at it (the Go button)
+//   inspector.goTo(key)                   the camera a few yards from the spawn, looking at it, on its map (Focus,
+//                                         camera/camera_focus.js, for a spawn on another map)
 //   inspector.clear()                     every spawn panel closed
 //   inspector.reload(ids, entries)        the open panels of these game object spawns, or entries, fetched again
 //   inspector.selected                    the focused panel's spawn, {kind, id, key}, or null
@@ -64,6 +65,8 @@ const COPIED = ['spawn_entry', 'spawn_orientation', 'spawn_rotation0', 'spawn_ro
   'spawn_rotation3', 'spawn_spawntimemin', 'spawn_spawntimemax', 'spawn_animprogress', 'spawn_state', 'spawn_flags',
   'spawn_visibility_mod', 'ignored'];
 const TURN = 2 * Math.PI;
+const BAR = new Set(['Focus', 'Duplicate', 'Pick up', 'Delete…']);   // the context menu's items in the action bar
+const ZONE_STEP = 33;   // yards (about a terrain chunk): the zone is asked again after a move this far
 
 // What differs per kind of spawn. tile(view, id): the loaded tile's spawn; place(item, inspector): where it
 // stands now ({x, y, z, orientation}, the draft's for an edited game object).
@@ -104,6 +107,9 @@ export class SpawnInspector {
     this.labels = new Map();   // 'kind|id' -> name, from the reference searches
     this.placement = null;
     this.dialogs = null;
+    this.paths = null;
+    this.actionsFor = null;
+    this.ready = null;         // {key, field}: the field the spawn's panel opens with, ready to type (prepare)
     // Ctrl+D and Delete on the focused panel's game object: the keymap's bindings (input/keymap.js)
     keymap.on('spawn.copy', () => this.onKey('copy'));
     keymap.on('spawn.delete', () => this.onKey('delete'));
@@ -224,8 +230,10 @@ export class SpawnInspector {
     return panel;
   }
 
-  setTools({ placement, dialogs }) {
-    Object.assign(this, { placement, dialogs });
+  // paths: the path draft (paths/path_draft.js), for an NPC's path as edited; actionsFor(target) -> the context
+  // menu's items for a spawn (edits/context_actions.js), the panel's action bar.
+  setTools({ placement, dialogs, paths = null, actionsFor = null }) {
+    Object.assign(this, { placement, dialogs, paths, actionsFor });
   }
 
   // A new game object spawn (negative id) has no row yet: its template's detail, the draft holds its columns.
@@ -265,26 +273,54 @@ export class SpawnInspector {
     if (panel === undefined || item.detail === null) return;
     if (panel.body.querySelector('.inline-editor') !== null) return;   // not under an editor in use
     const scroll = panel.body.scrollTop;
-    const onGo = (button) => this.goTo(item.key).catch((error) => {
-      button.textContent = 'Failed';
-      button.title = String(error.message || error);
-    });
     const issues = KINDS[item.kind].issues(item.detail);
     const locked = this.changes === null ? null : this.changes.locked;
-    if (item.kind === 'c') {
-      panel.show(npcSections(item.detail, { issues, onGo, edit: this.changes === null ? null : this.editorFor(item) }),
-        { locked });
-      panel.body.scrollTop = scroll;
-      return;
+    const edit = this.changes === null ? null : this.editorFor(item);
+    // the action bar: the context menu's own items (edits/context_actions.js), the main ones
+    const actions = this.actionsFor === null ? null : this.actionsFor({ kind: item.kind, id: item.id, key: item.key })
+      .filter((action) => action !== 'separator' && BAR.has(action.label));
+    const zone = this.zoneOf(item);
+    // a field ready to type in, once (a new spawn's respawn time: prepare); kept until its editor has opened (a
+    // redraw before the next frame would drop it)
+    const ready = this.ready !== null && this.ready.key === item.key && locked === null ? this.ready.field : null;
+    if (ready !== null) {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (this.ready !== null && this.ready.key === item.key && panel.body.querySelector('.inline-editor') !== null) {
+          this.ready = null;
+        }
+      }));
     }
-    panel.show(goSections(item.detail, {
-      issues,
-      onGo,
-      edit: this.changes === null ? null : this.editorFor(item),
-      onCopy: this.placement === null || locked !== null ? null : () => this.copySpawn(item.id),
-      onDelete: this.dialogs === null || locked !== null ? null : () => this.deleteSpawn(item.id),
-    }), { locked });
+    if (item.kind === 'c') {
+      const path = this.paths === null ? null : this.paths.pathOf(item.id);
+      panel.show(npcSections(item.detail, { issues, edit, actions, zone, path, ready }), { locked });
+    } else {
+      panel.show(goSections(item.detail, { issues, edit, actions, zone, ready }), { locked });
+    }
     panel.body.scrollTop = scroll;
+  }
+
+  // The spawn's panel opens with `field` ready to type in, the next time it is drawn ('respawn': a new spawn's
+  // respawn time, edits/placement.js onPlaced).
+  prepare(key, field) {
+    this.ready = { key, field };
+    const item = this.open.get(key);
+    if (item !== undefined && item.detail !== null) this.show(item);
+  }
+
+  // "Goldshire, Elwynn Forest" where the spawn stands (GET /api/areas/at), asked again when it moved a chunk's
+  // width; null until known.
+  zoneOf(item) {
+    const { x, y } = KINDS[item.kind].place(item, this);
+    const at = `${item.map}|${Math.round(x / ZONE_STEP)}|${Math.round(y / ZONE_STEP)}`;
+    if (item.zoneAt !== at) {
+      item.zoneAt = at;
+      fetch(`/api/areas/at?map=${item.map}&x=${x}&y=${y}`).then((response) => response.json()).then((found) => {
+        if (item.zoneAt !== at) return;
+        item.zone = [found.area, found.zone].filter(Boolean).join(', ') || null;
+        this.show(item);
+      }).catch(() => {});
+    }
+    return item.zone ?? null;
   }
 
   // Locked (playing) or unlocked: an edit in progress is cancelled (it could not be committed), and every panel

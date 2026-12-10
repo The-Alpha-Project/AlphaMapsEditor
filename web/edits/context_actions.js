@@ -26,8 +26,12 @@ export class ContextActions {
     return this.spawnMenu(target, extra, why);
   }
 
+  // As a keyboard labels it: a letter in capitals, Shift written out for a capital binding ('M': Shift+M).
   key(id) {
-    return keymap.binding(id).replace('LeftClick', 'click').replace('RightClick', 'right-click');
+    const binding = keymap.binding(id).replace('LeftClick', 'click').replace('RightClick', 'right-click');
+    if (/^[a-z]$/.test(binding)) return binding.toUpperCase();
+    if (/^[A-Z]$/.test(binding)) return `Shift+${binding}`;
+    return binding;
   }
 
   spawnMenu(target, extra, locked) {

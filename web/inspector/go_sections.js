@@ -2,9 +2,10 @@
 // from GET /api/gameobjects/<spawn id> (app/spawns/routes.py gameobject_detail_document). No elements here.
 //
 //   goTitle(source, id) -> string                  source: the detail's template or the tile's spawn
-//   goSections(detail, { issues, onGo, edit }) -> sections
+//   goSections(detail, { issues, edit, actions, zone }) -> sections
 //       issues  [{kind, detail}] noted for it (issues/data_issues.js)
-//       onGo    (button) => void: the Go button beside the .tel line
+//       actions the action bar's items (edits/context_actions.js, the context menu's own), or null
+//       zone    "Goldshire, Elwynn Forest" or null;  ready: 'respawn' opens Respawn time to type in
 //       edit    null (read only) or the inspector's editor (inspector/spawn_inspector.js editorFor):
 //               field(owner, key, column) -> {value, pending, was}; set(owner, key, {column: value}, label);
 //               turn(radians); search(kind, text); label(kind, id); searchEntry(text); entryName(entry)
@@ -17,10 +18,15 @@
 // ones are marked. Data fields are labelled and edited by the meaning alpha-core gives them for the (draft) type:
 // a reference is a lazy search showing name and id, a flag a checkbox, an auto-close time seconds, others numbers.
 
+import {
+  facingDegrees, formatFacing, formatMoney, formatMoneyRange, formatRespawn, parseFacing, parseMoneyRange, parseRespawn,
+} from '../panels/units.js';
+
 const SPAWN = 'gameobject';
 const TEMPLATE = 'gameobject_template';
 const QUESTS = 'gameobject_quests';
-const STATES = [[0, 'Active (used, e.g. a door open)'], [1, 'Ready (e.g. a door closed)'], [2, 'Active, alternative']];
+const STARTS = [[1, 'Closed (ready)', 'spawn_state 1: ready, e.g. a door closed'], [0, 'Open (in use)',
+  'spawn_state 0: active, e.g. a door open'], [2, 'Open, alternative', 'spawn_state 2: active, alternative']];
 const SPAWN_FLAG_BITS = [[0x01, 'Active'], [0x02, 'Disabled (alpha-core does not spawn it)'],
   [0x04, 'Random respawn time'], [0x08, 'Dynamic respawn time'], [0x10, 'Force dynamic elite (creatures only)', true],
   [0x20, 'Evade out of home area (creatures only)', true], [0x40, 'Not visible (creatures only)', true]];
@@ -42,10 +48,10 @@ const REFERENCE_PLACEHOLDERS = { quest: 'Quest title or id', lock: 'Lock type, s
 const WHY = {
   spawnId: 'The row\'s key: never changed here',
   map: 'Moving to another map comes with the move tool later',
-  sent: 'Computed: what alpha-core sends when the stored rotation\'s z and w are 0 (edit Orientation or Rotation)',
-  teleport: 'Computed from the position and orientation',
+  sent: 'Computed: what alpha-core sends when the stored rotation\'s z and w are 0 (edit Facing or Exact rotation)',
+  teleport: 'Computed from the position and facing',
   template: 'A template field: edit it in the Template section below',
-  model: 'Follows the display (edit Display in the Template section)',
+  model: 'Follows the model (edit Model in the type\'s More)',
   pools: 'pool tables are MyISAM, not editable yet',
   issues: 'Found by this page, not stored in the database',
   questTitle: 'Titles belong to quest_template (a quest panel later)',
@@ -53,10 +59,14 @@ const WHY = {
 
 export function goTitle(source, id) {
   const name = source !== undefined && source !== null && source.name ? source.name : 'Game object';
-  return `${name} · ${id}`;
+  return `${name} · game object ${id}`;
 }
 
-export function goSections(detail, { issues, onGo, edit = null, onCopy = null, onDelete = null }) {
+// The layout (the edit UI pass, docs/EDIT_UI_PROPOSAL.md 3.2), the same order as an NPC's: a summary line and the
+// actions; Place; Behaviour (respawn time as one value, how it starts); Quests; then folded: More for this spawn,
+// the game object type (shared: "affects N spawns", its type's own fields first, the rest under More); Problems
+// only when there are any.
+export function goSections(detail, { issues, edit = null, actions = null, zone = null, ready = null }) {
   const id = detail.id;
   const template = detail.template;
   const entry = detail.entry;
@@ -72,97 +82,101 @@ export function goSections(detail, { issues, onGo, edit = null, onCopy = null, o
   const spawnValue = (column, base) => field(SPAWN, id, column, base).value;
   const set = (owner, key, values, label) => edit.set(owner, key, values, label);
   const spawnEntry = spawnValue('spawn_entry', entry);
+  const typeName = template === null ? null : (detail.type_names[String(field(TEMPLATE, entry, 'type', template.type).value)]
+    ?? template.type_name);
 
-  // --- Identity -----------------------------------------------------------------------------
-  const identity = { title: 'Identity', rows: [
-    ['Name', template === null ? { text: 'no gameobject_template row', muted: true }
-      : { text: template.name || '(empty)', readOnly: WHY.template }],
-    ['Entry', row(spawnEntry === entry ? String(spawnEntry) : `${spawnEntry} ${edit.entryName(spawnEntry)}`, SPAWN, id,
-      [{ name: 'spawn_entry', base: entry }], { kind: 'search', placeholder: 'Template name or entry',
-        search: (text) => edit.searchEntry(text), commit: (item) => set(SPAWN, id, { spawn_entry: item.value }, 'entry') })],
-    ['Spawn id', { text: String(id), copy: String(id), copyLabel: 'Copy the spawn id', readOnly: WHY.spawnId }],
-    ['Type', template === null ? '—' : { text: `${template.type_name} (${template.type})`, readOnly: WHY.template }],
-    ['Display id', template === null ? '—' : { text: displayText(detail.display), readOnly: WHY.template }],
-    ['Model', detail.display === null || detail.display.model === null ? '—'
-      : { text: detail.display.source || detail.display.model, path: true, readOnly: WHY.model }],
-    ...(edit === null || (onCopy === null && onDelete === null) ? [] : [['Spawn', { text: detail.new ? 'not saved yet'
-      : '', muted: true, actions: [
-        ...(onCopy === null ? [] : [{ label: 'Copy', title: 'Place a copy of this spawn (Ctrl+D)', run: onCopy }]),
-        ...(onDelete === null ? [] : [{ label: 'Delete…', title: 'Delete this spawn, or ignore it (Delete)', run: onDelete }]),
-      ] }]]),
-  ] };
+  // --- summary and actions ------------------------------------------------------------------------------
+  const count = template === null ? 0 : template.spawn_count;
+  const head = { title: null, actions, summary: template === null ? `No game object type (gameobject_template ${entry} `
+    + 'is missing)' : `${typeName} · ${detail.new ? 'not saved yet' : count <= 1 ? 'the only spawn of its type' : `one of ${count} spawns of its type`}` };
 
-  // --- Position -----------------------------------------------------------------------------
+  // --- Place --------------------------------------------------------------------------------------------
   const [x, y, z] = POSITION.map((column, i) => spawnValue(column, detail.position[i]));
   const orientation = spawnValue('spawn_orientation', detail.orientation);
   const stored = ROTATION.map((column, i) => spawnValue(column, detail.rotation.stored[i]));
   const fromOrientation = stored[2] === 0 && stored[3] === 0;
   const sent = fromOrientation ? [stored[0], stored[1], Math.sin(orientation / 2), Math.cos(orientation / 2)] : stored;
-  const degrees = (orientation * 180) / Math.PI;
-  const coordinates = `${fixed(x)} ${fixed(y)} ${fixed(z)}`;
-  const teleport = `.tel coords ${detail.map} ${coordinates} ${fixed(orientation)}`;
-  const position = { title: 'Position', rows: [
-    ['Map', { text: String(detail.map), readOnly: WHY.map }],
-    ['x, y, z', row(coordinates, SPAWN, id, POSITION.map((name, i) => ({ name, base: detail.position[i] })),
+  const exact = `${fixed(x)} ${fixed(y)} ${fixed(z)}`;
+  const teleport = `.tel coords ${detail.map} ${exact} ${fixed(orientation)}`;
+  const place = { title: 'Place', aside: zone, rows: [
+    ['Position', row(`${fixed(x, 1)} · ${fixed(y, 1)} · ${fixed(z, 1)} yd`, SPAWN, id,
+      POSITION.map((name, i) => ({ name, base: detail.position[i] })),
       { kind: 'numbers', values: [x, y, z], labels: ['x', 'y', 'z'], stepSize: edit === null ? undefined : edit.steps().yards,
         commit: (values) => set(SPAWN, id, Object.fromEntries(POSITION.map((c, i) => [c, values[i]])), 'move') },
-      { copy: coordinates, copyLabel: 'Copy the coordinates' })],
-    ['Orientation', row(`${fixed(orientation, 4)} rad (${fixed(degrees, 1)}°)`, SPAWN, id,
-      [{ name: 'spawn_orientation', base: detail.orientation }], { kind: 'number', value: Number(degrees.toFixed(2)),
-        step: 'any', min: -360, max: 720, unit: 'degrees', stepSize: edit === null ? undefined : edit.steps().degrees, commit: (value) => edit.turn((value * Math.PI) / 180) })],
-    ['Rotation', row(stored.map((value) => fixed(value, 4)).join(', '), SPAWN, id,
-      ROTATION.map((name, i) => ({ name, base: detail.rotation.stored[i] })), { kind: 'numbers', values: stored,
-        labels: ['x', 'y', 'z', 'w'], min: -1, max: 1,
-        commit: (values) => set(SPAWN, id, Object.fromEntries(ROTATION.map((c, i) => [c, values[i]])), 'rotation') })],
-    ...(fromOrientation ? [['Rotation sent', { text: `${sent.map((value) => fixed(value, 4)).join(', ')} (z and w `
-      + 'from the orientation, as alpha-core sends it)', readOnly: WHY.sent }]] : []),
-    ['Teleport', { text: teleport, copy: teleport, copyLabel: 'Copy a .tel command to this spot', readOnly: WHY.teleport,
-      actions: [{ label: 'Go', title: 'Move the camera to this object, looking at it', run: onGo }] }],
+      { title: `x ${fixed(x)}, y ${fixed(y)}, z ${fixed(z)}` })],
+    ['Facing', row(formatFacing(orientation), SPAWN, id, [{ name: 'spawn_orientation', base: detail.orientation }],
+      { kind: 'text', value: String(Math.round(facingDegrees(orientation)) % 360), placeholder: 'east or 263',
+        parse: parseFacing, commit: (radians) => edit.turn(radians) },
+      { title: 'Degrees anticlockwise from north (0 north, 90 west, 270 east), or a direction such as east. R turns it '
+        + 'to face the pointer; "," and "." turn it 15 degrees.' })],
   ] };
 
-  // --- Spawn --------------------------------------------------------------------------------
+  // --- Behaviour ----------------------------------------------------------------------------------------
   const s = detail.spawn;
   const [low, high] = RESPAWN.map((column, i) => spawnValue(column, i === 0 ? s.respawn_min : s.respawn_max));
   const state = spawnValue('spawn_state', s.state);
+  const states = STARTS.filter(([value]) => value !== 2 || state === 2);
+  const behaviour = { title: 'Behaviour', rows: [
+    ['Respawn time', row(formatRespawn(low, high), SPAWN, id, [{ name: RESPAWN[0], base: s.respawn_min },
+      { name: RESPAWN[1], base: s.respawn_max }], { kind: 'text', value: formatRespawn(low, high),
+      placeholder: '5 min, or 5-6 min', parse: parseRespawn, autoOpen: ready === 'respawn',
+      commit: ([min, max]) => set(SPAWN, id, { spawn_spawntimemin: min, spawn_spawntimemax: max }, 'respawn time') },
+    { title: 'One time ("5 min"), or the shortest and longest ("5-6 min")' })],
+    ['Starts', edit === null ? nameOf(STARTS, state) : { pending: field(SPAWN, id, 'spawn_state', s.state).pending,
+      choice: { options: states.map(([value, label, title]) => ({ value, label, title })), value: state,
+        commit: (v) => set(SPAWN, id, { spawn_state: v }, 'how it starts') } }],
+  ] };
+
+  // --- More for this spawn ------------------------------------------------------------------------------
   const flags = spawnValue('spawn_flags', s.flags);
   const ignored = Boolean(spawnValue('ignored', s.ignored ? 1 : 0));
   const animProgress = spawnValue('spawn_animprogress', s.anim_progress);
   const visibility = spawnValue('spawn_visibility_mod', s.visibility_mod);
-  const spawnRows = [
-    ['Respawn', row(respawnText(low, high), SPAWN, id, [{ name: RESPAWN[0], base: s.respawn_min },
-      { name: RESPAWN[1], base: s.respawn_max }], { kind: 'numbers', values: [low, high],
-      labels: ['minimum seconds', 'maximum seconds'], step: 1,
-      commit: ([min, max]) => set(SPAWN, id, { spawn_spawntimemin: min, spawn_spawntimemax: max }, 'respawn') })],
-    ['State', row(`${nameOf(STATES, state)} (${state})`, SPAWN, id, [{ name: 'spawn_state', base: s.state }],
-      { kind: 'select', value: state, options: STATES.map(([v, label]) => ({ value: v, label: `${label} (${v})` })),
-        commit: (v) => set(SPAWN, id, { spawn_state: v }, 'state') })],
-    ['Anim progress', row(String(animProgress), SPAWN, id, [{ name: 'spawn_animprogress', base: s.anim_progress }],
-      { kind: 'number', value: animProgress, step: 1, min: 0, max: 255,
-        commit: (v) => set(SPAWN, id, { spawn_animprogress: v }, 'anim progress') })],
+  const moreRows = [
+    ['Game object type', row(spawnEntry === entry ? `${template === null ? '' : `${template.name} `}(entry ${spawnEntry})`
+      : `${edit.entryName(spawnEntry)} (entry ${spawnEntry})`, SPAWN, id,
+    [{ name: 'spawn_entry', base: entry }], { kind: 'search', placeholder: 'Type name or entry',
+      search: (text) => edit.searchEntry(text), commit: (item) => set(SPAWN, id, { spawn_entry: item.value }, 'type') },
+    { title: 'Which game object this spawn is' })],
+    ['Turned off', row(ignored ? 'yes: alpha-core skips it (drawn dimmed only with spawns.show_ignored)' : 'no', SPAWN, id,
+      [{ name: 'ignored', base: s.ignored ? 1 : 0 }], { kind: 'checkbox', value: ignored, label: 'Turned off (ignored)',
+        warning: IGNORED_WARNING, commit: (v) => set(SPAWN, id, { ignored: v ? 1 : 0 }, 'turned off') })],
     ['Spawn flags', row(flagsText(flags, SPAWN_FLAG_BITS), SPAWN, id, [{ name: 'spawn_flags', base: s.flags }],
       { kind: 'flags', value: flags, bits: SPAWN_FLAG_BITS.map(([bit, label, disabled]) => ({ bit, label, disabled })),
         commit: (v) => set(SPAWN, id, { spawn_flags: v }, 'spawn flags') })],
-    ['Visibility mod', row(visibility === null ? '—' : String(visibility), SPAWN, id,
+    ['Animation progress', row(String(animProgress), SPAWN, id, [{ name: 'spawn_animprogress', base: s.anim_progress }],
+      { kind: 'number', value: animProgress, step: 1, min: 0, max: 255,
+        commit: (v) => set(SPAWN, id, { spawn_animprogress: v }, 'animation progress') })],
+    ['Visibility modifier', row(visibility === null ? '—' : String(visibility), SPAWN, id,
       [{ name: 'spawn_visibility_mod', base: s.visibility_mod }], { kind: 'number', value: visibility ?? 0,
         step: 'any', min: 0, max: 10000, commit: (v) => set(SPAWN, id, { spawn_visibility_mod: v }, 'visibility') })],
-    ['Ignored', row(ignored ? 'yes (not in 0.5.3; drawn dimmed only with spawns.show_ignored)' : 'no', SPAWN, id,
-      [{ name: 'ignored', base: s.ignored ? 1 : 0 }], { kind: 'checkbox', value: ignored, label: 'Ignored',
-        warning: IGNORED_WARNING, commit: (v) => set(SPAWN, id, { ignored: v ? 1 : 0 }, 'ignored') })],
+    ['Exact rotation', row(stored.map((value) => fixed(value, 4)).join(', '), SPAWN, id,
+      ROTATION.map((name, i) => ({ name, base: detail.rotation.stored[i] })), { kind: 'numbers', values: stored,
+        labels: ['x', 'y', 'z', 'w'], min: -1, max: 1,
+        commit: (values) => set(SPAWN, id, Object.fromEntries(ROTATION.map((c, i) => [c, values[i]])), 'rotation') },
+      { title: 'The stored quaternion (spawn_rotation0-3); 0, 0, 0, 0: from the facing' })],
+    ...(fromOrientation ? [['Rotation sent', { text: `${sent.map((value) => fixed(value, 4)).join(', ')} (z and w `
+      + 'from the facing, as alpha-core sends it)', readOnly: WHY.sent }]] : []),
+    ['Map', { text: String(detail.map), readOnly: WHY.map }],
+    ['Spawn id', { text: String(id), copy: String(id), copyLabel: 'Copy the spawn id', readOnly: WHY.spawnId }],
+    ['Teleport', { text: teleport, copy: teleport, copyLabel: 'Copy a .tel command to this spot', readOnly: WHY.teleport }],
+    ['Model file', detail.display === null || detail.display.model === null ? '—'
+      : { text: detail.display.source || detail.display.model, path: true, readOnly: WHY.model }],
   ];
   for (const pool of s.pools) {
-    spawnRows.push([`Pool (by ${pool.kind === 'spawn' ? 'spawn id' : 'entry'})`, { readOnly: WHY.pools,
+    moreRows.push([`Pool (by ${pool.kind === 'spawn' ? 'spawn id' : 'type'})`, { readOnly: WHY.pools,
       text: `${pool.pool}${pool.description ? ` – ${pool.description}` : ''} (chance ${pool.chance}${pool.flags
         ? `, flags ${pool.flags}` : ''})` }]);
   }
+  const more = { title: 'More for this spawn', rows: moreRows,
+    fold: { id: 'go-more', hint: `its type, turned off, spawn flags, exact rotation, the .tel line (${moreRows.length})` } };
 
-  const sections = [identity, position, { title: 'Spawn', rows: spawnRows }];
+  const sections = [head, place, behaviour, questSection(detail, { field, row, set, edit }), more];
   if (template !== null) sections.push(templateSection(detail, { field, row, set, edit }));
-  sections.push(questSection(detail, { field, row, set, edit }), {
-    title: 'Data issues',
-    rows: issues.map((found) => [found.kind, { text: found.detail === null ? '' : JSON.stringify(found.detail),
-      readOnly: WHY.issues }]),
-    empty: 'None noted.',
-  });
+  if (issues.length > 0) {
+    sections.push({ title: 'Problems', rows: issues.map((found) => [found.kind, {
+      text: found.detail === null ? '' : JSON.stringify(found.detail), readOnly: WHY.issues }]) });
+  }
   return sections;
 }
 
@@ -175,13 +189,14 @@ export function live(spec, columns, edit) {
     delay: columns.some((column) => EXPENSIVE.test(column)) ? edit.previewDelay() : 0 };
 }
 
-// The template, apart: every value here changes all spawns of the entry.
+// The game object type, apart and folded: every value here changes all spawns of the entry. Its name and its
+// type's own fields (data0-9 by their meaning: loot and lock for a chest) first; the rest under More.
 function templateSection(detail, { field, row, set, edit }) {
   const t = detail.template;
   const entry = t.entry;
   const value = (column, base) => field(TEMPLATE, entry, column, base).value;
   const label = (kind, id, known) => (edit === null ? known : edit.label(kind, id) ?? known);
-  const tRow = (text, column, base, spec) => row(text, TEMPLATE, entry, [{ name: column, base }], spec);
+  const tRow = (text, column, base, spec, extra = {}) => row(text, TEMPLATE, entry, [{ name: column, base }], spec, extra);
   const name = value('name', t.name);
   const type = value('type', t.type);
   const display = value('displayId', t.display);
@@ -193,25 +208,13 @@ function templateSection(detail, { field, row, set, edit }) {
   const script = value('script_name', t.script_name);
   const typeNames = detail.type_names;
   const reference = (kind, column, base, current, known, labelText) => tRow(
-    current === 0 ? `0${labelText ? ` (${labelText})` : ''}` : `${current} ${label(kind, current, known) ?? ''}`.trim(),
+    current === 0 ? (labelText || 'none') : `${label(kind, current, known) ?? ''} (${current})`.trim(),
     column, base, { kind: 'search', placeholder: REFERENCE_PLACEHOLDERS[kind],
-      search: (text) => edit.search(kind, text), commit: (item) => set(TEMPLATE, entry, { [column]: item.value }, column) });
+      search: (text) => edit.search(kind, text), commit: (item) => set(TEMPLATE, entry, { [column]: item.value }, column) },
+    { title: column });
   const rows = [
     ['Name', tRow(name || '(empty)', 'name', t.name, { kind: 'text', value: name, maxLength: 100,
       commit: (v) => set(TEMPLATE, entry, { name: v }, 'name') })],
-    ['Type', tRow(`${typeNames[String(type)] || 'Unknown'} (${type})`, 'type', t.type, { kind: 'select', value: type,
-      warning: TYPE_WARNING, options: Object.entries(typeNames).map(([v, n]) => ({ value: Number(v), label: `${n} (${v})` })),
-      commit: (v) => set(TEMPLATE, entry, { type: v }, 'type') })],
-    ['Display', reference('display', 'displayId', t.display, display, display === t.display ? t.display_label : null,
-      'none: the client draws nothing')],
-    ['Faction', reference('faction', 'faction', t.faction, faction, faction === t.faction ? t.faction_label : null,
-      'none')],
-    ['Flags', tRow(flagsText(flags, TEMPLATE_FLAG_BITS), 'flags', t.flags, { kind: 'flags', value: flags,
-      bits: TEMPLATE_FLAG_BITS.map(([bit, text]) => ({ bit, label: text })),
-      commit: (v) => set(TEMPLATE, entry, { flags: v }, 'template flags') })],
-    ['Size', tRow(String(size), 'size', t.size, { kind: 'number', value: size, step: 'any', min: 0.001, max: 100,
-      stepSize: edit === null ? undefined : edit.steps().scale,
-      commit: (v) => set(TEMPLATE, entry, { size: v }, 'size') })],
   ];
   // data0..9 by the meaning the (draft) type gives them
   const meanings = detail.type_fields[String(type)];
@@ -221,21 +224,39 @@ function templateSection(detail, { field, row, set, edit }) {
     const base = loaded.get(index).value;
     const current = value(`data${index}`, base);
     const column = `data${index}`;
-    const caption = meaning.label === null ? column : `${meaning.label} (${column})`;
+    const caption = meaning.label === null ? column : meaning.label;
     const known = current === base && meaning.widget === loaded.get(index).widget ? loaded.get(index).ref_label : null;
     rows.push([caption, dataRow(meaning, current, base, column, known, { tRow, reference, set, entry })]);
   }
-  rows.push(
-    ['Gold', row(`${minGold}–${maxGold} copper`, TEMPLATE, entry, [{ name: 'mingold', base: t.min_gold },
-      { name: 'maxgold', base: t.max_gold }], { kind: 'numbers', values: [minGold, maxGold], step: 1, min: 0,
-      max: 16777215, labels: ['minimum copper', 'maximum copper'],
-      commit: ([min, max]) => set(TEMPLATE, entry, { mingold: min, maxgold: max }, 'gold') })],
+  const moreRows = [
+    ['Kind', tRow(`${typeNames[String(type)] || 'Unknown'} (${type})`, 'type', t.type, { kind: 'select', value: type,
+      warning: TYPE_WARNING, options: Object.entries(typeNames).map(([v, n]) => ({ value: Number(v), label: `${n} (${v})` })),
+      commit: (v) => set(TEMPLATE, entry, { type: v }, 'kind') })],
+    ['Model', reference('display', 'displayId', t.display, display, display === t.display ? t.display_label : null,
+      'none: the client draws nothing')],
+    ['Faction', reference('faction', 'faction', t.faction, faction, faction === t.faction ? t.faction_label : null,
+      'none')],
+    ['Flags', tRow(flagsText(flags, TEMPLATE_FLAG_BITS), 'flags', t.flags, { kind: 'flags', value: flags,
+      bits: TEMPLATE_FLAG_BITS.map(([bit, text]) => ({ bit, label: text })),
+      commit: (v) => set(TEMPLATE, entry, { flags: v }, 'type flags') })],
+    ['Size', tRow(String(size), 'size', t.size, { kind: 'number', value: size, step: 'any', min: 0.001, max: 100,
+      stepSize: edit === null ? undefined : edit.steps().scale,
+      commit: (v) => set(TEMPLATE, entry, { size: v }, 'size') })],
+    ['Money inside', row(formatMoneyRange(minGold, maxGold), TEMPLATE, entry, [{ name: 'mingold', base: t.min_gold },
+      { name: 'maxgold', base: t.max_gold }], { kind: 'text', value: formatMoneyRange(minGold, maxGold),
+      placeholder: '1s, or 1s - 2s 50c', parse: (text) => {
+        const found = parseMoneyRange(text);
+        return !found.error && found.value[1] > 16777215 ? { error: `At most ${formatMoney(16777215)}.` } : found;
+      }, commit: ([min, max]) => set(TEMPLATE, entry, { mingold: min, maxgold: max }, 'money') },
+    { title: 'mingold and maxgold: the least and most a chest gives' })],
     ['Script', tRow(script || '—', 'script_name', t.script_name, { kind: 'text', value: script, maxLength: 64,
       commit: (v) => set(TEMPLATE, entry, { script_name: v }, 'script') })],
-  );
+  ];
   const count = t.spawn_count;
-  return { title: `Template ${entry} – affects ${count} spawn${count === 1 ? '' : 's'}`, tone: 'template',
-    note: 'Changes here change every spawn of this entry; saving them asks first.', rows };
+  return { title: `Game object type: ${name || 'game object'} (entry ${entry})`, tone: 'template',
+    fold: { id: 'go-type', hint: `changes affect every spawn of it: ${count} spawn${count === 1 ? '' : 's'}` },
+    note: 'Saving a change here asks first.', rows,
+    more: { id: 'go-type-more', label: 'More', hint: 'kind, model, faction, flags, size, money, script', rows: moreRows } };
 }
 
 function dataRow(meaning, current, base, column, known, { tRow, reference, set, entry }) {
@@ -259,25 +280,27 @@ function dataRow(meaning, current, base, column, known, { tRow, reference, set, 
   }
 }
 
-// The quests the entry starts and ends: lists edited by searching quest_template; titles are quest_template's.
+// The quests the type starts and ends: lists edited by searching quest_template (cards come with step 5).
 function questSection(detail, { field, row, edit }) {
   const entry = detail.entry;
   const list = (column, links) => {
     const base = links.map((link) => link.quest).sort((a, b) => a - b);
     const current = field(QUESTS, entry, column, base).value;
     const titles = new Map(links.map((link) => [link.quest, link.title === null ? '(not in quest_template)'
-      : `${link.title}${link.ignored ? ' (ignored)' : ''}`]));
+      : `${link.title}${link.ignored ? ' (turned off)' : ''}`]));
     const titleOf = (quest) => titles.get(quest) ?? (edit === null ? null : edit.label('quest', quest)) ?? '';
-    const text = current.length === 0 ? 'none' : current.map((quest) => `${quest} ${titleOf(quest)}`.trim()).join('\n');
-    return row(text, QUESTS, entry, [{ name: column, base }], { kind: 'list', placeholder: 'Quest title or id',
-      items: current.map((quest) => ({ value: quest, label: `${quest} ${titleOf(quest)}`.trim() })),
+    const label = (quest) => `${titleOf(quest)} (${quest})`.trim();
+    const text = current.length === 0 ? 'none' : current.map(label).join('\n');
+    return [current.length, row(text, QUESTS, entry, [{ name: column, base }], { kind: 'list',
+      placeholder: 'Quest title or id', items: current.map((quest) => ({ value: quest, label: label(quest) })),
       search: (q) => edit.search('quest', q),
       commit: (values) => edit.set(QUESTS, entry, { [column]: [...values].sort((a, b) => a - b) },
-        column === 'starts' ? 'quests started' : 'quests ended') }, { title: WHY.questTitle });
+        column === 'starts' ? 'quests started' : 'quests ended') }, { title: WHY.questTitle })];
   };
-  return { title: 'Quests', note: detail.template === null ? null
-    : 'Of the entry: every spawn of it starts and ends these.', rows: [['Starts', list('starts', detail.quests.starts)],
-    ['Ends', list('ends', detail.quests.ends)]] };
+  const [started, starts] = list('starts', detail.quests.starts);
+  const [ended, ends] = list('ends', detail.quests.ends);
+  return { title: 'Quests', aside: `${started} started · ${ended} ended`, note: detail.template === null ? null
+    : 'Of the type: every spawn of it starts and ends these.', rows: [['Starts', starts], ['Ends', ends]] };
 }
 
 export function tileSections(spawn) {
@@ -299,12 +322,6 @@ function displayText(display) {
   if (display.invisible) return '0 (none: the client draws nothing)';
   const kind = display.wmo ? ' (WMO)' : display.effect_only ? ' (effects only)' : '';
   return `${display.id}${kind}${display.model === null ? ' – not in 0.5.3' : ''}`;
-}
-
-function respawnText(low, high) {
-  if (low > high) return `${low}–${high} s (minimum above maximum)`;
-  const span = low === high ? `${low} s` : `${low}–${high} s`;
-  return low < 0 || high < 0 ? `${span} (negative: not spawned at start)` : span;
 }
 
 function flagsText(value, bits) {

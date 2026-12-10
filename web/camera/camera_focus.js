@@ -52,8 +52,15 @@ export class CameraFocus {
 
   go() {
     const target = this.selection();
+    const selected = this.inspector.selected;
+    const item = selected === null ? undefined : this.inspector.open.get(selected.key);
+    if (target === null && item !== undefined && item.detail !== null && this.paths.selected === null) {
+      // on another map: there first (the panel's old Go, merged into Focus)
+      this.inspector.goTo(item.key).catch((error) => this.report([info(`Focus failed: ${error.message || error}`)]));
+      return [info(`Focus: to ${item.kind === 'c' ? 'NPC' : 'game object'} ${item.id} on map ${item.map}.`)];
+    }
     if (target === null) {
-      return [info('Focus: nothing selected. Focus a panel (right-click a spawn) or select a path node, then press '
+      return [info('Focus: nothing selected. Click a spawn or a path node (paths show with O), then press '
         + `${keymap.binding('camera.focus')}.`)];
     }
     const camera = this.view.camera;

@@ -5,8 +5,14 @@
 //     locked    null, or why nothing can be edited now (the change set's lock, edits/change_set.js: while playing,
 //               "Press P to stop playing and edit"): a line above the sections says it, and every editable value
 //               shows as read only (its draft value and unsaved mark kept), the reason in its tooltip
-//     sections  [{title, rows: [[label, value]], empty?, note?, tone?}]   empty: the text shown when there are no
-//               rows; note: a line under the title; tone: 'template' sets the section apart (a frame of its own)
+//     sections  [{title, rows: [[label, value]], empty?, note?, tone?, aside?, summary?, actions?, fold?, more?}]
+//               title: the heading (null: none); empty: the text shown when there are no rows; note: a line under
+//               the title; tone: 'template' sets the section apart (a frame of its own); aside: grey words at the
+//               heading's right (a zone, "6 started · 7 ended"); summary: a line of what it is; actions: a bar of
+//               buttons [{label, key?, title?, run, disabled?, danger?}] (key: the binding shown in the button)
+//               fold: {id, hint?} the whole section folds ("▸ title — hint"), closed until opened; its state is
+//               kept per id while the page lives, so redrawing a panel keeps it
+//               more: {id, label, rows} a fold inside the section, after its rows
 //     value     a string, or {text, muted?, path?, title?, copy?, copyLabel?, actions?: [{label, title, run}]}
 //               muted: grey; path: a file path in a fixed-width font; title: its tooltip; copy: the text a Copy
 //               button puts on the clipboard; actions: small buttons after it (run(button) on a click)
@@ -14,7 +20,8 @@
 //               Esc or Cancel closes it): {kind, commit(value), ...} with kind
 //                 'number'   {value, step?, min?, max?, unit?}
 //                 'numbers'  {values, labels, step?}                          several numbers at once (x, y, z)
-//                 'text'     {value, maxLength?}
+//                 'text'     {value, maxLength?, parse?(text) -> {value} | {error}, placeholder?}   parse: a typed
+//                            value in human units (panels/units.js), its error a plain sentence under the field
 //                 'select'   {value, options: [{value, label}], warning?}
 //                 'list'     {items: [{value, label}], search(text), placeholder?}   commit(the values): remove with
 //                            the x beside an item, add by searching
@@ -29,6 +36,8 @@
 //               as one undo step, on Enter, OK, leaving the field or picking a result; Esc (or Cancel) drops the
 //               preview. Number fields step with the mouse wheel and the Up/Down keys by `stepSize` (else 1 for
 //               whole numbers, 0.1 otherwise), x10 with Shift, /10 with Ctrl.
+//               choice: {options: [{value, label}], value, commit(value)} the options as buttons side by side,
+//               the current one pressed; a click commits at once (no editor to open)
 //               pending: shown as an unsaved draft value; was: the saved value, in its tooltip
 //               readOnly: a tooltip saying why it cannot be edited here (shown with a dotted mark: not a link)
 //   Every panel's text can be selected and copied (Ctrl+C): a drag over an editable value selects its text
@@ -55,17 +64,47 @@ export function renderMessage(text, kind = 'muted') {
   return element;
 }
 
-function renderSection({ title, rows, empty = null, note = null, tone = null }, locked = null) {
+const folds = new Map();   // fold id -> open, while the page lives
+
+function renderSection(section, locked = null) {
+  const { title = null, rows = [], empty = null, note = null, tone = null, aside = null, summary = null,
+    actions = null, fold = null, more = null } = section;
   const element = document.createElement('section');
   element.className = `inspector-section${tone ? ` section-${tone}` : ''}`;
-  const heading = document.createElement('h3');
-  heading.textContent = title;
-  element.append(heading);
-  if (note !== null) element.append(renderMessage(note));
-  if (rows.length === 0) {
-    if (empty !== null) element.append(renderMessage(empty));
-    return element;
+  let body = element;
+  if (fold !== null) {
+    const details = foldElement(fold.id, title, fold.hint);
+    element.classList.add('section-folded');
+    element.append(details);
+    body = details;
+  } else if (title !== null) {
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    if (aside !== null) heading.append(asideElement(aside));
+    element.append(heading);
   }
+  if (summary !== null) {
+    const line = renderMessage(summary);
+    line.className = 'inspector-summary';
+    body.append(line);
+  }
+  if (actions !== null) body.append(actionBar(actions, locked));
+  if (note !== null) body.append(renderMessage(note));
+  if (rows.length === 0) {
+    if (empty !== null) body.append(renderMessage(empty));
+  } else {
+    body.append(rowList(rows, locked));
+  }
+  if (more !== null && more.rows.length > 0) {
+    const details = foldElement(more.id, more.label, more.hint);
+    details.classList.add('inspector-more');
+    details.append(rowList(more.rows, locked));
+    body.append(details);
+  }
+  return element;
+}
+
+function rowList(rows, locked) {
   const list = document.createElement('dl');
   for (const [label, value] of rows) {
     const term = document.createElement('dt');
@@ -74,12 +113,88 @@ function renderSection({ title, rows, empty = null, note = null, tone = null }, 
     description.append(renderValue(value, locked));
     list.append(term, description);
   }
-  element.append(list);
+  return list;
+}
+
+function asideElement(text) {
+  const element = document.createElement('span');
+  element.className = 'inspector-aside';
+  element.textContent = text;
   return element;
+}
+
+// A fold: closed until opened; its state kept per id (a redraw keeps it).
+function foldElement(id, label, hint = null) {
+  const details = document.createElement('details');
+  details.className = 'inspector-fold';
+  details.open = folds.get(id) === true;
+  const head = document.createElement('summary');
+  head.textContent = label;
+  if (hint) {
+    const more = document.createElement('span');
+    more.className = 'muted';
+    more.textContent = ` — ${hint}`;
+    head.append(more);
+  }
+  details.append(head);
+  details.addEventListener('toggle', () => folds.set(id, details.open));
+  return details;
+}
+
+// The panel's action bar: the same actions as the context menu (edits/context_actions.js), each with its key.
+function actionBar(actions, locked) {
+  const bar = document.createElement('div');
+  bar.className = 'inspector-actions';
+  for (const action of actions) {
+    if (action === 'separator') continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = action.label;
+    if (action.key) {
+      const key = document.createElement('span');
+      key.className = 'toolbar-key';
+      key.textContent = action.key;
+      button.append(key);
+    }
+    if (action.danger) button.classList.add('danger');
+    const off = action.disabled || (locked !== null && action.edits);
+    button.disabled = Boolean(off);
+    button.title = action.title || (off && locked !== null ? locked : action.label);
+    button.addEventListener('click', () => action.run(button));
+    bar.append(button);
+  }
+  return bar;
+}
+
+// Options as buttons side by side; a click commits at once.
+function choiceElement(value, locked) {
+  const group = document.createElement('span');
+  group.className = `inspector-choice${value.pending ? ' pending' : ''}`;
+  group.setAttribute('role', 'radiogroup');
+  for (const option of value.choice.options) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = option.label;
+    const on = option.value === value.choice.value;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+    button.setAttribute('role', 'radio');
+    if (option.title) button.title = option.title;
+    if (locked !== null) {
+      button.disabled = true;
+      button.title = locked;
+    } else {
+      button.addEventListener('click', () => { if (!on) value.choice.commit(option.value); });
+    }
+    group.append(button);
+  }
+  if (value.pending && value.was !== undefined) group.title = `Unsaved (saved: ${value.was})`;
+  return group;
 }
 
 function renderValue(value, locked = null) {
   if (typeof value === 'string') return document.createTextNode(value);
+  if (value.choice !== undefined) return choiceElement(value, locked);
   if (locked !== null && value.edit !== undefined) {   // editable, but not now
     const { edit: _, ...shown } = value;
     const element = renderValue({ ...shown, readOnly: locked });
@@ -281,7 +396,8 @@ function markValid(form) {
 function buildEditor(form, edit, pick, live) {
   const onInput = (element, read, event = 'input') => element.addEventListener(event, () => {
     const result = read();
-    if (result.error) { markInvalid(form, result.error); return; }
+    // invalid: marked, and no preview (the value before the edit shows, not the last one that parsed)
+    if (result.error) { markInvalid(form, result.error); live.revert(); return; }
     markValid(form);
     live.show(result.value);
   });
@@ -319,8 +435,22 @@ function buildEditor(form, edit, pick, live) {
     input.className = 'inline-text';
     input.value = edit.value;
     if (edit.maxLength) input.maxLength = edit.maxLength;
+    if (edit.placeholder) input.placeholder = edit.placeholder;
     form.append(input);
-    const read = () => ({ value: input.value });
+    if (edit.parse === undefined) {
+      const read = () => ({ value: input.value });
+      onInput(input, read);
+      return read;
+    }
+    // a value in human units: its error, a plain sentence, under the field while it does not parse
+    const problem = document.createElement('span');
+    problem.className = 'inline-warning';
+    form.append(problem);
+    const read = () => {
+      const result = edit.parse(input.value);
+      problem.textContent = result.error ?? '';
+      return result;
+    };
     onInput(input, read);
     return read;
   }

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """The minimap's data: the overview document, the NPC reaction rule, the game object groups, area labels."""
 
-from app.areas.owner import AreaInfo, chunk_centre, labels_of
+from app.areas.owner import AreaInfo, chunk_at, chunk_centre, labels_of, names_at
 from app.factions.owner import FactionTemplate, reaction
 from app.spawns.gameobjects.types import map_group
 from app.spawns.overview import MapPoint, overview_document
@@ -81,3 +81,17 @@ def test_area_labels_stand_on_their_own_chunks_zones_first() -> None:
         and (zone.x, zone.y) in {(round(p[0], 1), round(p[1], 1)) for p in (a, b, c)}
     )
     assert (labels[1].x, labels[1].y) == (round(b[0], 1), round(b[1], 1))
+
+
+def test_chunk_at_inverts_chunk_centre() -> None:
+    for row, col, index in ((32, 48, 0), (32, 48, 255), (31, 50, 17), (0, 63, 128)):
+        assert chunk_at(*chunk_centre(row, col, index)) == (row, col, index)
+
+
+def test_names_at() -> None:
+    areas = {1: AreaInfo(1, "Elwynn Forest", 0), 2: AreaInfo(2, "Goldshire", 1), 3: AreaInfo(3, "Lost", 77)}
+    assert names_at(2, areas) == ("Goldshire", "Elwynn Forest")
+    assert names_at(1, areas) == ("Elwynn Forest", None)
+    assert names_at(3, areas) == ("Lost", None)
+    assert names_at(0, areas) == (None, None)
+    assert names_at(None, areas) == (None, None)

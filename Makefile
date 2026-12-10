@@ -148,6 +148,9 @@ TEST_ENV := DB_NAME=alphamapsedit_test HTTP_PORT=$(TEST_PORT)
 
 test-db: env
 	$(TEST_ENV) $(TOOLS_RUN) $(PYTHON) -m app.bootstrap.test_world recreate
+	@# A running test app announces the edits log's newest batch only at start: after the log is made again, other
+	@# pages would skip its new batches 1, 2, ... as seen (web/edits/edit_sync.js). Restarted (nothing when stopped).
+	-$(TEST_ENV) $(DOCKER_COMPOSE) -p alphamapsedit-test restart $(APP)
 
 test-stack: test-db
 	$(TEST_ENV) $(DOCKER_COMPOSE) -p alphamapsedit-test up -d --force-recreate nginx $(APP)

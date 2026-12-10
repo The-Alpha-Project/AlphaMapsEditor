@@ -318,6 +318,7 @@ tr.invalid input { border-color: var(--error); }
   border-bottom: 1px solid var(--border);
 }
 .dock-panel.collapsed .dock-panel-bar { border-bottom: none; }
+.dock-panel-sub { color: var(--muted); font-weight: normal; font-size: .8rem; }
 .dock-panel-bar h2 {
   flex: 1; margin: 0; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -339,6 +340,35 @@ tr.invalid input { border-color: var(--error); }
 .inspector-copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem .4rem; }
 .inspector-copy button { padding: .1rem .4rem; font-size: .75rem; }
 .inspector-error { color: #ff8a80; margin: .5rem 0 0; }
+/* The panel layout (edit UI pass): a summary line and an action bar, grey asides, folds, choice buttons. */
+.inspector-section h3 { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.inspector-aside { color: var(--muted); font-weight: normal; font-size: .75rem; text-transform: none;
+  letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inspector-summary { margin: .55rem 0 .4rem; color: var(--muted); }
+.inspector-actions { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 .2rem; }
+.inspector-actions button, .inspector-choice button {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; font-size: .8rem; line-height: 1.2; padding: .2rem .5rem; cursor: pointer;
+}
+.inspector-actions button:hover:not(:disabled), .inspector-choice button:hover:not(:disabled) { border-color: #5a7fae; }
+.inspector-actions button:disabled, .inspector-choice button:disabled { opacity: .5; cursor: default; }
+.inspector-actions button.danger { border-color: #8a3b35; }
+.inspector-actions .toolbar-key { margin-left: .35rem; }
+.inspector-choice { display: inline-flex; flex-wrap: nowrap; }
+.inspector-choice button { font-size: .75rem; padding: .15rem .35rem; white-space: nowrap; }
+.inspector-choice button { border-radius: 0; margin-left: -1px; }
+.inspector-choice button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.inspector-choice button:last-child { border-radius: 0 4px 4px 0; }
+.inspector-choice button.on { background: #2b4a73; border-color: #5a7fae; }
+.inspector-choice.pending button.on { background: #6b5521; border-color: #ffd479; }
+.inspector-fold { margin: .7rem 0 0; }
+.inspector-fold > summary { cursor: pointer; color: var(--text); font-size: .8rem; }
+.inspector-fold > summary:hover { color: #fff; }
+.inspector-fold[open] > summary { margin-bottom: .35rem; }
+.inspector-section.section-template.section-folded { padding-top: .45rem; }
+.inspector-section.section-template.section-folded > .inspector-fold { margin: 0; }
+.inspector-section.section-template.section-folded > .inspector-fold > summary { color: #d9b56a; font-weight: bold; }
+.inspector-more > summary { color: var(--muted); }
 
 /* Editing in place (panels/panel_sections.js): an editable value is underlined with dots; a draft value not saved
    yet is amber with a dot before it. */

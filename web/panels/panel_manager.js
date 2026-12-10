@@ -14,7 +14,8 @@
 //       the panel with this id, made or (when open) brought back, and focused
 //       onClose()          after it closed;   onFocus(focused) when it gains or loses focus
 //       onHover(hovered)   while the pointer is over it
-//   panel.show(sections, { locked })  panel.showMessage(text, kind, sections?)  panel.setTitle(text)
+//   panel.show(sections, { locked })  panel.showMessage(text, kind, sections?)  panel.setTitle(text)   (after a
+//       " · ": grey, "Marshal Dughan · NPC 80334")
 //   panel.setCollapsed(collapsed), panel.focus(), panel.close()
 //   panels.get(id), panels.close(id), panels.focused (id or null), panels.blur() (none focused), panels.applySettings()
 //   panels.onEscape(handler)   handler(event) -> true when it took the Esc: asked first, newest first (placement
@@ -182,8 +183,17 @@ class Panel {
     this.body.replaceChildren(renderMessage(text, kind), ...renderSections(sections));
   }
 
+  // "Name · kind and id": what follows the first " · " shows in grey (the name stands out).
   setTitle(text) {
-    this.titleElement.textContent = text;
+    const cut = text.indexOf(' · ');
+    if (cut < 0) {
+      this.titleElement.textContent = text;
+    } else {
+      const sub = document.createElement('span');
+      sub.className = 'dock-panel-sub';
+      sub.textContent = text.slice(cut);
+      this.titleElement.replaceChildren(document.createTextNode(text.slice(0, cut)), sub);
+    }
     this.titleElement.title = text;
   }
 

@@ -224,9 +224,15 @@ async function startWorld(settings, { changes, toolbar }) {
     window.alphaMapsMenu = menu;
     const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry,
       focus: window.alphaMapsFocus, turning, adder, teleport: new GroundTeleport({ view, settings }), report });
+    // the panels' action bar: the context menu's own items (one way in)
+    inspector.setTools({ placement, dialogs: inspector.dialogs, paths: pathDraft,
+      actionsFor: (target) => actions.menuFor(target, null).items });
     new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu, actions, changes,
       panels, report });
-    placement.onPlaced = (id) => selection.select({ kind: 'g', id, key: `g${id}` });   // a new spawn: its panel opens
+    placement.onPlaced = (id) => {   // a new spawn: selected, its panel open with Respawn time ready to type
+      selection.select({ kind: 'g', id, key: `g${id}` });
+      inspector.prepare(`g${id}`, 'respawn');
+    };   // a new spawn: its panel opens
     registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor, selection, menu, actions,
       settings, report });
     wireModeButtons(toolbar, { view, changes, settings });
