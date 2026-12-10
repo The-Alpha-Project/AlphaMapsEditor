@@ -26,7 +26,7 @@ or so), so an edit shows in the search within that time.
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from app.database.pool import ConnectionPool
@@ -182,7 +182,7 @@ class SearchOwner:
         return [setting.key for setting in listed if setting.key in found]
 
     def _settings_matching(
-        self, node: Node, texts: dict[str, tuple[str, ...]], universe: set[str], budget: RegexBudget
+        self, node: Node, texts: Mapping[str, tuple[str, ...]], universe: set[str], budget: RegexBudget
     ) -> set[str]:
         if isinstance(node, Term):
             if node.type is not None:

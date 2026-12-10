@@ -1,7 +1,7 @@
 #!/usr/bin/env python3.15
 # -*- coding: utf-8 -*-
-"""The Status and settings filter through the search owner (edit UI step 4): name, label, description and group,
-in the search language without types."""
+"""The Status and settings filter through the search owner (edit UI step 4): name, label, description and
+group, in the search language without types."""
 
 from dataclasses import dataclass
 
