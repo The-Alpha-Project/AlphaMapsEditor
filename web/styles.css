@@ -386,6 +386,8 @@ tr.invalid input { border-color: var(--error); }
 }
 .inline-editor input[type="search"] { width: 100%; }
 .inline-editor[data-error] input { border-color: var(--error); }
+.inline-editor.ready input { border-color: #6fb3ff; box-shadow: 0 0 0 2px rgba(111, 179, 255, .45);
+  caret-color: #6fb3ff; }   /* a field that opened by itself holds the keys: shown plainly */
 .inline-editor.invalid input { border-color: var(--error); background: rgba(224, 90, 79, .12); }
 button.inline-result.highlighted, .inspector-copy button.inline-result.highlighted { background: var(--flash); color: var(--text); }
 .inline-flag { display: block; width: 100%; }

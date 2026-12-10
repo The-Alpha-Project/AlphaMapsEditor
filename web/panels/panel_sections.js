@@ -283,24 +283,28 @@ function makeEditable(text, value) {
     text.title = 'Click to edit';
   }
   text.tabIndex = 0;
-  const open = () => openEditor(text, value.edit);
+  const open = (ready = false) => openEditor(text, value.edit, ready);
   text.addEventListener('click', () => {
     const selection = window.getSelection();
     if (selection !== null && selection.toString() !== '') return;   // the text was selected (to copy it)
     open();
   });
   text.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(); });
-  if (value.edit.autoOpen === true) requestAnimationFrame(() => { if (text.isConnected) open(); });   // ready to type
+  if (value.edit.autoOpen === true) requestAnimationFrame(() => { if (text.isConnected) open(true); });   // ready to type
 }
 
-function openEditor(text, edit) {
+// ready: opened by itself (a new object's first field) rather than by a click; it holds the keys only
+// until the person turns to the world (see holdUntilTheWorld).
+function openEditor(text, edit, ready = false) {
   const form = document.createElement('span');
-  form.className = 'inline-editor';
+  form.className = ready ? 'inline-editor ready' : 'inline-editor';
   const live = livePreview(edit);
   let done = false;
+  let letGo = () => {};
   const finish = (item) => {
     if (done) return;
     done = true;
+    letGo();
     live.stop();
     form.replaceWith(text);
     if (edit.endPreview) edit.endPreview();
@@ -352,6 +356,36 @@ function openEditor(text, edit) {
   text.replaceWith(form);
   const first = form.querySelector('input, select');
   if (first !== null) { first.focus(); if (first.select) first.select(); }
+  if (ready && first !== null) {
+    letGo = holdUntilTheWorld(form, first, edit.kind === 'search' ? () => finish(undefined)
+      : () => { if (!commit()) finish(undefined); }, finish, edit.kind !== 'search');
+  }
+}
+
+// A field that opened by itself lets go as soon as the person turns to the world: a press anywhere outside it
+// (a click or drag in 3D or on the map, a right-drag look) ends the edit as leaving the field does, and a
+// flying key pressed before anything was typed closes it without a change, so flying starts at once (the
+// keymap already counts the key as held) - not in a search, where every letter is a name's. Returns the
+// function that removes the listeners.
+function holdUntilTheWorld(form, input, leave, finish, flying) {
+  const start = input.value;
+  const touched = () => input.value !== start;
+  const press = (event) => {
+    if (form.contains(event.target)) return;
+    if (touched()) leave(); else finish(undefined);
+  };
+  const key = (event) => {
+    if (!flying || touched() || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.length !== 1 || !keymap.heldCodes().has(event.code)) return;   // Shift alone is no flying
+    event.preventDefault();   // not typed into the field
+    finish(undefined);
+  };
+  window.addEventListener('pointerdown', press, true);
+  input.addEventListener('keydown', key);
+  return () => {
+    window.removeEventListener('pointerdown', press, true);
+    input.removeEventListener('keydown', key);
+  };
 }
 
 // The live preview of one edit: show(value) now, or after the spec's delay of quiet for an expensive field;
