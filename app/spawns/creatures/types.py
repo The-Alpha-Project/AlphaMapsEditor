@@ -296,7 +296,13 @@ ADDON = [
         options=SHEATH_STATES,
         note="alpha-core swaps 0 and 1 for the weapon mode (app/spawns/creatures/equipment.py)",
     ),
-    Field("emote_state", "Keeps doing", "reference", reference="emote"),
+    Field(
+        "emote_state",
+        "Keeps doing",
+        "select",
+        options=((0, "Nothing"),),
+        note="the emotes the client plays as a state (detail.py fills the options from Emotes.dbc)",
+    ),
     Field("auras", "Auras", "spells", note="spell ids, space-separated"),
 ]
 

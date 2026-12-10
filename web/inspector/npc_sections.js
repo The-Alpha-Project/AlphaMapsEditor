@@ -58,23 +58,21 @@ function show(field, value, labels, plain = false) {
   switch (field.widget) {
     case 'select': {
       const found = field.options.find(([v]) => v === value);
-      const name = found === undefined ? 'Unknown' : found[1];
-      return plain ? name : `${name} (${value})`;
+      return found === undefined ? `Unknown (${value})` : found[1];
     }
     case 'flags': {
-      if (value === 0) return plain ? 'nothing special' : '0';
+      if (value === 0) return 'nothing special';
       const names = field.bits.filter(([bit]) => value & bit).map(([, label]) => label);
       const known = field.bits.reduce((all, [bit]) => all | bit, 0);
       const rest = value & ~known;
       if (rest) names.push(`0x${rest.toString(16)} (unknown)`);
-      return plain ? names.join(', ') : `${value} (0x${value.toString(16)}): ${names.join(', ')}`;
+      return names.join(', ');
     }
     case 'reference': {
-      if (value === 0) return plain ? field.zero || 'nothing' : `0 (${field.zero || 'none'})`;
-      if (value < 0) return plain ? field.note || 'none' : `${value} (${field.note || 'none'})`;
+      if (value === 0) return plain ? field.zero || 'nothing' : field.zero || 'none';
+      if (value < 0) return field.note || 'none';
       const label = (labels[field.reference] || {})[String(value)];
-      if (label === undefined) return String(value);
-      return plain ? label : `${value} ${label}`;
+      return label === undefined ? String(value) : label;
     }
     case 'bool':
       return value ? 'yes' : 'no';
@@ -92,6 +90,22 @@ function show(field, value, labels, plain = false) {
   }
 }
 
+// The stored number behind a shown name (grey after it, panels/panel_sections.js), or null when the text is the
+// number itself.
+function storedOf(field, value, labels) {
+  if (value === null || value === undefined) return null;
+  switch (field.widget) {
+    case 'select':
+      return field.options.some(([v]) => v === value) ? value : null;
+    case 'flags':
+      return value === 0 ? null : `0x${value.toString(16)}`;
+    case 'reference':
+      return value !== 0 && (value < 0 || (labels[field.reference] || {})[String(value)] !== undefined) ? value : null;
+    default:
+      return null;
+  }
+}
+
 // The row of one field: the draft's value shown by its meaning, editable by its widget. label: instead of the
 // field's own; plain: shown without the stored numbers.
 function fieldRow(field, values, labels, editing, { label = field.label, plain = false } = {}) {
@@ -100,6 +114,7 @@ function fieldRow(field, values, labels, editing, { label = field.label, plain =
     const cell = { text: show(field, base, labels, plain) };
     if (field.widget === 'key') cell.readOnly = field.note || WHY_KEY;
     else if (field.note) cell.title = field.note;
+    stored(cell, storedOf(field, base, labels), plain);
     return [label, cell];
   }
   const { edit, owner, key } = editing;
@@ -115,7 +130,15 @@ function fieldRow(field, values, labels, editing, { label = field.label, plain =
   const cell = { text: show(field, value, known, plain), pending: mark.pending, was: mark.was,
     edit: live({ ...specOf(field, value, edit, plain), commit: (to) => set(to) }, [field.column], edit) };
   if (field.note) cell.title = field.note;
+  stored(cell, storedOf(field, value, known), plain);
   return [label, cell];
+}
+
+// The stored number: grey after the value, or only on hover in the plain main rows.
+function stored(cell, number, plain) {
+  if (number === null) return;
+  if (!plain) cell.id = number;
+  else cell.title = `${cell.title ? `${cell.title}. ` : ''}Stored as ${number}`;
 }
 
 function rows(fields, values, labels, editing, keep = () => true) {
@@ -147,8 +170,7 @@ function specOf(field, value, edit, plain = false) {
     case 'bool':
       return { kind: 'checkbox', value: Boolean(value), label: field.label };
     case 'select':
-      return { kind: 'select', value, options: field.options.map(([v, label]) => ({ value: v,
-        label: plain ? label : `${label} (${v})` })) };
+      return { kind: 'select', value, options: field.options.map(([v, label]) => ({ value: v, label })) };
     case 'flags':
       return { kind: 'flags', value, bits: field.bits.map(([bit, label]) => ({ bit, label })) };
     default:   // a reference: a lazy search with names; 0 (and -1 where allowed) typed as a number
@@ -346,16 +368,18 @@ function levelRow(template, templateValue, edit, entry) {
 function looksRows(detail, { addonValue, addonFields, addonValues, addonEditing, templateValue, labels, edit }) {
   const name = (kind, value) => (labels[kind] || {})[String(value)] ?? (edit === null ? undefined : edit.label(kind, value));
   const whose = (own) => (own ? 'this spawn only' : 'from the NPC type');
-  const cell = (column, text, own) => {
-    if (addonEditing === null) return { text: `${text} (${whose(own)})`, readOnly: 'No creature_addon row' };
+  const cell = (column, text, own, id = null) => {
+    const shownId = id ? { id } : {};
+    if (addonEditing === null) return { text: `${text} (${whose(own)})`, readOnly: 'No creature_addon row', ...shownId };
     const [, value] = fieldRow(addonFields.get(column), addonValues, labels, addonEditing);
-    return { ...value, text: `${text} (${whose(own)})`, title: `${addonFields.get(column).note || ''} Editing it `
+    const { id: _, ...rest } = value;
+    return { ...rest, ...shownId, text: `${text} (${whose(own)})`, title: `${addonFields.get(column).note || ''} Editing it `
       + 'here changes this spawn only.'.trim() };
   };
   const display = addonValue('display_id');
   const ownModel = display !== null && display > 0;
   const modelId = ownModel ? display : detail.display.id;
-  const model = modelId ? `${name('creature_display', modelId) ?? 'model'} (display ${modelId})` : 'none';
+  const model = modelId ? name('creature_display', modelId) ?? 'model' : 'none';
   const equipment = detail.values.equipment;
   const items = equipment === null ? [] : ['equipentry1', 'equipentry2', 'equipentry3']
     .map((column) => equipment[column]).filter((item) => item > 0).map((item) => name('item', item) ?? `item ${item}`);
@@ -363,10 +387,10 @@ function looksRows(detail, { addonValue, addonFields, addonValues, addonEditing,
   const typeMount = templateValue('mount_display_id');
   const shownMount = mount === null || mount < 0 ? typeMount : mount;
   return [
-    ['Model', cell('display_id', model, ownModel)],
+    ['Model', cell('display_id', model, ownModel, modelId)],
     ['Holds', cell('equipment_id', items.length === 0 ? 'nothing' : items.join(', '), detail.equipment_source === 'addon')],
-    ['Mount', cell('mount_display_id', shownMount ? `${name('creature_display', shownMount) ?? 'display'} (display `
-      + `${shownMount})` : 'none', mount !== null && mount >= 0 && addonValues !== null && detail.values.addon !== null)],
+    ['Mount', cell('mount_display_id', shownMount ? name('creature_display', shownMount) ?? 'a model' : 'none',
+      mount !== null && mount >= 0 && addonValues !== null && detail.values.addon !== null, shownMount)],
   ];
 }
 

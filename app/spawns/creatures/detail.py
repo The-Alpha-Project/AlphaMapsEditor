@@ -27,6 +27,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.database.queries import Row
+from app.spawns.creatures.emotes import emote_choices
 from app.spawns.creatures.owner import QuestLink
 from app.spawns.creatures.types import FIELDS, field_document
 
@@ -96,7 +97,7 @@ def _document(spawn_id: int, spawn_row: Row, pools: list[Row], services: SpawnSe
         "entry": entry,
         "position": [float(spawn_row[f"position_{axis}"]) for axis in "xyz"],
         "orientation": float(spawn_row["orientation"]),
-        "fields": {table: [field_document(f) for f in fields] for table, fields in FIELDS.items()},
+        "fields": _fields(services),
         "values": values,
         "equipment_entry": equipment_entry,
         "equipment_source": source,
@@ -124,6 +125,15 @@ def _document(spawn_id: int, spawn_row: Row, pools: list[Row], services: SpawnSe
 
 def _quest(link: QuestLink) -> dict[str, Any]:
     return {"quest": link.quest, "title": link.title, "ignored": link.ignored}
+
+
+def _fields(services: SpawnServices) -> dict[str, list[dict[str, Any]]]:
+    """The field documents, with the emote state's options from Emotes.dbc (emotes.py)."""
+    documents = {table: [field_document(f) for f in fields] for table, fields in FIELDS.items()}
+    for document in documents["addon"]:
+        if document["column"] == "emote_state":
+            document["options"] = [*document["options"], *emote_choices(services.lookups, as_state=True)]
+    return documents
 
 
 def _labels(

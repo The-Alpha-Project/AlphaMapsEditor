@@ -143,7 +143,7 @@ export function goSections(detail, { issues, edit = null, actions = null, zone =
         warning: IGNORED_WARNING, commit: (v) => set(SPAWN, id, { ignored: v ? 1 : 0 }, 'turned off') })],
     ['Spawn flags', row(flagsText(flags, SPAWN_FLAG_BITS), SPAWN, id, [{ name: 'spawn_flags', base: s.flags }],
       { kind: 'flags', value: flags, bits: SPAWN_FLAG_BITS.map(([bit, label, disabled]) => ({ bit, label, disabled })),
-        commit: (v) => set(SPAWN, id, { spawn_flags: v }, 'spawn flags') })],
+        commit: (v) => set(SPAWN, id, { spawn_flags: v }, 'spawn flags') }, flags ? { id: `0x${flags.toString(16)}` } : {})],
     ['Animation progress', row(String(animProgress), SPAWN, id, [{ name: 'spawn_animprogress', base: s.anim_progress }],
       { kind: 'number', value: animProgress, step: 1, min: 0, max: 255,
         commit: (v) => set(SPAWN, id, { spawn_animprogress: v }, 'animation progress') })],
@@ -207,11 +207,13 @@ function templateSection(detail, { field, row, set, edit }) {
   const maxGold = value('maxgold', t.max_gold);
   const script = value('script_name', t.script_name);
   const typeNames = detail.type_names;
-  const reference = (kind, column, base, current, known, labelText) => tRow(
-    current === 0 ? (labelText || 'none') : `${label(kind, current, known) ?? ''} (${current})`.trim(),
-    column, base, { kind: 'search', placeholder: REFERENCE_PLACEHOLDERS[kind],
-      search: (text) => edit.search(kind, text), commit: (item) => set(TEMPLATE, entry, { [column]: item.value }, column) },
-    { title: column });
+  const reference = (kind, column, base, current, known, labelText) => {
+    const name = current === 0 ? null : label(kind, current, known) ?? null;
+    return tRow(current === 0 ? (labelText || 'none') : name ?? String(current), column, base, { kind: 'search',
+      placeholder: REFERENCE_PLACEHOLDERS[kind], search: (text) => edit.search(kind, text),
+      commit: (item) => set(TEMPLATE, entry, { [column]: item.value }, column) },
+    { title: column, ...(name === null ? {} : { id: current }) });
+  };
   const rows = [
     ['Name', tRow(name || '(empty)', 'name', t.name, { kind: 'text', value: name, maxLength: 100,
       commit: (v) => set(TEMPLATE, entry, { name: v }, 'name') })],
@@ -229,16 +231,16 @@ function templateSection(detail, { field, row, set, edit }) {
     rows.push([caption, dataRow(meaning, current, base, column, known, { tRow, reference, set, entry })]);
   }
   const moreRows = [
-    ['Kind', tRow(`${typeNames[String(type)] || 'Unknown'} (${type})`, 'type', t.type, { kind: 'select', value: type,
-      warning: TYPE_WARNING, options: Object.entries(typeNames).map(([v, n]) => ({ value: Number(v), label: `${n} (${v})` })),
-      commit: (v) => set(TEMPLATE, entry, { type: v }, 'kind') })],
+    ['Kind', tRow(typeNames[String(type)] || `Unknown (${type})`, 'type', t.type, { kind: 'select', value: type,
+      warning: TYPE_WARNING, options: Object.entries(typeNames).map(([v, n]) => ({ value: Number(v), label: n })),
+      commit: (v) => set(TEMPLATE, entry, { type: v }, 'kind') }, { id: type })],
     ['Model', reference('display', 'displayId', t.display, display, display === t.display ? t.display_label : null,
       'none: the client draws nothing')],
     ['Faction', reference('faction', 'faction', t.faction, faction, faction === t.faction ? t.faction_label : null,
       'none')],
     ['Flags', tRow(flagsText(flags, TEMPLATE_FLAG_BITS), 'flags', t.flags, { kind: 'flags', value: flags,
       bits: TEMPLATE_FLAG_BITS.map(([bit, text]) => ({ bit, label: text })),
-      commit: (v) => set(TEMPLATE, entry, { flags: v }, 'type flags') })],
+      commit: (v) => set(TEMPLATE, entry, { flags: v }, 'type flags') }, flags ? { id: `0x${flags.toString(16)}` } : {})],
     ['Size', tRow(String(size), 'size', t.size, { kind: 'number', value: size, step: 'any', min: 0.001, max: 100,
       stepSize: edit === null ? undefined : edit.steps().scale,
       commit: (v) => set(TEMPLATE, entry, { size: v }, 'size') })],
@@ -263,15 +265,16 @@ function dataRow(meaning, current, base, column, known, { tRow, reference, set, 
   const commit = (v) => set(TEMPLATE, entry, { [column]: v }, column);
   switch (meaning.widget) {
     case 'bool':
-      return tRow(current ? `yes (${current})` : 'no (0)', column, base, { kind: 'checkbox', value: current !== 0,
-        label: meaning.label, commit: (v) => commit(v ? 1 : 0) });
+      return tRow(current ? 'yes' : 'no', column, base, { kind: 'checkbox', value: current !== 0,
+        label: meaning.label, commit: (v) => commit(v ? 1 : 0) }, current > 1 ? { id: current } : {});
     case 'seconds65536':
-      return tRow(`${fixed(current / SECONDS_UNIT, 2)} s (${current})`, column, base, { kind: 'number',
+      return tRow(`${fixed(current / SECONDS_UNIT, 2)} s`, column, base, { kind: 'number',
         value: Number((current / SECONDS_UNIT).toFixed(3)), step: 'any', min: 0, max: UINT32 / SECONDS_UNIT,
-        unit: 'seconds', commit: (seconds) => commit(Math.round(seconds * SECONDS_UNIT)) });
+        unit: 'seconds', commit: (seconds) => commit(Math.round(seconds * SECONDS_UNIT)) },
+      { title: `Stored as ${current} (65536 per second)` });
     case 'chair_height':
-      return tRow(`${nameOf(CHAIR_HEIGHTS, current)} (${current})`, column, base, { kind: 'select', value: current,
-        options: CHAIR_HEIGHTS.map(([v, text]) => ({ value: v, label: `${text} (${v})` })), commit });
+      return tRow(nameOf(CHAIR_HEIGHTS, current), column, base, { kind: 'select', value: current,
+        options: CHAIR_HEIGHTS.map(([v, text]) => ({ value: v, label: text })), commit }, { id: current });
     case 'number':
       return tRow(String(current), column, base, { kind: 'number', value: current, step: 1, min: 0, max: UINT32,
         commit });
@@ -325,9 +328,11 @@ function displayText(display) {
 }
 
 function flagsText(value, bits) {
-  if (value === 0) return '0';
+  if (value === 0) return 'nothing special';
   const names = bits.filter(([bit]) => value & bit).map(([, label]) => label);
-  return `${value} (0x${value.toString(16)}): ${names.join(', ')}`;
+  const known = bits.reduce((all, [bit]) => all | bit, 0);
+  if (value & ~known) names.push(`0x${(value & ~known).toString(16)} (unknown)`);
+  return names.join(', ');
 }
 
 function nameOf(pairs, value) {

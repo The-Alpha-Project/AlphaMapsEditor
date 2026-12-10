@@ -467,3 +467,6 @@ button.inline-result.highlighted, .inspector-copy button.inline-result.highlight
 /* the settings filter (edit UI step 4) */
 .settings-search { width: 100%; box-sizing: border-box; margin: .25rem 0; padding: .25rem .4rem; background: var(--bg);
   color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+
+/* the stored number behind a named value (panels/panel_sections.js idMark) */
+.value-id { color: #7d8794; font-size: 0.85em; margin-left: 0.45em; font-variant-numeric: tabular-nums; }

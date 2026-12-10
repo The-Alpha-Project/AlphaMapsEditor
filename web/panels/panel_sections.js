@@ -216,6 +216,7 @@ function renderValue(value, locked = null) {
     text.title = value.readOnly;
   }
   const buttons = [];
+  if (value.id !== undefined && value.id !== null) buttons.push(idMark(value.id));
   if (value.copy !== undefined) buttons.push(copyButton(value.copy, value.copyLabel || 'Copy'));
   for (const action of value.actions || []) buttons.push(actionButton(action));
   if (buttons.length === 0) return text;
@@ -223,6 +224,15 @@ function renderValue(value, locked = null) {
   element.className = 'inspector-copy';
   element.append(text, ...buttons);
   return element;
+}
+
+// The stored number behind a named value, grey after it: never needed to choose, there to compare with the database.
+function idMark(id) {
+  const mark = document.createElement('span');
+  mark.className = 'value-id';
+  mark.textContent = String(id);
+  mark.title = `Stored as ${id}`;
+  return mark;
 }
 
 function actionButton({ label, title, run }) {
@@ -525,10 +535,14 @@ function buildEditor(form, edit, pick, live) {
     });
     select.addEventListener('change', shut);
     select.addEventListener('blur', shut);
-    for (const option of edit.options) {
+    // a stored value outside the known set stays choosable as it is
+    const options = edit.options.some((option) => option.value === edit.value) ? edit.options
+      : [{ value: edit.value, label: `Unknown (${edit.value})` }, ...edit.options];
+    for (const option of options) {
       const element = document.createElement('option');
       element.value = String(option.value);
       element.textContent = option.label;
+      element.title = option.title || `Stored as ${option.value}`;
       element.selected = option.value === edit.value;
       select.append(element);
     }
@@ -539,7 +553,7 @@ function buildEditor(form, edit, pick, live) {
       warning.textContent = edit.warning;
       form.append(warning);
     }
-    const read = () => ({ value: edit.options[select.selectedIndex].value });
+    const read = () => ({ value: options[select.selectedIndex].value });
     onInput(select, read, 'change');
     return read;
   }

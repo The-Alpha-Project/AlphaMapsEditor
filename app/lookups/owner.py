@@ -7,6 +7,7 @@
     owner.gameobject_display(display_id) -> GameObjectDisplay | None
     owner.item_model(display_id) -> ItemModel | None      (a weapon or shield, the first model)
     owner.emote(emote_id) -> Emote | None                 (Emotes.dbc: its animation and flags)
+    owner.emotes() -> [Emote]                             (every Emotes.dbc row)
 
 Callers never learn where an answer comes from. Today every answer comes from
 the extractor's lookup files (cache/lookups/v<n>/, extractor/steps/lookups.py),
@@ -158,6 +159,16 @@ class LookupOwner:
         return Emote(
             emote_id=emote_id, animation=row.get("animation") or None, flags=int(row.get("flags") or 0)
         )
+
+    def emotes(self) -> list[Emote]:
+        """Every Emotes.dbc row, by id."""
+        tables = self._current()
+        if tables is None:
+            return []
+        return [
+            Emote(emote_id=int(key), animation=row.get("animation") or None, flags=int(row.get("flags") or 0))
+            for key, row in sorted(tables.emotes.items(), key=lambda item: int(item[0]))
+        ]
 
     def _current(self) -> _Tables | None:
         """The lookup tables of the current cache, re-read when the manifest changed."""
