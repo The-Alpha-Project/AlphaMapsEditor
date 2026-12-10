@@ -1,5 +1,5 @@
-// The spawn inspector (step 4): game objects and NPCs alike. A right-click without a drag on a spawn (camera/
-// fly_camera.js onRightClick) opens a panel for it (panels/panel_manager.js) with what alpha-core holds for it, and
+// The spawn inspector (step 4): game objects and NPCs alike. Selecting a spawn (a left-click, edits/selection.js and
+// edits/gestures.js) opens a panel for it (panels/panel_manager.js) with what alpha-core holds for it, and
 // outlines it (inspector/selection_outline.js). What differs per kind is in KINDS: the detail's route
 // (GET /api/gameobjects/<spawn id>, GET /api/creatures/<spawn id>), the title and sections (inspector/go_sections.js,
 // inspector/npc_sections.js), and where it stands. Panels are keyed 'g<spawn id>' and 'c<spawn id>' (the two
@@ -10,8 +10,12 @@
 //       templates  Map entry -> template hit, shared with edits/draft_view.js
 //       entryCounts  Map 'owner|key' -> the spawns it affects (a template, quest list or equipment set), for the
 //                    confirmation before such a change is saved (edits/edit_sync.js)
-//   inspector.inspect(clientX, clientY)   a right-click: opens (or focuses) the panel of the spawn there;
-//                                         a click on nothing changes nothing
+//   inspector.inspect(clientX, clientY)   opens (or focuses) the panel of the spawn there; nothing there: nothing
+//   inspector.pickAt(clientX, clientY) -> {key, box} | null, inspector.openOrFocus(key, box)   (edits/selection.js:
+//                                         a left-click selects)
+//   inspector.onFocused(listener), inspector.nameOf(key), inspector.loaded(key) -> Promise<item | null>
+//   inspector.placeOf(key) -> {x, y, z, orientation} | null   as the draft has it
+//   inspector.turn(key, radians)          one undo step (a game object's stored rotation turns with it)
 //   inspector.goTo(key)                   the camera a few yards from the spawn, looking at it (the Go button)
 //   inspector.clear()                     every spawn panel closed
 //   inspector.reload(ids, entries)        the open panels of these game object spawns, or entries, fetched again
@@ -111,6 +115,7 @@ export class SpawnInspector {
       });
     }
     this.picker = new SpawnPicker();
+    this.focusListeners = [];
     this.open = new Map();     // 'g<id>' | 'c<id>' -> {kind, id, key, map, detail, outline, hovered}
     view.onMapChange(() => { for (const item of this.open.values()) item.outline.hide(); });
     setInterval(() => this.findOutlines(), OUTLINE_CHECK_MS);
@@ -126,19 +131,72 @@ export class SpawnInspector {
     for (const item of this.open.values()) item.outline.applySettings();
   }
 
+  // A click: opens (or focuses) the panel of the spawn there; nothing there changes nothing.
   inspect(clientX, clientY) {
+    const found = this.pickAt(clientX, clientY);
+    if (found !== null) this.openOrFocus(found.key, found.box);
+    return found;
+  }
+
+  // The spawn under a point of the 3D view ({key, box}), or null; nothing opens.
+  pickAt(clientX, clientY) {
     const rect = this.view.canvas.getBoundingClientRect();
     const ndc = { x: ((clientX - rect.left) / rect.width) * 2 - 1, y: -((clientY - rect.top) / rect.height) * 2 + 1 };
-    const found = this.picker.pick(this.view, ndc);
-    if (found === null) return null;
-    const item = this.open.get(found.key);
-    if (item !== undefined) {
-      this.panels.focus(panelId(found.key));
-      if (!item.outline.shown) item.outline.show(found.box);
-      return found;
-    }
-    this.openPanel(found.key, found.box);
-    return found;
+    return this.picker.pick(this.view, ndc);
+  }
+
+  // The spawn's panel focused when it is open (its outline shown), else opened.
+  openOrFocus(key, box = null) {
+    const item = this.open.get(key);
+    if (item === undefined) return this.openPanel(key, box);
+    this.panels.focus(panelId(key));
+    if (!item.outline.shown && box !== null) item.outline.show(box);
+    return this.panels.get(panelId(key));
+  }
+
+  // listener(key) whenever a spawn's panel gains focus (edits/selection.js: a node's selection then ends).
+  onFocused(listener) {
+    this.focusListeners.push(listener);
+  }
+
+  // The spawn's name as its panel says it ("Marshal Dughan"), or its kind and id.
+  nameOf(key) {
+    const item = this.open.get(key);
+    const kind = KINDS[key[0]];
+    if (item === undefined || item.detail === null) return `${kind.name} ${key.slice(1)}`;
+    const name = key[0] === 'c' ? item.detail.values.template?.name : item.detail.template?.name;
+    return name || `${kind.name} ${key.slice(1)}`;
+  }
+
+  // Resolves once the spawn's panel has its detail (at once when it has), with the item; null when it closed.
+  loaded(key) {
+    return new Promise((resolve) => {
+      const check = () => {
+        const item = this.open.get(key);
+        if (item === undefined) { resolve(null); return; }
+        if (item.detail !== null) { resolve(item); return; }
+        setTimeout(check, 50);
+      };
+      check();
+    });
+  }
+
+  // Where the spawn stands as the draft has it ({x, y, z, orientation}), or null before its detail is loaded.
+  placeOf(key) {
+    const item = this.open.get(key);
+    return item === undefined || item.detail === null ? null : KINDS[item.kind].place(item, this);
+  }
+
+  // The spawn turned to `radians` (one undo step; inside changes.preview only a preview): a game object's stored
+  // rotation turns with it (goEditor.turn), an NPC's orientation is set. False before its detail is loaded.
+  turn(key, radians) {
+    const item = this.open.get(key);
+    if (item === undefined || item.detail === null) return false;
+    const next = ((radians % TURN) + TURN) % TURN;
+    const edit = this.editorFor(item);
+    if (item.kind === 'g') edit.turn(next);
+    else edit.set('creature', item.id, { orientation: Number(next.toFixed(4)) }, 'turn');
+    return true;
   }
 
   // key: 'g<spawn id>' or 'c<spawn id>' (a bare number: a game object, as the edit and placement code name them).
@@ -154,7 +212,10 @@ export class SpawnInspector {
     const panel = this.panels.open(panelId(key), {
       title: KINDS[kind].title(spawn, id),
       onClose: () => this.closed(key),
-      onFocus: () => this.emphasise(),
+      onFocus: (focused) => {
+        this.emphasise();
+        if (focused) for (const listener of this.focusListeners) listener(key);
+      },
       onHover: (hovered) => { item.hovered = hovered; this.emphasise(); },
     });
     this.emphasise();

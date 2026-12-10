@@ -15,6 +15,10 @@
 //                                             Shift+click puts it down and calls next(); Esc keeps it carried
 //   placement.putDownAt({ kind, id, name, seq }, clientX, clientY) -> boolean   the same move at once, on the
 //                                             surface under that point (Ctrl+right-click); false: no surface there
+//   placement.startMove({ kind, id, name, drag: true }), placement.dragTo(clientX, clientY), placement.endDrag()
+//                                             a selected spawn dragged (edits/gestures.js): the same following
+//                                             of the surface, put down at the release (its position, one undo step)
+//   placement.placeAt({ hit, columns, name }, [x, y, z])   a new game object there at once (the context menu)
 //   placement.stop(), placement.active
 //
 // The preview is a spawn of its own in the store (PREVIEW_ID, `preview`: never picked, half see-through) moved in
@@ -38,6 +42,7 @@ export class Placement {
   constructor({ view, changes, templates, panels, draft = null }) {
     Object.assign(this, { view, changes, templates, draft });
     this.current = null;   // {hit, columns, name, point, orientation}
+    this.onPlaced = null;  // (key) after a new spawn is placed and the mode ended (not while Shift+click goes on)
     this.mouse = null;
     this.press = null;
     this.hint = null;
@@ -88,15 +93,16 @@ export class Placement {
   }
 
   // A carried spawn follows the mouse (edits/draft_view.js shows it at draft.moving's place meanwhile).
-  startMove({ kind, id, name, seq, next = null }) {
+  startMove({ kind, id, name, seq, next = null, drag = false }) {
     this.stop();
     if (this.changes.locked !== null) return;
     const store = kind === 'g' ? this.view.spawnStore.gameobjects : this.view.spawnStore.creatures;
     const stored = store.get(id);
     const spawn = (kind === 'g' ? this.view.spawns.draft : this.view.spawns.creatureDraft)(id, stored) || stored;
-    this.current = { move: { kind, id, seq, next, scale: spawn.scale ?? 1 }, name, point: null,
+    this.current = { move: { kind, id, seq, next, scale: spawn.scale ?? 1, drag }, name, point: null,
       orientation: spawn.orientation };
     this.draft.setMoving({ kind, id, position: [...spawn.position] });
+    if (drag) return;   // a drag (edits/gestures.js): the mouse button is held, no hint
     this.hint = document.createElement('p');
     this.hint.className = 'placement-hint';
     this.hint.textContent = `Placing ${name}: left-click puts it down · Shift+click puts it down and takes the next `
@@ -136,7 +142,7 @@ export class Placement {
   // The preview onto the surface under the mouse.
   follow() {
     const current = this.current;
-    if (current.move !== undefined && !Array.isArray(this.changes.valueOf(MOVED[current.move.kind].owner,
+    if (current.move !== undefined && !current.move.drag && !Array.isArray(this.changes.valueOf(MOVED[current.move.kind].owner,
       current.move.id, CARRIED)?.value)) {
       this.stop();   // no longer carried (its pick-up was undone meanwhile)
       return;
@@ -180,7 +186,10 @@ export class Placement {
       { owner: OWNER, key, field: '__exists', from: false, to: true },
       ...Object.entries(columns).map(([field, to]) => ({ owner: OWNER, key, field, from: null, to })),
     ], `add ${current.name}`);
-    if (!keepGoing) this.stop();
+    if (!keepGoing) {
+      this.stop();
+      if (this.onPlaced) this.onPlaced(key);   // main.js: the new spawn selected, its panel open
+    }
   }
 
   // The surface under a point of the view (the terrain, a building's floor or a doodad) in world axes, or null.
@@ -217,7 +226,8 @@ export class Placement {
     const store = kind === 'g' ? this.view.spawnStore.gameobjects : this.view.spawnStore.creatures;
     const stored = store.get(id);
     const carried = this.changes.valueOf(owner, id, CARRIED);
-    const edits = [{ owner, key: id, field: CARRIED, from: carried === undefined ? null : carried.value, to: null }];
+    const edits = current.move.drag ? []
+      : [{ owner, key: id, field: CARRIED, from: carried === undefined ? null : carried.value, to: null }];
     columns.forEach((column, i) => {
       const before = this.changes.valueOf(owner, id, column);
       edits.push({ owner, key: id, field: column, from: before === undefined ? stored.position[i] : before.value,
@@ -227,8 +237,38 @@ export class Placement {
     if (this.hint !== null) this.hint.remove();
     this.hint = null;
     this.draft.setMoving(null, false);
-    this.changes.edit(edits, `put down ${current.name}`);
+    this.changes.edit(edits, `${current.move.drag ? 'move' : 'put down'} ${current.name}`);
     if (keepGoing && next !== null) next();
+  }
+
+  // A drag of a selected spawn (edits/gestures.js): it follows the pointer while the button is held (startMove
+  // with drag), and is put down where it stands at the release: one undo step of its position. False: no
+  // surface was ever under the pointer, nothing changed.
+  dragTo(clientX, clientY) {
+    if (this.current === null || this.current.move === undefined || !this.current.move.drag) return;
+    this.mouse = { x: clientX, y: clientY };
+    this.follow();
+  }
+
+  endDrag() {
+    const current = this.current;
+    if (current === null || current.move === undefined || !current.move.drag) return false;
+    if (current.point === null) { this.stop(); return false; }
+    this.putDown(current, false);
+    return true;
+  }
+
+  // A new game object at a world point at once (the context menu's "Add a game object here"): one undo step, the
+  // same edit as a click in the placement mode, facing the camera.
+  placeAt({ hit, columns, name }, point) {
+    this.start({ hit, columns, name });
+    if (this.current === null) return null;
+    const eye = this.view.camera.world;
+    this.current.point = point;
+    this.current.facing = (Math.atan2(eye.y - point[1], eye.x - point[0]) + 2 * Math.PI) % (2 * Math.PI);
+    const key = this.changes.newKey();   // the key place() gives it
+    this.place(false);
+    return key;
   }
 }
 

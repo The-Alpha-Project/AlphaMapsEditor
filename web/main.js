@@ -9,6 +9,12 @@ import { keymap } from './input/keymap.js';
 import { CameraFocus } from './camera/camera_focus.js';
 import { TopView } from './camera/top_view.js';
 import { CameraZoom } from './camera/camera_zoom.js';
+import { GroundTeleport } from './camera/ground_teleport.js';
+import { Selection } from './edits/selection.js';
+import { Gestures } from './edits/gestures.js';
+import { Turning } from './edits/turning.js';
+import { ContextActions } from './edits/context_actions.js';
+import { ContextMenu } from './panels/context_menu.js';
 import { CheatSheet, keyLines } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands } from './commands/commands.js';
@@ -156,9 +162,8 @@ async function startWorld(settings, { changes, toolbar }) {
     // T: the top view with its height cut (camera/top_view.js)
     window.alphaMapsTopView = new TopView({ view, settings, focus: window.alphaMapsFocus,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
-    // The same edits on the full-screen map (minimap/map_editing.js); spawn dots where the draft has them.
-    registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor,
-      report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
+    // The same edits on the full-screen map (minimap/map_editing.js, registered with the gestures below); spawn
+    // dots where the draft has them.
     view.minimapLayers.placed = (point) => {
       const { owner, columns } = MOVED[point.kind === 'creature' ? 'c' : 'g'];
       const moved = columns.map((column) => changes.valueOf(owner, point.id, column));
@@ -208,11 +213,23 @@ async function startWorld(settings, { changes, toolbar }) {
     // pick up and put down (edits/carry.js, answered in the command output) and inspect. Placing and path nodes take
     // their own clicks through the same keymap (edits/placement.js, paths/path_editor.js).
     const report = (lines) => { if (output.box !== null) output.box.show(lines); };
-    onCanvasClick(view.canvas, settings, (event) => {
-      if (keymap.mouse('stack.pickup', event, 'click')) report(carry.pickUpAt(event.clientX, event.clientY));
-      else if (keymap.mouse('stack.place', event, 'click')) report(carry.placeAt(event.clientX, event.clientY));
-      else if (keymap.mouse('inspect', event, 'click')) inspector.inspect(event.clientX, event.clientY);
-    });
+    // One selection and the same gestures for NPCs, game objects and path nodes (edit UI step 1): a left-click
+    // selects, a drag moves the selected one, a right-click opens the context menu, R turns it to face the pointer,
+    // "," and "." turn it, Alt+arrows nudge it (edits/selection.js, gestures.js, turning.js, context_actions.js).
+    const selection = new Selection({ view, inspector, editor: pathEditor, panels });
+    window.alphaMapsSelection = selection;
+    const turning = new Turning({ view, settings, selection, inspector, editor: pathEditor, placement, panels, changes,
+      report });
+    const menu = new ContextMenu({ panels });
+    window.alphaMapsMenu = menu;
+    const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry,
+      focus: window.alphaMapsFocus, turning, adder, teleport: new GroundTeleport({ view, settings }), report });
+    new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu, actions, changes,
+      panels, report });
+    placement.onPlaced = (id) => selection.select({ kind: 'g', id, key: `g${id}` });   // a new spawn: its panel opens
+    registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor, selection, menu, actions,
+      settings, report });
+    wireModeButtons(toolbar, { view, changes, settings });
     registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);
     // Every binding in one place (input/keymap.js): read from the settings, a conflict said in the command output,
@@ -231,16 +248,34 @@ async function startWorld(settings, { changes, toolbar }) {
   }
 }
 
-// A click on the canvas: a press of any button let go within inspector.click_tolerance_px of where it began.
-function onCanvasClick(canvas, settings, run) {
-  const presses = new Map();   // button -> where it went down
-  canvas.addEventListener('pointerdown', (event) => presses.set(event.button, { x: event.clientX, y: event.clientY }));
-  canvas.addEventListener('pointerup', (event) => {
-    const press = presses.get(event.button);
-    presses.delete(event.button);
-    if (press === undefined) return;
-    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= settings.value('inspector.click_tolerance_px')) run(event);
-  });
+// The toolbar's mode buttons, lit while their mode is on: the path view (O), the top view (T), play (P), and the cheat
+// sheet (?). Each runs its key's action (keymap.trigger: one way in). While playing the toolbar says editing is off.
+function wireModeButtons(toolbar, { view, changes }) {
+  const key = (id) => keymap.binding(id).toUpperCase();
+  const modes = [
+    ['paths', 'Paths', 'view.paths', 'NPC paths, wander circles and formations', () => view.paths.shown],
+    ['top', 'Top view', 'view.top', 'Straight down, with a height cut', () => view.camera.top !== null],
+    ['play', 'Play', 'view.play', 'Play all motion; editing is off while playing', () => view.playClock.playing],
+  ];
+  toolbar.addSeparator();
+  for (const [id, label, action, title, pressed] of modes) {
+    const button = toolbar.addButton({ id, label, title: `${title} (${key(action)})`, pressed,
+      run: () => { keymap.trigger(action); setTimeout(() => toolbar.refresh(), 50); } });
+    const hint = document.createElement('span');
+    hint.className = 'toolbar-key';
+    hint.textContent = key(action);
+    button.append(hint);
+  }
+  const playing = toolbar.addStatus({ id: 'playing', text: () => (changes.locked !== null
+    ? `Playing: editing is off. ${key('view.play')} stops.` : '') });
+  playing.classList.add('toolbar-playing');
+  toolbar.addButton({ id: 'keys', label: '?', title: `Every key and mouse binding (${keymap.binding('help.keys')})`,
+    run: () => keymap.trigger('help.keys') });
+  let last = '';
+  setInterval(() => {   // the modes change by keys too: their buttons follow
+    const now = modes.map((mode) => mode[4]()).join() + changes.locked;
+    if (now !== last) { last = now; toolbar.refresh(); playing.hidden = changes.locked === null; }
+  }, 200);
 }
 
 function settingsLoaded(settings) {

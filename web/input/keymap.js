@@ -15,6 +15,7 @@
 //                                         whose size Shift and Ctrl change)
 //   keymap.modifier(id, event)            whether a modifier action's key (Shift, Ctrl or Alt) is held in the event
 //   keymap.binding(id) -> text            as set ("Ctrl+Z"), for help texts
+//   keymap.trigger(id) -> boolean         the action run as by its key (the toolbar's mode buttons)
 //   keymap.actions() -> [action]          {id, area, label, scope, binding, setting, kind}, in definition order
 //   keymap.conflicts() -> [[a, b]]        two actions with the same binding where both apply
 //   keymap.typing(event) -> boolean       a key typed into an input, a text area, a dropdown or editable text: no
@@ -41,9 +42,13 @@ const SCOPES_MEET = (a, b) => a === b || a === 'global' || b === 'global' || (VI
 const NAMED = new Set(['Enter', 'Escape', 'Delete', 'Backspace', 'Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
   'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Insert']);
 const BUTTONS = { Left: 0, Middle: 1, Right: 2 };
+// the physical keys of the punctuation step keys may use (US positions; the same keys on a Swedish layout)
+const PUNCTUATION = { ',': 'Comma', '.': 'Period', '-': 'Minus', ';': 'Semicolon', '/': 'Slash' };
 
 // The page's actions: [id, area, label, scope, default binding, setting, kind]; kind 'key' (dispatched), 'held',
-// 'mouse', 'modifier' (a modifier that changes another action: number-field steps).
+// 'mouse', 'modifier' (a modifier that changes another action: number-field steps), 'step' (dispatched like a key,
+// but Shift and Ctrl are free: they size the step, as field.coarse and field.fine do in a number field; a
+// character is matched by its physical key, so "," is the same key with Shift held and on any layout).
 const ACTIONS = [
   ['help.keys', 'General', 'Cheat sheet: every key and mouse binding', 'global', '?', 'keys.help_keys', 'key'],
   ['command.open', 'General', 'Open the command box (a line without a dot searches)', 'global', 'Enter', 'keys.command_open', 'key'],
@@ -52,14 +57,24 @@ const ACTIONS = [
   ['edit.redo', 'Editing', 'Redo', 'global', 'Ctrl+Y', 'keys.edit_redo', 'key'],
   ['edit.redo_alt', 'Editing', 'Redo (alternative)', 'global', 'Ctrl+Shift+Z', 'keys.edit_redo_alt', 'key'],
   ['edit.save', 'Editing', 'Save', 'global', 'Ctrl+S', 'keys.edit_save', 'key'],
-  ['spawn.copy', 'Editing', 'Copy the focused panel\'s game object (placement)', 'global', 'Ctrl+D', 'keys.spawn_copy', 'key'],
-  ['spawn.delete', 'Editing', 'Delete the focused panel\'s game object (asks first)', 'global', 'Delete', 'keys.spawn_delete', 'key'],
-  ['inspect', 'Editing', 'Open the panel of the spawn under the pointer', '3d', 'RightClick', 'keys.inspect', 'mouse'],
+  ['spawn.copy', 'Editing', 'Duplicate the selected game object (placement)', 'global', 'Ctrl+D', 'keys.spawn_copy', 'key'],
+  ['spawn.delete', 'Editing', 'Delete the selected game object (asks first)', 'global', 'Delete', 'keys.spawn_delete', 'key'],
+  ['select', 'Editing', 'Select the NPC, game object or path node under the pointer (its panel opens); on nothing: none', '3d', 'LeftClick', 'keys.select', 'mouse'],
+  ['context.menu', 'Editing', 'The menu of what is under the pointer (a spawn, a path node, the ground or the map)', 'global', 'RightClick', 'keys.context_menu', 'mouse'],
+  ['drag.move', 'Editing', 'Drag the selected spawn or path node over the ground and floors', '3d', 'LeftDrag', 'keys.drag_move', 'mouse'],
+  ['turn.face', 'Editing', 'Turn the selection to face the pointer (a click sets it, Shift snaps to 15 degrees)', '3d', 'r', 'keys.turn_face', 'key'],
+  ['turn.left', 'Editing', 'Turn the selection left 15 degrees (Shift: 90, Ctrl: 1)', '3d', ',', 'keys.turn_left', 'step'],
+  ['turn.right', 'Editing', 'Turn the selection right 15 degrees (Shift: 90, Ctrl: 1)', '3d', '.', 'keys.turn_right', 'step'],
+  ['nudge.left', 'Editing', 'Nudge the selection 1 yard left on the screen (Shift: 10, Ctrl: 0.1)', '3d', 'Alt+ArrowLeft', 'keys.nudge_left', 'step'],
+  ['nudge.right', 'Editing', 'Nudge the selection 1 yard right on the screen', '3d', 'Alt+ArrowRight', 'keys.nudge_right', 'step'],
+  ['nudge.forward', 'Editing', 'Nudge the selection 1 yard away from the camera (the top view: north)', '3d', 'Alt+ArrowUp', 'keys.nudge_forward', 'step'],
+  ['nudge.back', 'Editing', 'Nudge the selection 1 yard towards the camera', '3d', 'Alt+ArrowDown', 'keys.nudge_back', 'step'],
+  ['nudge.up', 'Editing', 'Nudge the selection 1 yard up', '3d', 'Alt+PageUp', 'keys.nudge_up', 'step'],
+  ['nudge.down', 'Editing', 'Nudge the selection 1 yard down', '3d', 'Alt+PageDown', 'keys.nudge_down', 'step'],
   ['stack.pickup', 'Editing', 'Pick up the spawn or path node under the pointer (the carried stack)', 'global', 'Ctrl+LeftClick', 'keys.stack_pickup', 'mouse'],
   ['stack.place', 'Editing', 'Put the last one picked up down at the pointer', 'global', 'Ctrl+RightClick', 'keys.stack_place', 'mouse'],
   ['place.drop', 'Placing', 'Place (the placement mode, .place)', 'placing', 'LeftClick', 'keys.place_drop', 'mouse'],
   ['place.drop_more', 'Placing', 'Place and go on (the next one)', 'placing', 'Shift+LeftClick', 'keys.place_drop_more', 'mouse'],
-  ['path.select', 'Paths', 'Select a path node (the paths shown)', '3d', 'LeftClick', 'keys.path_select', 'mouse'],
   ['path.new_node', 'Paths', 'New node after the selected one (or start the focused NPC\'s path)', 'global', 'n', 'keys.path_new_node', 'key'],
   ['path.drop', 'Paths', 'Drop the new node', 'drawing', 'LeftClick', 'keys.path_drop', 'mouse'],
   ['path.drop_more', 'Paths', 'Drop the new node and draw the next', 'drawing', 'Shift+LeftClick', 'keys.path_drop_more', 'mouse'],
@@ -70,7 +85,7 @@ const ACTIONS = [
   ['view.minimap', 'View', 'Hide or show the small minimap', 'global', 'M', 'minimap.hide_key', 'key'],
   ['view.top', 'Top view', 'Top view: straight down, on the selection or the camera (again: back)', 'global', 't', 'keys.view_top', 'key'],
   ['view.top_cut', 'Top view', 'Move the height cut (nothing above it is drawn)', 'top', 'Shift+Wheel', 'keys.view_top_cut', 'mouse'],
-  ['view.top_cut_reset', 'Top view', 'Height cut back to just above the floor', 'top', 'r', 'keys.view_top_cut_reset', 'key'],
+  ['view.top_cut_reset', 'Top view', 'Height cut back to just above the floor', 'top', 'Home', 'keys.view_top_cut_reset', 'key'],
   ['camera.forward', 'Camera', 'Forward', 'held', 'w', 'keys.camera_forward', 'held'],
   ['camera.back', 'Camera', 'Back', 'held', 's', 'keys.camera_back', 'held'],
   ['camera.left', 'Camera', 'Left', 'held', 'a', 'keys.camera_left', 'held'],
@@ -85,9 +100,8 @@ const ACTIONS = [
   ['camera.zoom', 'Camera', 'Zoom: the camera towards the pointer (after F: towards the selection); the top view: in and out', '3d', 'Wheel', 'keys.camera_zoom', 'mouse'],
   ['camera.focus', 'Camera', 'Focus: the camera in front of the selection, looking at it', 'global', 'f', 'keys.camera_focus', 'key'],
   ['map.go', 'Map', 'Go there (full-screen map; the small map: always)', 'map', 'LeftClick', 'keys.map_go', 'mouse'],
-  ['map.teleport', 'Map', 'Teleport there (full-screen map)', 'map', 'RightClick', 'keys.map_teleport', 'mouse'],
-  ['map.drag', 'Map', 'Move a path node, an NPC or a game object (full-screen map)', 'map item', 'LeftDrag', 'keys.map_drag', 'mouse'],
-  ['map.select', 'Map', 'Select a path node (full-screen map)', 'map item', 'LeftClick', 'keys.map_select', 'mouse'],
+  ['map.drag', 'Map', 'Move the selected path node, NPC or game object (full-screen map)', 'map item', 'LeftDrag', 'keys.map_drag', 'mouse'],
+  ['map.select', 'Map', 'Select a path node, an NPC or a game object (full-screen map)', 'map item', 'LeftClick', 'keys.map_select', 'mouse'],
   ['field.step_up', 'Fields', 'Step a number up (also the wheel over a field being edited)', 'field', 'ArrowUp', 'keys.field_step_up', 'key'],
   ['field.step_down', 'Fields', 'Step a number down', 'field', 'ArrowDown', 'keys.field_step_down', 'key'],
   ['field.coarse', 'Fields', 'Hold for steps x10', 'field', 'Shift', 'keys.field_coarse', 'modifier'],
@@ -141,6 +155,13 @@ class Keymap {
     };
   }
 
+  // The action run as if its key were pressed (a toolbar button: one way in): its handlers in order, the first
+  // that takes it wins. -> whether one took it.
+  trigger(id, event = null) {
+    for (const handler of this.handlers.get(id) || []) if (handler(event) === true) return true;
+    return false;
+  }
+
   typing(event) {
     const target = event.target;
     if (!target || !target.tagName) return false;
@@ -152,7 +173,8 @@ class Keymap {
     this.down.add(event.code);
     if (this.typing(event) || event.defaultPrevented) return;
     for (const action of this.list) {
-      if (action.kind !== 'key' || !this.handlers.has(action.id) || !this.matches(action.id, event)) continue;
+      if ((action.kind !== 'key' && action.kind !== 'step') || !this.handlers.has(action.id)
+        || !this.matches(action.id, event)) continue;
       for (const handler of this.handlers.get(action.id)) {
         if (handler(event) === true) {
           event.preventDefault();
@@ -163,7 +185,8 @@ class Keymap {
   }
 
   matches(id, event) {
-    return keyMatches(parse(this.binding(id)), event);
+    const wanted = parse(this.binding(id));
+    return this.byId.get(id).kind === 'step' ? stepMatches(wanted, event) : keyMatches(wanted, event);
   }
 
   mouse(id, event, gesture) {
@@ -255,12 +278,20 @@ function keyMatches(wanted, event) {
   return key === wanted.key;   // a character as typed: Shift is in it ("M", "?")
 }
 
+// A step key: Alt as bound, Shift and Ctrl free; a character by its physical key, a named key by its name.
+function stepMatches(wanted, event) {
+  if (wanted.mouse !== null || wanted.digits || wanted.key === null || wanted.alt !== event.altKey) return false;
+  if (NAMED.has(wanted.key)) return event.key === wanted.key;
+  const code = physicalCode(wanted.key);
+  return code !== wanted.key ? event.code === code : event.key === wanted.key;
+}
+
 function physicalCode(key) {
   if (key === null) return null;
   if (key === 'Space') return 'Space';
   if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
   if (/^[0-9]$/.test(key)) return `Digit${key}`;
-  return key;
+  return PUNCTUATION[key] ?? key;
 }
 
 function normalise(text) {

@@ -16,7 +16,7 @@
 //       onHover(hovered)   while the pointer is over it
 //   panel.show(sections, { locked })  panel.showMessage(text, kind, sections?)  panel.setTitle(text)
 //   panel.setCollapsed(collapsed), panel.focus(), panel.close()
-//   panels.get(id), panels.close(id), panels.focused (id or null), panels.applySettings()
+//   panels.get(id), panels.close(id), panels.focused (id or null), panels.blur() (none focused), panels.applySettings()
 //   panels.onEscape(handler)   handler(event) -> true when it took the Esc: asked first, newest first (placement
 //                              mode and dialogs, step 4.5a), before anything inside a panel
 //
@@ -109,6 +109,15 @@ export class PanelManager {
     if (panel.collapsed) panel.setCollapsed(false);
     this.arrange();
     if (scroll) panel.element.scrollIntoView({ block: 'nearest' });
+  }
+
+  // No panel focused (a click on nothing in the view: the selection cleared, the panels stay open).
+  blur() {
+    const before = this.panels.get(this.focused);
+    if (before === undefined) return;
+    this.focused = null;
+    before.setFocused(false);
+    this.arrange();
   }
 
   close(id) {

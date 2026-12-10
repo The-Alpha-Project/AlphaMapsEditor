@@ -3,7 +3,7 @@
 //
 //   const dialogs = new Dialogs(panels)                         panels: the PanelManager (its Esc comes first)
 //   const answer = await dialogs.ask({ title, message, items?, buttons: [{label, value, kind?}] })
-//       kind 'danger' or 'primary' marks a button; the first button not 'cancel' has the keyboard
+//       kind 'danger' or 'primary' marks a button; the first button not 'cancel' has the keyboard (Enter)
 
 export class Dialogs {
   constructor(panels) {
@@ -58,6 +58,14 @@ export class Dialogs {
       box.append(bar);
       root.append(box);
       root.addEventListener('pointerdown', (event) => { if (event.target === root) done('cancel'); });
+      // Enter answers with the focused button (the default one first) itself: not left to the browser's activation
+      // (headless Waterfox, whose page never has the window's focus, gave none) nor to the page's keys behind it.
+      root.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.target.tagName !== 'BUTTON') return;
+        event.preventDefault();
+        event.stopPropagation();
+        done(event.target.dataset.value);
+      });
       document.body.append(root);
       this.open = { root, done };
       const first = [...bar.querySelectorAll('button')].find((b) => b.dataset.value !== 'cancel');

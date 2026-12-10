@@ -38,8 +38,11 @@ test('mouse bindings: button, gesture and exact modifiers', () => {
   const press = (button, extra = {}) => ({ button, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...extra });
   assert.equal(keymap.mouse('stack.pickup', press(0, { ctrlKey: true }), 'click'), true);
   assert.equal(keymap.mouse('stack.pickup', press(0), 'click'), false);
-  assert.equal(keymap.mouse('inspect', press(2), 'click'), true);
-  assert.equal(keymap.mouse('inspect', press(2, { ctrlKey: true }), 'click'), false);
+  assert.equal(keymap.mouse('select', press(0), 'click'), true);
+  assert.equal(keymap.mouse('select', press(0, { ctrlKey: true }), 'click'), false);
+  assert.equal(keymap.mouse('context.menu', press(2), 'click'), true);
+  assert.equal(keymap.mouse('context.menu', press(2, { ctrlKey: true }), 'click'), false);
+  assert.equal(keymap.mouse('drag.move', press(0), 'drag'), true);
   assert.equal(keymap.mouse('camera.look', press(2), 'drag'), true);
   assert.equal(keymap.mouse('camera.look', press(2), 'click'), false);
 });
@@ -57,6 +60,31 @@ test('a rebinding is read live, and a conflict is told once', () => {
   assert.equal(told.length, 1);
   s.set('keys.path_new_node', '');     // empty: back to the default
   assert.equal(keymap.binding('path.new_node'), 'n');
+});
+
+test('step keys: Shift and Ctrl are free, characters by their physical key, Alt as bound', () => {
+  keymap.useSettings(settings({}));
+  // "," on any layout and with Shift held (US "<", Swedish ";")
+  assert.equal(keymap.matches('turn.left', key(',', { code: 'Comma' })), true);
+  assert.equal(keymap.matches('turn.left', key(';', { code: 'Comma', shiftKey: true })), true);
+  assert.equal(keymap.matches('turn.left', key(',', { code: 'Comma', ctrlKey: true })), true);
+  assert.equal(keymap.matches('turn.left', key(',', { code: 'Comma', altKey: true })), false);
+  assert.equal(keymap.matches('turn.right', key(':', { code: 'Period', shiftKey: true })), true);
+  assert.equal(keymap.matches('nudge.left', key('ArrowLeft', { altKey: true })), true);
+  assert.equal(keymap.matches('nudge.left', key('ArrowLeft', { altKey: true, shiftKey: true })), true);
+  assert.equal(keymap.matches('nudge.left', key('ArrowLeft')), false);
+  assert.equal(keymap.matches('nudge.up', key('PageUp', { altKey: true, ctrlKey: true })), true);
+  assert.equal(keymap.matches('turn.face', key('r')), true);
+  assert.equal(keymap.matches('view.top_cut_reset', key('Home')), true);
+});
+
+test('trigger runs an action as its key does', () => {
+  let ran = 0;
+  const off = keymap.on('view.stats', () => { ran += 1; return true; });
+  assert.equal(keymap.trigger('view.stats'), true);
+  assert.equal(ran, 1);
+  off();
+  assert.equal(keymap.trigger('view.stats'), false);
 });
 
 test('typing: inputs, text areas, dropdowns and editable text', () => {

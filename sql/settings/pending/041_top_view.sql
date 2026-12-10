@@ -1,7 +1,7 @@
 -- AlphaMapsEdit settings database: T = top view (step 4, UI part 3).
 --
 -- The keymap's top view bindings (web/camera/top_view.js): the view straight down, Shift+wheel moves the height
--- cut, R puts the cut back just above the floor; and the wheel's zoom in 3D and in the top view
+-- cut, Home puts the cut back just above the floor; and the wheel's zoom in 3D and in the top view
 -- (web/camera/camera_zoom.js), camera.zoom_per_notch a notch.
 
 INSERT IGNORE INTO settings
@@ -15,7 +15,7 @@ VALUES
     'How much one wheel notch zooms: the 3D camera''s distance to the point, or the top view''s width, times this'),
 ('keys.view_top_cut', 'keys', 'string', 'Shift+Wheel', 'Shift+Wheel', 1, NULL, NULL, NULL,
     'Top view: Move the height cut (nothing above it is drawn)'),
-('keys.view_top_cut_reset', 'keys', 'string', 'r', 'r', 1, NULL, NULL, NULL,
+('keys.view_top_cut_reset', 'keys', 'string', 'Home', 'Home', 1, NULL, NULL, NULL,
     'Top view: Height cut back to just above the floor');
 
 UPDATE settings_version SET version = version + 1 WHERE id = 1;

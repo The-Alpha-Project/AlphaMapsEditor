@@ -30,8 +30,8 @@
 // as a point: GET /api/spawns/<map>/overview), 'locations' (GET /api/locations?map=), 'areas' (GET /api/areas?map=).
 // Clicks: on the small minimap a click right on a quest mark lists its quests, any other click goes to exactly
 // the clicked spot (always). On the full-screen map a click on a quest mark lists the spawn's quests (minimap/quest_list.js); a right-click
-// teleports there; with "Click moves the camera" a left click (not a
-// drag) does the same on both maps. On a point under the pointer: a spawn as the Go button (a few yards from it,
+// opens the context menu, whose first item teleports there (minimap/map_editing.js); with "Click moves the camera"
+// a left click (not a drag) on an empty spot goes there. On a point under the pointer: a spawn as the Go button (a few yards from it,
 // looking at it), a teleport location as .tel; elsewhere camera/ground_teleport.js (on the floor there).
 
 import { DomEvent } from 'leaflet';
@@ -390,11 +390,11 @@ export class MinimapLayers {
     this.go(this.local(event));
   }
 
+  // The browser's menu never shows over the map; the full-screen map's own context menu (with "Teleport here") is
+  // minimap/map_editing.js's.
   onContextMenu(event) {
     if (this.ownControl(event.target)) return;
     event.preventDefault();
-    if (!this.view.full || !keymap.mouse('map.teleport', event, 'click')) return;
-    this.go(this.local(event));
   }
 
   // To the point under the pointer when there is one, else onto the floor at the pointer; the full map closes.

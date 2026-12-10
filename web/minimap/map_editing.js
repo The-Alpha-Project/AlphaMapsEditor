@@ -2,11 +2,14 @@
 // (paths/path_editor.js), the carried stack (edits/carry.js) and spawn moves (the change set's position columns,
 // edits/placement.js MOVED).
 //
-//   registerMapEditing(layers, { view, changes, carry, editor, report })
+//   registerMapEditing(layers, { view, changes, carry, editor, selection, menu, actions, settings, report })
 //
-// On the full-screen map only (the small minimap keeps its click-to-go):
-//   drag        a path node, or an NPC's or game object's dot, moves it where it is let go (one undo step)
-//   click       on a node: selects it (as a click in 3D with the path view on); elsewhere as before (go there)
+// On the full-screen map only (the small minimap keeps its click-to-go), the same gestures as in 3D
+// (edits/gestures.js):
+//   click       on a node or a dot: selects it (edits/selection.js; a spawn's panel opens); elsewhere as before
+//   drag        only the selected node or dot, once the pointer moved more than edit.drag_threshold_px: it moves
+//               where it is let go (one undo step); a press on anything else never moves it
+//   right-click the context menu (edits/context_actions.js), with "Teleport here" first
 //   Ctrl+click  picks the node, NPC or game object under the pointer up (onto the carried stack)
 //   Ctrl+right-click   puts the top of the stack down at the pointer
 //   N           a new node follows the pointer after the selected node (or starts the focused NPC's path); a click
@@ -22,12 +25,16 @@ import { MOVED } from '../edits/placement.js';
 import { keymap } from '../input/keymap.js';
 import { floorNear } from '../renderer/floor_near.js';
 
-const DRAG_PX = 4;
 const RING = '#ffffff';
 
-export function registerMapEditing(layers, { view, changes, carry, editor, report }) {
+export function registerMapEditing(layers, { view, changes, carry, editor, selection, menu, actions, settings, report }) {
   const state = { drag: null, pointer: null, press: null };
   const full = () => layers.view !== null && layers.view.full;
+  const dragPx = () => settings.value('edit.drag_threshold_px') ?? 6;   // 6: before migration 042
+  const clickPx = () => settings.value('inspector.click_tolerance_px');
+  // a map hit as a selection target
+  const targetOf = (hit) => (hit.node ? { kind: 'n', node: hit.node }
+    : { kind: hit.kind, id: hit.id, key: `${hit.kind}${hit.id}` });
 
   // What lies under the pointer that can be edited: a node ({node}) or a spawn ({kind, id, point}).
   const editable = (event) => {
@@ -75,7 +82,8 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
     if (!keymap.mouse('map.drag', event, 'drag') && !keymap.mouse('map.select', event, 'click')) return;
     const hit = editable(event);
     if (hit === null) return;
-    state.drag = { hit, x: event.clientX, y: event.clientY, moved: false, canDrag: keymap.mouse('map.drag', event, 'drag') };
+    const canDrag = keymap.mouse('map.drag', event, 'drag') && selection.isSelected(targetOf(hit));
+    state.drag = { hit, x: event.clientX, y: event.clientY, moved: false, canDrag };
     event.stopPropagation();   // not the map's own drag
   };
 
@@ -83,7 +91,7 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
     if (!full()) return;
     state.pointer = { x: event.clientX, y: event.clientY, event };
     if (state.drag !== null && state.drag.canDrag
-      && Math.hypot(event.clientX - state.drag.x, event.clientY - state.drag.y) > DRAG_PX) {
+      && Math.hypot(event.clientX - state.drag.x, event.clientY - state.drag.y) > dragPx()) {
       state.drag.moved = true;
     }
     if (editor.drawing !== null) {
@@ -102,14 +110,13 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
       event.stopPropagation();
       if (drag.moved) {
         report(moveTo(drag.hit, event));
-      } else if (drag.hit.node && keymap.mouse('map.select', event, 'click')) {
-        editor.select(drag.hit.node);
-      } else if (layers.option('behaviour.click') === true) {
-        layers.go(layers.local(event));   // a plain click on a dot: as before
+      } else if (keymap.mouse('map.select', event, 'click')
+        && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= clickPx()) {
+        selection.select(targetOf(drag.hit));
       }
       return;
     }
-    if (press === null || Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_PX) return;
+    if (press === null || Math.hypot(event.clientX - press.x, event.clientY - press.y) > clickPx()) return;
     event.stopPropagation();
     if (dropping(event)) {
       const reference = editor.selected !== null ? editor.selected.world[2] : view.camera.world.z;
@@ -140,10 +147,23 @@ export function registerMapEditing(layers, { view, changes, carry, editor, repor
   };
 
   const onContext = (event) => {
-    if (!full() || !keymap.mouse('stack.place', event, 'click')) return;
+    if (!full() || layers.ownControl(event.target)) return;
+    if (keymap.mouse('stack.place', event, 'click')) {
+      event.preventDefault();
+      event.stopPropagation();
+      placeTop(event);
+      return;
+    }
+    if (!keymap.mouse('context.menu', event, 'click')) return;
     event.preventDefault();
-    event.stopPropagation();   // not a teleport
-    placeTop(event);
+    event.stopPropagation();
+    const hit = editable(event);
+    const target = hit === null ? null : targetOf(hit);
+    if (target !== null) selection.select(target);
+    const local = layers.local(event);
+    // exactly the clicked spot, on the floor there (on a spawn too: its Focus goes to the spawn itself)
+    const teleport = [{ label: 'Teleport here', run: () => layers.go(local, null, { exact: true }) }, 'separator'];
+    menu.show(event.clientX, event.clientY, actions.menuFor(target, placeAt(event, view.camera.world.z), teleport));
   };
 
   const placeTop = (event) => {

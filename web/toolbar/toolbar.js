@@ -2,7 +2,8 @@
 // buttons and small status texts; the toolbar only draws them and keeps them enabled or not.
 //
 //   const toolbar = new Toolbar(container)
-//   toolbar.addButton({ id, label, title, run, enabled })   enabled() -> boolean, asked on every refresh()
+//   toolbar.addButton({ id, label, title, run, enabled, pressed })   enabled() -> boolean, asked on every refresh();
+//                                                           pressed() -> boolean: a mode button, lit while on
 //   toolbar.addStatus({ id, text })                         text() -> string, asked on every refresh()
 //   toolbar.addLink({ id, label, title })                   a link, hidden until setLink gives it an address
 //   toolbar.setLink(id, { href, label, title } | null)
@@ -19,7 +20,7 @@ export class Toolbar {
     this.statuses = [];         // [{element, text}]
   }
 
-  addButton({ id, label, title, run, enabled = () => true }) {
+  addButton({ id, label, title, run, enabled = () => true, pressed = null }) {
     const element = document.createElement('button');
     element.type = 'button';
     element.textContent = label;
@@ -27,7 +28,7 @@ export class Toolbar {
     element.setAttribute('aria-label', title);
     element.addEventListener('click', () => { if (enabled()) run(); });
     this.container.append(element);
-    this.buttons.set(id, { element, enabled });
+    this.buttons.set(id, { element, enabled, pressed });
     this.refresh();
     return element;
   }
@@ -77,7 +78,15 @@ export class Toolbar {
   }
 
   refresh() {
-    for (const { element, enabled } of this.buttons.values()) element.disabled = !enabled();
+    for (const { element, enabled, pressed } of this.buttons.values()) {
+      element.disabled = !enabled();
+      if (pressed === null) continue;
+      const on = pressed() === true;
+      if (element.classList.contains('on') !== on) {
+        element.classList.toggle('on', on);
+        element.setAttribute('aria-pressed', String(on));
+      }
+    }
     for (const { element, text } of this.statuses) element.textContent = text();
   }
 }

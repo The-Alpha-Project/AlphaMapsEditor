@@ -18,7 +18,7 @@
 //   editor.cancel()                 Esc: no new node
 //   editor.moveNode(node, [x, y, z]) -> lines   a node moved (dragged on the map): only its x, y, z change
 //
-// In 3D: with the path view on (O), a left click on a node selects it (a ring), elsewhere it clears the selection;
+// In 3D: with the path view on (O), a left click on a node selects it (a ring; edits/selection.js, as a spawn);
 // N (path.new_node) starts drawing; while drawing the node follows the surface under the pointer (as the placement
 // mode's preview), a left click drops it, Shift+click drops it and goes on, Esc cancels (every key and click through
 // the keymap, input/keymap.js). A new node has wait 0,
@@ -44,11 +44,10 @@ export class PathEditor {
       if (this.drawing === null || this.mapOpen()) return;
       this.moveGhost(this.placement.pointUnder(event.clientX, event.clientY));
     });
-    // Clicks and N through the keymap (input/keymap.js): path.drop / path.drop_more while drawing, path.select
-    // otherwise (the path view on), path.new_node.
-    const ours = (event) => (this.drawing !== null
-      ? keymap.mouse('path.drop', event, 'click') || keymap.mouse('path.drop_more', event, 'click')
-      : keymap.mouse('path.select', event, 'click'));
+    // Clicks and N through the keymap (input/keymap.js): path.drop / path.drop_more while drawing, path.new_node.
+    // Selecting a node is the selection's (edits/selection.js: a left-click, the same as for spawns).
+    const ours = (event) => this.drawing !== null
+      && (keymap.mouse('path.drop', event, 'click') || keymap.mouse('path.drop_more', event, 'click'));
     canvas.addEventListener('pointerdown', (event) => {
       this.press = ours(event) ? { x: event.clientX, y: event.clientY } : null;
     });
@@ -57,14 +56,9 @@ export class PathEditor {
       const moved = Math.hypot(event.clientX - this.press.x, event.clientY - this.press.y);
       this.press = null;
       if (moved > CLICK_TOLERANCE) return;
-      if (this.drawing !== null) {
-        const point = this.placement.pointUnder(event.clientX, event.clientY);
-        const more = keymap.mouse('path.drop_more', event, 'click');
-        this.report(point === null ? [error('No ground under the pointer for the new node.')] : this.drop(point, more));
-        return;
-      }
-      if (!this.view.paths.shown) return;
-      this.select(this.view.paths.nodeAt(event.clientX, event.clientY, this.view.camera.camera, canvas));
+      const point = this.placement.pointUnder(event.clientX, event.clientY);
+      const more = keymap.mouse('path.drop_more', event, 'click');
+      this.report(point === null ? [error('No ground under the pointer for the new node.')] : this.drop(point, more));
     });
     keymap.on('path.new_node', () => {
       if (this.mapOpen()) return false;   // the full-screen map's own (minimap/map_editing.js)

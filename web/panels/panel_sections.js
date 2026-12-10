@@ -119,7 +119,7 @@ function actionButton({ label, title, run }) {
 function copyButton(copied, label) {
   const button = smallButton('Copy', label);
   button.addEventListener('click', () => {
-    copy(copied).then(() => { button.textContent = 'Copied'; }, () => { button.textContent = 'Failed'; });
+    copyText(copied).then(() => { button.textContent = 'Copied'; }, () => { button.textContent = 'Failed'; });
     setTimeout(() => { button.textContent = 'Copy'; }, 1500);
   });
   return button;
@@ -135,7 +135,7 @@ function smallButton(text, label) {
 }
 
 // The clipboard API needs a secure page (https or localhost); over a plain LAN address the old way still works.
-function copy(text) {
+export function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
   const area = document.createElement('textarea');
   area.value = text;
@@ -175,6 +175,7 @@ function makeEditable(text, value) {
     open();
   });
   text.addEventListener('keydown', (event) => { if (event.key === 'Enter') open(); });
+  if (value.edit.autoOpen === true) requestAnimationFrame(() => { if (text.isConnected) open(); });   // ready to type
 }
 
 function openEditor(text, edit) {
@@ -417,7 +418,8 @@ function buildEditor(form, edit, pick, live) {
   throw new Error(`no editor for ${edit.kind}`);
 }
 
-// A search box and its result list in the form; pick(item) for the one clicked or chosen with Enter. With live
+// A search box and its result list in the form; pick(item) for the one clicked or chosen with Enter (the
+// highlighted one, else the first). With live
 // (a single value's search), the highlighted result previews: Up/Down or the mouse move the highlight.
 function searchInto(form, edit, pick, live = null) {
   const input = document.createElement('input');
@@ -462,10 +464,10 @@ function searchInto(form, edit, pick, live = null) {
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
       highlight((highlighted + step + items.length) % items.length);
-    } else if (event.key === 'Enter' && highlighted >= 0) {
+    } else if (event.key === 'Enter') {   // the highlighted result, else the first
       event.preventDefault();
       event.stopPropagation();
-      choose(items[highlighted]);
+      choose(items[highlighted >= 0 ? highlighted : 0]);
     }
   });
 }

@@ -51,6 +51,10 @@ body {
 .toolbar { display: flex; align-items: center; gap: .35rem; }
 .toolbar-separator { width: 1px; align-self: stretch; margin: 0 .2rem; background: var(--border); }
 .toolbar-status { margin-left: .2rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.toolbar button.on { border-color: #6fa8dc; color: #cfe6ff; background: #24364d; }
+.toolbar-key { margin-left: .35rem; padding: 0 .25rem; border: 1px solid var(--border); border-radius: 3px;
+  color: var(--muted); font-size: .7rem; }
+.toolbar-playing { color: var(--waiting); }
 
 .stats {
   position: fixed;
@@ -414,3 +418,16 @@ button.inline-result.highlighted, .inspector-copy button.inline-result.highlight
 .top-indicator { position: fixed; left: 50%; bottom: .6rem; transform: translateX(-50%); z-index: 6; margin: 0;
   padding: .3rem .7rem; border-radius: 6px; background: rgba(0, 0, 0, .6); color: #e8f0e0;
   font: 12px/1.35 ui-monospace, monospace; pointer-events: none; white-space: nowrap; }
+
+/* The context menu (panels/context_menu.js): what is under the pointer, each item with its key */
+.context-menu { position: fixed; z-index: 2000; min-width: 14rem; padding: .25rem 0; background: rgba(27, 32, 39, .98);
+  border: 1px solid #56677c; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); font-size: 13px; }
+.context-menu-title { padding: .2rem .75rem .35rem; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border);
+  margin-bottom: .2rem; }
+.context-menu-item { display: flex; width: 100%; gap: 1rem; padding: .25rem .75rem; background: none; border: 0;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.context-menu-item:hover, .context-menu-item.active { background: #2f4a6b; }
+.context-menu-item:disabled { color: var(--muted); cursor: default; background: none; }
+.context-menu-item.danger { color: #ff9a90; }
+.context-menu-key { margin-left: auto; color: var(--muted); font-size: 12px; }
+.context-menu-separator { border: 0; border-top: 1px solid var(--border); margin: .2rem 0; }
