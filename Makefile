@@ -31,7 +31,7 @@ LEAFLET_PACKAGE := tools/web-vendor/node_modules/leaflet
 
 .DEFAULT_GOAL := help
 .PHONY: help deps check env build build-nocache up down restart logs status shell \
-        db-init db-migrate test-db test-stack test-stack-down extract test test-web lint validate-gltf clean-cache vendor
+        db-init db-migrate promote-migration migrations-status test-db test-stack test-stack-down extract test test-web lint validate-gltf clean-cache vendor
 
 help:
 	@echo "Available commands:"
@@ -52,6 +52,8 @@ help:
 	@echo "=== Database (settings DB; never touches alpha-core's databases) ==="
 	@echo "  make db-init        - Create the settings DB if missing and run all migrations"
 	@echo "  make db-migrate     - Run migrations newer than schema_version (DB must exist)"
+	@echo "  make promote-migration N=\"043 044\" - Approve exactly these pending migrations (moves only them up)"
+	@echo "  make migrations-status - Each migration: pending/approved, applied in the test and the real settings DB"
 	@echo ""
 	@echo "=== Data ==="
 	@echo "  make extract        - Bake game data from WOW_DATA_PATH into cache/"
@@ -140,11 +142,20 @@ db-init: env
 db-migrate: env
 	$(TOOLS_RUN) $(PYTHON) -m app.bootstrap.cli migrate
 
+# Approving pending settings migrations: by number only, never pending/ as a whole (app/bootstrap/migration_admin.py).
+# The real settings DB applies a promoted file on the app's next status check, within minutes.
+promote-migration: env
+	$(TOOLS_RUN) $(PYTHON) -m app.bootstrap.migration_admin promote "$(N)"
+
+migrations-status: env
+	$(TOOLS_RUN) $(PYTHON) -m app.bootstrap.migration_admin status $(TEST_SETTINGS_DB)
+
 # --- Test copy (step 4): automated tests that save write only to alpha_world_test, through a second stack ---
 # test-db: alpha_world_test made again from alpha_world (only read), and the test settings database
 # alphamapsedit_test pointed at it. test-stack: that app (and its nginx) on TEST_PORT; test-stack-down stops it.
 TEST_PORT ?= 8056
-TEST_ENV := DB_NAME=alphamapsedit_test HTTP_PORT=$(TEST_PORT)
+TEST_SETTINGS_DB := alphamapsedit_test
+TEST_ENV := DB_NAME=$(TEST_SETTINGS_DB) HTTP_PORT=$(TEST_PORT)
 
 test-db: env
 	$(TEST_ENV) $(TOOLS_RUN) $(PYTHON) -m app.bootstrap.test_world recreate
