@@ -6,7 +6,7 @@
 //                    and on both maps (the layer 'reference.wowhead', group Reference, in the Show menu); one
 //                    choice for both, kept per browser with the map layers' choices; the NPC panel's checkbox
 //                    "Show the Wowhead overlay" sets it too
-//   the NPC panel    "Reference (Wowhead)": the checkbox, how it matched (by entry or by name), its positions and
+//   the NPC panel    "Reference (Wowhead)", folded (closed until opened, its hint says what it holds): the checkbox, how it matched (by entry or by name), its positions and
 //                    the nearest one's distance from this spawn, its path, the zone and how exact it is there;
 //                    Use this position (the spawn onto the nearest Wowhead position, on our floor, one undo step),
 //                    Use this path (its own path made of Wowhead's points on our floors, movement type waypoints,
@@ -221,7 +221,12 @@ export class WowheadReference {
     }
     rows.push(['Page', { text: page, muted: true, title: 'Open it in your browser (nothing is fetched here)',
       actions: [{ label: 'Open', run: () => window.open(page, '_blank', 'noopener') }] }]);
-    return [{ title: 'Reference (Wowhead)', tone: 'reference', aside: LABEL, actions, rows,
+    const hint = doc === 'loading' ? 'looking…' : doc === null ? 'nothing received yet'
+      : `${LABEL}: ${doc.points.length} position${doc.points.length === 1 ? '' : 's'}`
+        + `${doc.paths.length > 0 ? `, ${doc.paths.length === 1 ? 'a path' : `${doc.paths.length} paths`}` : ''}`;
+    // folded like "More for this spawn": closed until opened, the state kept while the page lives
+    return [{ title: 'Reference (Wowhead)', tone: 'reference', aside: LABEL, fold: { id: 'npc-wowhead', hint },
+      actions, rows,
       note: 'Wowhead shows Classic (1.12), not 0.5.3: a reference to check against, not a source to copy blindly.' }];
   }
 
