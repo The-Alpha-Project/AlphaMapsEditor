@@ -21,6 +21,7 @@
 import { streamingBudget } from './streaming_budget.js';
 import { Box3, Frustum, Matrix4, Vector3 } from 'three';
 import { WmoModel } from '../wmo/wmo_model.js';
+import { dataIssues } from '../issues/data_issues.js';
 import { LoadQueue } from './load_queue.js';
 
 export class WmoStreamer {
@@ -121,6 +122,7 @@ export class WmoStreamer {
       record.state = 'failed';
       throw error;
     });
+    await dataIssues.ready;   // the groups without light (render.light_unlit_wmo_groups) are known before building
     if (this.models.get(record.path) !== record) return;   // dropped while loading
     record.model = new WmoModel({
       path: record.path, data, textures: this.textures, shared: this.shared.uniforms, wmoLight: this.wmoLight,

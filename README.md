@@ -30,6 +30,14 @@ migrates its own settings database (`DB_NAME`). alpha-core's databases (`alpha_w
 `alpha_dbc`) are only read; when they are missing the status page shows "waiting for
 alpha-core" and the app connects by itself once they appear.
 
+## Settings migrations
+
+New settings migrations go in `sql/settings/pending/` and run only on the test settings database
+until the step is approved. Approve them by number only: `make promote-migration N="043 044"`.
+Never move `pending/` as a whole: the real settings database applies a file in `sql/settings/` within
+minutes, and that cannot be undone. `make migrations-status` shows where each one stands. Details:
+[sql/](sql/).
+
 ## Directories
 
 Every top-level directory has its own README: [app/](app/), [libs/](libs/), [extractor/](extractor/),

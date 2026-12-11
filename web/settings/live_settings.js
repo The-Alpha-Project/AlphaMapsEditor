@@ -10,7 +10,22 @@ export class LiveSettings {
     this.listeners = new Set();   // function(changedKeys: string[], settings)
   }
 
+  // A setting's value; an override set on this page (override()) comes first.
   value(key) {
+    if (this.overrides !== undefined && this.overrides.has(key)) return this.overrides.get(key);
+    const setting = this.settings.get(key);
+    return setting === undefined ? undefined : setting.value;
+  }
+
+  // This page only, never stored: a value that stands in for the setting's while a mode needs it (the top view's
+  // streaming radii and fog, camera/top_view.js); null takes it away.
+  override(key, value) {
+    if (this.overrides === undefined) this.overrides = new Map();
+    if (value === null) this.overrides.delete(key);
+    else this.overrides.set(key, value);
+  }
+
+  stored(key) {
     const setting = this.settings.get(key);
     return setting === undefined ? undefined : setting.value;
   }

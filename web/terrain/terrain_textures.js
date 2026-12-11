@@ -107,9 +107,12 @@ export class TerrainTextures {
     const gl = this.renderer.getContext();
     const handle = this.renderer.properties.get(this.texture).__webglTexture;
     this.renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handle);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    // Through three.js's state, which caches these: set behind its back, its cache went stale and a later
+    // canvas texture (a path label) was uploaded without its flip, upside down.
+    const state = this.renderer.state;
+    state.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    state.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    state.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     levels.forEach((pixels, level) => {
       const side = this.size >> level;
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, layer, side, side, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);

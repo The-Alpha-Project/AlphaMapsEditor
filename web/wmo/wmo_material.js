@@ -5,6 +5,10 @@
 //   interior batch   texture x (light map + WMO ambient x factor), lighting off (the client's
 //                    default); with render.wmo_interior_light = vertex, texture x (MOCV x 2 + ...)
 //                    instead (the client's vertex-light option); render.work_light: plain texture
+//   group without light   an interior group whose light maps are all black and vertex colours all 0 (the
+//                    data issue wmo_group_without_light; options.noLight): as above (black, as the client), or,
+//                    with render.light_unlit_wmo_groups, lit as an exterior batch (the sun and ambient of
+//                    lights.lit), over every other light setting, render.work_light included
 //
 // Blend modes as the GLB's alphaMode (extractor/models/wmo.py): OPAQUE,
 // MASK (alpha test at the cutoff) and BLEND. Flag 0x02 (unfogged) leaves
@@ -69,6 +73,8 @@ uniform vec3 uWmoAmbient;
 uniform float uAmbientFactor;
 uniform float uVertexLight;
 uniform float uWorkLight;
+uniform float uNoLight;          // 1: this batch's group has no light of its own
+uniform float uLightUnlit;       // render.light_unlit_wmo_groups
 in vec2 vUv;
 in vec2 vUv1;
 in vec3 vLight;
@@ -89,6 +95,7 @@ void main() {
 #if defined(INTERIOR)
   vec3 baked = mix(texture(uLightmap, vec3(vUv1, uLightmapLayer)).rgb, vBaked * 2.0, uVertexLight);
   vec3 light = mix(baked + uWmoAmbient * uAmbientFactor, vec3(1.0), uWorkLight);
+  light = mix(light, vLight, uNoLight * uLightUnlit);
 #elif defined(UNLIT)
   vec3 light = vec3(1.0);
 #else
@@ -112,17 +119,19 @@ export class WmoLightUniforms {
     this.uAmbientFactor = { value: 0.0 };
     this.uVertexLight = { value: 0.0 };
     this.uWorkLight = { value: 0.0 };
+    this.uLightUnlit = { value: 0.0 };
   }
 
   apply(settings) {
     this.uAmbientFactor.value = settings.value('render.wmo_interior_ambient');
     this.uVertexLight.value = settings.value('render.wmo_interior_light') === 'vertex' ? 1.0 : 0.0;
     this.uWorkLight.value = settings.value('render.work_light') === true ? 1.0 : 0.0;
+    this.uLightUnlit.value = settings.value('render.light_unlit_wmo_groups') === true ? 1.0 : 0.0;
   }
 }
 
 // gltf: the GLB's material; options: {map, lightmap (ModelTextures entries or null), interior, hasUv1,
-// hasMocv, ambient (0..255 RGBA)}. An entry's uniform objects are shared, so a texture loaded later shows.
+// hasMocv, ambient (0..255 RGBA), noLight (the group has no light: render.light_unlit_wmo_groups)}. An entry's uniform objects are shared, so a texture loaded later shows.
 export function createWmoMaterial(shared, wmoLight, gltf, options) {
   const flags = (gltf.extras && gltf.extras.wmo_flags) || 0;
   const mode = gltf.alphaMode || 'OPAQUE';
@@ -156,6 +165,8 @@ export function createWmoMaterial(shared, wmoLight, gltf, options) {
       uAmbientFactor: wmoLight.uAmbientFactor,
       uVertexLight: wmoLight.uVertexLight,
       uWorkLight: wmoLight.uWorkLight,
+      uLightUnlit: wmoLight.uLightUnlit,
+      uNoLight: { value: options.noLight ? 1.0 : 0.0 },
       uMap: options.map ? options.map.map : { value: null },
       uMapLayer: options.map ? options.map.layer : { value: 0 },
       uLightmap: options.lightmap ? options.lightmap.map : { value: null },

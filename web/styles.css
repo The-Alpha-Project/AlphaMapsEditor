@@ -46,6 +46,15 @@ body {
   background: var(--panel); color: var(--text); border: 1px solid var(--border);
   border-radius: 4px; padding: .15rem .6rem; font: inherit; cursor: pointer;
 }
+.top button:disabled { color: var(--muted); opacity: .55; cursor: default; }
+/* The toolbar (toolbar/toolbar.js): buttons after the panel toggle, then small status texts. */
+.toolbar { display: flex; align-items: center; gap: .35rem; }
+.toolbar-separator { width: 1px; align-self: stretch; margin: 0 .2rem; background: var(--border); }
+.toolbar-status { margin-left: .2rem; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.toolbar button.on { border-color: #6fa8dc; color: #cfe6ff; background: #24364d; }
+.toolbar-key { margin-left: .35rem; padding: 0 .25rem; border: 1px solid var(--border); border-radius: 3px;
+  color: var(--muted); font-size: .7rem; }
+.toolbar-playing { color: var(--waiting); }
 
 .stats {
   position: fixed;
@@ -58,12 +67,13 @@ body {
   border-radius: 4px;
   font: 12px/1.35 ui-monospace, monospace;
   color: #e8f0e0;
-  pointer-events: none;
   white-space: pre;
+  user-select: text;   /* its text can be selected and copied (stats/stats_box.js) */
+  cursor: text;
 }
 
 /* Minimap: a small square top-right, or the whole page (M toggles, Esc goes back). */
-.minimap { position: fixed; z-index: 2; background: #0c1620; }
+.minimap { position: fixed; z-index: 2; background: #0c1620; overflow: hidden; }
 .minimap-small {
   top: .5rem; right: .5rem;
   border: 2px solid rgba(220, 230, 240, .55); border-radius: 4px;
@@ -72,19 +82,108 @@ body {
 }
 .minimap-full { inset: 0; z-index: 5; }
 .minimap-full::after {
-  content: "M or Esc: back · drag and scroll to pan and zoom";
-  position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 1000;
+  content: "M or Esc: back · drag and scroll to pan and zoom · right-click: go there";
+  position: absolute; top: .5rem; left: 50%; transform: translateX(-50%); z-index: 4;
   padding: .25rem .75rem; background: rgba(18, 21, 26, .8); color: var(--text); border-radius: 4px;
   font-size: 13px; pointer-events: none;
 }
-.minimap-camera { background: none; border: none; }
-.minimap-arrow {
-  width: 18px; height: 18px;
-  background: #ffd23f;
-  clip-path: polygon(50% 0, 92% 100%, 50% 74%, 8% 100%);
-  filter: drop-shadow(0 0 1px #000);
-  transform-origin: 50% 50%;
+/* The Leaflet map inside the minimap (minimap/minimap_view.js): its own stacking context under the layers'
+   canvases; on the small map turned with the camera it is larger than the corner and turned by script. */
+.minimap-map { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 0; background: #0c1620; }
+.minimap-pointing .leaflet-container { cursor: pointer; }
+/* The minimap's layers (minimap/minimap_layers.js): two canvases, the "Show" menu, the pointer's coordinates. */
+.minimap-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+.minimap-layer-live { z-index: 2; }
+.minimap-bar { display: none; position: absolute; top: .5rem; left: .5rem; z-index: 4; }
+.minimap-full .minimap-bar { display: flex; gap: .35rem; align-items: flex-start; }
+.minimap-dropdown { position: relative; }
+.minimap-dropdown > button {
+  background: rgba(18, 21, 26, .8); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: .3rem .75rem; font: inherit; cursor: pointer;
 }
+.minimap-dropdown > button[aria-expanded="true"] { background: var(--panel); }
+.minimap-menu-map {
+  display: flex; justify-content: space-between; gap: 1rem; width: 100%; padding: .12rem .3rem; margin: 0 -.3rem;
+  background: none; border: 0; border-radius: 3px; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.minimap-menu-map:hover:not(:disabled) { background: var(--panel); }
+.minimap-menu-map.current { color: #ffd23f; }
+.minimap-menu-map.current > span:first-child::before { content: "● "; font-size: .7em; }
+.minimap-menu-map:disabled { cursor: default; opacity: .6; }
+.minimap-menu-id { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.minimap-menu-note { margin-top: .4rem; color: var(--muted); }
+.minimap-menu {
+  position: absolute; top: 100%; left: 0; margin-top: .3rem; min-width: 17rem;
+  max-height: calc(100vh - 4rem); overflow: auto;
+  padding: .3rem .75rem .5rem; background: rgba(18, 21, 26, .95);
+  border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+}
+.minimap-menu label { display: flex; align-items: center; gap: .4rem; padding: .08rem 0; cursor: pointer; }
+.minimap-menu .minimap-menu-under { padding-left: 1.3rem; }
+.minimap-menu-heading {
+  margin-top: .45rem; color: var(--muted); font-size: .72rem; letter-spacing: .05em; text-transform: uppercase;
+}
+.minimap-menu-choice { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .7rem; padding: .08rem 0; }
+.minimap-menu-choice label { padding: 0; }
+.minimap-swatch {
+  display: inline-block; flex: none; width: .6rem; height: .6rem; margin-right: .35rem;
+  border: 1px solid #000; border-radius: 2px; vertical-align: -.05rem;
+}
+.minimap-menu .minimap-swatch { margin-right: 0; }
+.minimap-tooltip {
+  position: fixed; z-index: 20; max-width: 30rem; padding: .3rem .55rem; pointer-events: none;
+  background: rgba(18, 21, 26, .94); border: 1px solid var(--border); border-radius: 4px; font-size: 12px;
+}
+.minimap-tooltip-detail { color: var(--muted); }
+/* The search (minimap/map_search.js): the results at the left. */
+.search-results {
+  position: fixed; left: .5rem; top: 3.3rem; z-index: 6; width: 21rem; max-height: calc(100vh - 22rem);
+  overflow: auto; scrollbar-color: #3a4350 transparent; scrollbar-width: thin; padding: .4rem .7rem .6rem; background: rgba(18, 21, 26, .95); border: 1px solid var(--border);
+  border-radius: 6px; font-size: 13px;
+}
+.search-results header { display: flex; align-items: baseline; gap: .5rem; }
+.search-results-query { flex: 1; overflow: hidden; color: #ffd479; text-overflow: ellipsis; white-space: nowrap; }
+.search-results header button {
+  background: none; border: 0; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.search-results-others { display: flex; align-items: center; gap: .35rem; margin-top: .2rem; color: var(--muted); }
+.search-results-row {
+  display: grid; grid-template-columns: 1fr auto auto; gap: .6rem; width: 100%; padding: .08rem .3rem;
+  margin: 0 -.3rem; background: none; border: 0; border-radius: 3px; color: var(--text); font: inherit;
+  text-align: left; cursor: pointer;
+}
+.search-results-row:hover { background: var(--panel); }
+.search-results-ids { color: var(--muted); font-variant-numeric: tabular-nums; }
+.search-results-map { color: #9bc4ff; font-size: 12px; }
+.search-results-more { color: var(--muted); padding-left: .3rem; }
+
+/* A spawn's quests, from a click on its quest mark (minimap/quest_list.js). */
+.minimap-quests {
+  position: fixed; z-index: 21; width: 22rem; max-height: 60vh; overflow: auto; padding: .4rem .7rem .6rem;
+  background: rgba(18, 21, 26, .97); border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .5);
+}
+.minimap-quests header { display: flex; align-items: center; gap: .4rem; }
+.minimap-quests header strong { flex: 1; }
+.minimap-quests header button {
+  background: none; border: 0; color: var(--muted); font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.minimap-quests-ids { color: var(--muted); font-size: 12px; }
+.minimap-quests-row { display: flex; gap: .5rem; padding: .05rem 0; }
+.minimap-quests-row.ignored { color: var(--muted); }
+.minimap-quests-id { min-width: 3rem; color: #ffd200; font-variant-numeric: tabular-nums; }
+.minimap-quests-row.ignored .minimap-quests-id { color: var(--muted); }
+.minimap-quests-note { margin-left: auto; font-size: 11px; }
+.minimap-quests-none { color: var(--muted); }
+.minimap-quests-go {
+  margin-top: .5rem; background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: 4px; padding: .15rem .6rem; font: inherit; cursor: pointer;
+}
+.minimap-coordinates {
+  position: absolute; left: .5rem; bottom: .5rem; z-index: 4; padding: .15rem .45rem; pointer-events: none;
+  background: rgba(0, 0, 0, .6); border-radius: 3px; font: 12px ui-monospace, monospace; white-space: pre;
+}
+.minimap-small .minimap-coordinates { left: 2px; bottom: 2px; padding: 0 .25rem; font-size: 10px; }
 
 .view-message {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); z-index: 3;
@@ -141,7 +240,7 @@ tr.invalid input { border-color: var(--error); }
   position: fixed;
   left: .5rem;
   bottom: .5rem;
-  z-index: 3;
+  z-index: 7;   /* over the full-screen map too: it is also the map's search */
   width: min(36rem, calc(100vw - 1rem));
   display: flex;
   flex-direction: column;
@@ -155,7 +254,8 @@ tr.invalid input { border-color: var(--error); }
   padding: .4rem .6rem;
   background: rgba(0, 0, 0, .45);
   border-radius: 6px;
-  pointer-events: none;
+  user-select: text;   /* its text can be selected and copied (commands/command_box.js) */
+  cursor: text;
 }
 .command-output:empty { display: none; }
 .command-line {
@@ -167,6 +267,9 @@ tr.invalid input { border-color: var(--error); }
 .command-echo { color: var(--muted); }
 .command-welcome { color: #ffd479; }
 .command-error { color: #ff8a80; }
+.command-caret { margin: 0; color: #ff8a80; font: inherit; white-space: pre; }
+.command-link { color: #9bc4ff; cursor: pointer; pointer-events: auto; }
+.command-link:hover { text-decoration: underline; }
 .command-input {
   width: 100%;
   padding: .3rem .6rem;
@@ -188,3 +291,229 @@ tr.invalid input { border-color: var(--error); }
 .preload-track { width: min(28rem, calc(100% - 2rem)); height: .5rem; background: var(--panel);
   border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
 .preload-bar { width: 0; height: 100%; background: var(--ok); transition: width .2s; }
+.preload-skip {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: .15rem .9rem; font: inherit; cursor: pointer;
+}
+.preload-skip:hover { border-color: #5a7fae; }
+
+/* Panels docked on the right, below the minimap (panels/panel_manager.js sets top and width). */
+.panel-dock {
+  position: fixed; right: .5rem; bottom: .5rem; z-index: 3;
+  display: flex; flex-direction: column; gap: .5rem; max-width: calc(100vw - 1rem);
+  pointer-events: none;
+}
+/* Several panels stack: the focused one keeps most of its height, the others shrink to 7.5rem and scroll. */
+.panel-dock { overflow-y: auto; scrollbar-width: thin; }
+.dock-panel {
+  pointer-events: auto; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 7.5rem; max-height: 100%;
+  background: rgba(18, 21, 26, .92); border: 1px solid var(--border); border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .45);
+}
+.dock-panel.focused { flex-shrink: .15; }
+.panel-dock:has(.dock-panel + .dock-panel) .dock-panel.focused { border-color: #56677c; }
+.dock-panel.collapsed { flex: none; min-height: 0; }
+.dock-panel-bar {
+  display: flex; align-items: center; gap: .35rem; padding: .3rem .4rem .3rem .7rem;
+  border-bottom: 1px solid var(--border);
+}
+.dock-panel.collapsed .dock-panel-bar { border-bottom: none; }
+.dock-panel-sub { color: var(--muted); font-weight: normal; font-size: .8rem; }
+.dock-panel-bar h2 {
+  flex: 1; margin: 0; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dock-panel-bar button, .inspector-copy button {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; line-height: 1; cursor: pointer;
+}
+.dock-panel-bar button { width: 1.6rem; height: 1.6rem; padding: 0; font-size: 1rem; }
+.dock-panel-bar button:hover, .inspector-copy button:hover { border-color: #5a7fae; }
+.dock-panel-body { overflow-y: auto; min-height: 0; padding: .1rem .7rem .7rem; font-size: 13px; }
+/* Panel tabs (panels/panel_manager.js showTabs): the head and the strip stay, only the tab's content scrolls. */
+.dock-panel-body.tabbed { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.dock-panel-body[hidden] { display: none; }   /* collapsed: the title bar only (beats display: flex) */
+.dock-panel-body.tabbed > .panel-head { flex: none; padding: .1rem .7rem 0; }
+.panel-head .inspector-section:first-child h3:empty { display: none; }
+.panel-tabs { flex: none; display: flex; gap: .1rem; padding: .45rem .5rem 0; border-bottom: 1px solid var(--border); }
+.panel-tab {
+  position: relative; background: none; color: var(--muted); border: 1px solid transparent; border-bottom: none;
+  border-radius: 4px 4px 0 0; padding: .25rem .55rem .3rem; font: inherit; font-size: 12px; cursor: pointer;
+  margin-bottom: -1px; white-space: nowrap;
+}
+.panel-tab:hover { color: var(--text); }
+.panel-tab.on { color: var(--text); background: rgba(18, 21, 26, .92); border-color: var(--border); }
+.panel-tab-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.panel-tab-dot { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; margin-left: .3rem;
+  vertical-align: .08em; }
+.panel-tab-dot.dirty { background: #ffd479; }
+.panel-tab-dot.problem { background: #ff6b5e; }
+.panel-tab-content { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding: 0 .7rem .7rem; }
+/* The selected one: a path point in its NPC's Path tab, a row of a list (a point, a group member). */
+.inspector-section.section-current {
+  margin-top: .6rem; padding: 0 .5rem .5rem; border: 1px solid #3f6aa0; border-radius: 6px;
+  background: rgba(91, 141, 214, .08);
+}
+.inspector-section.section-current h3 { color: #9bc4ff; }
+.inspector-pick { cursor: pointer; color: #c6d8f0; }
+.inspector-pick:hover { color: #9bc4ff; text-decoration: underline; }
+.row-current { background: rgba(91, 141, 214, .16); }
+dt.row-current { color: #9bc4ff; }
+
+/* The spawn inspector (inspector/spawn_inspector.js). */
+.inspector-section h3 { margin: .8rem 0 .3rem; font-size: .75rem; }
+.inspector-section dl { display: grid; grid-template-columns: minmax(6.5rem, 38%) 1fr; gap: .15rem .6rem; margin: 0; }
+.inspector-section dt { color: var(--muted); overflow-wrap: anywhere; }
+.inspector-section dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; font-variant-numeric: tabular-nums; }
+.inspector-section p { margin: 0; }
+.inspector-path { font: 12px/1.35 ui-monospace, monospace; }
+.inspector-copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem .4rem; }
+.inspector-copy button { padding: .1rem .4rem; font-size: .75rem; }
+.inspector-error { color: #ff8a80; margin: .5rem 0 0; }
+/* The panel layout (edit UI pass): a summary line and an action bar, grey asides, folds, choice buttons. */
+.inspector-section h3 { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+.inspector-aside { color: var(--muted); font-weight: normal; font-size: .75rem; text-transform: none;
+  letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inspector-summary { margin: .55rem 0 .4rem; color: var(--muted); }
+.inspector-actions { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 .2rem; }
+.inspector-actions button, .inspector-choice button {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; font-size: .8rem; line-height: 1.2; padding: .2rem .5rem; cursor: pointer;
+}
+.inspector-actions button:hover:not(:disabled), .inspector-choice button:hover:not(:disabled) { border-color: #5a7fae; }
+.inspector-actions button:disabled, .inspector-choice button:disabled { opacity: .5; cursor: default; }
+.inspector-actions button.danger { border-color: #8a3b35; }
+.inspector-actions .toolbar-key { margin-left: .35rem; }
+.inspector-choice { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
+.inspector-choice button { font-size: .75rem; padding: .15rem .35rem; white-space: nowrap; }
+.inspector-choice button { border-radius: 0; margin-left: -1px; }
+.inspector-choice button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.inspector-choice button:last-child { border-radius: 0 4px 4px 0; }
+.inspector-choice button.on { background: #2b4a73; border-color: #5a7fae; }
+.inspector-choice.pending button.on { background: #6b5521; border-color: #ffd479; }
+.inspector-fold { margin: .7rem 0 0; }
+.inspector-fold > summary { cursor: pointer; color: var(--text); font-size: .8rem; }
+.inspector-fold > summary:hover { color: #fff; }
+.inspector-fold[open] > summary { margin-bottom: .35rem; }
+.inspector-section.section-template.section-folded { padding-top: .45rem; }
+.inspector-section.section-template.section-folded > .inspector-fold { margin: 0; }
+.inspector-section.section-template.section-folded > .inspector-fold > summary { color: #d9b56a; font-weight: bold; }
+.inspector-more > summary { color: var(--muted); }
+
+/* Editing in place (panels/panel_sections.js): an editable value is underlined with dots; a draft value not saved
+   yet is amber with a dot before it. */
+.editable { display: inline-block; cursor: pointer; text-decoration: underline dotted rgba(138, 150, 166, .6); text-underline-offset: 3px; }
+.editable:hover, .editable:focus { color: #fff; outline: none; }
+.editable.pending, .read-only.pending { color: #ffd479; }
+.editable.pending::before, .read-only.pending::before { content: "● "; font-size: .7em; vertical-align: .15em; }
+/* the panel's values while editing is locked (playing: panels/panel_sections.js locked) */
+.panel-locked { margin: .25rem 0 .5rem; padding: .35rem .5rem; border-radius: 4px; color: #ffd479;
+  background: rgba(255, 212, 121, .1); border: 1px solid rgba(255, 212, 121, .35); }
+.inline-editor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem .35rem; }
+.inline-editor input[type="number"], .inline-editor input[type="search"], .inline-editor select {
+  width: 6.2rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: .1rem .3rem; font: inherit;
+}
+.inline-editor input[type="search"] { width: 100%; }
+.inline-editor[data-error] input { border-color: var(--error); }
+.inline-editor.ready input { border-color: #6fb3ff; box-shadow: 0 0 0 2px rgba(111, 179, 255, .45);
+  caret-color: #6fb3ff; }   /* a field that opened by itself holds the keys: shown plainly */
+.inline-editor.invalid input { border-color: var(--error); background: rgba(224, 90, 79, .12); }
+button.inline-result.highlighted, .inspector-copy button.inline-result.highlighted { background: var(--flash); color: var(--text); }
+.inline-flag { display: block; width: 100%; }
+.inline-warning { display: block; width: 100%; color: var(--waiting); font-size: .75rem; }
+.inline-results { display: flex; flex-direction: column; gap: .15rem; width: 100%; max-height: 12rem; overflow-y: auto; }
+.inspector-copy button.inline-result, button.inline-result { text-align: left; padding: .15rem .4rem; }
+.inline-button, .inline-result {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  font: inherit; font-size: .75rem; line-height: 1.2; padding: .1rem .45rem; cursor: pointer;
+}
+.toolbar-link { color: #9bc4ff; font-size: .8rem; text-decoration: none; }
+.toolbar-link:hover { text-decoration: underline; }
+
+/* Read-only values with a reason (hover), and the template part of a GO panel, set apart. */
+.read-only { text-decoration: underline dotted rgba(138, 150, 166, .25); text-underline-offset: 3px; cursor: help; }
+.inspector-section.section-template {
+  margin-top: .9rem; padding: 0 .5rem .5rem; border: 1px solid #5d4a25; border-radius: 6px;
+  background: rgba(255, 212, 121, .04);
+}
+.inspector-section.section-template h3 { color: #d9b56a; }
+.inline-text { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: 4px; padding: .1rem .3rem; font: inherit; }
+.inline-list { display: flex; flex-direction: column; gap: .15rem; width: 100%; }
+.inline-list-item { display: flex; justify-content: space-between; align-items: center; gap: .3rem; }
+
+/* Modal dialogs (panels/dialog.js). */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .45); }
+.dialog { width: min(32rem, calc(100vw - 2rem)); padding: .8rem 1rem 1rem; background: rgba(18, 21, 26, .97);
+  border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 18px rgba(0, 0, 0, .6); }
+.dialog h2 { margin: 0 0 .5rem; font-size: 1rem; }
+.dialog p { margin: 0 0 .5rem; white-space: pre-line; }
+.dialog ul { margin: 0 0 .6rem; padding-left: 1.2rem; color: var(--muted); font-size: .85rem; }
+.dialog-buttons { display: flex; justify-content: flex-end; gap: .5rem; }
+.dialog-buttons button { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: .25rem .8rem; font: inherit; cursor: pointer; }
+.dialog-buttons button.dialog-danger { border-color: #8a3b35; }
+.dialog-buttons button.dialog-primary { border-color: #5a7fae; }
+/* The placement hint (edits/placement.js) while placing a game object. */
+.placement-hint { position: fixed; top: 3.3rem; left: 50%; transform: translateX(-50%); z-index: 3; margin: 0;
+  padding: .25rem .8rem; background: rgba(18, 21, 26, .85); border: 1px solid var(--border); border-radius: 4px;
+  font-size: 13px; pointer-events: none; }
+
+/* The cheat sheet (input/cheat_sheet.js): every binding, grouped */
+.cheat-sheet { position: fixed; inset: 3.5rem 1rem 1rem; z-index: 9; overflow: auto; padding: .75rem 1rem;
+  background: rgba(16, 20, 26, .96); border: 1px solid rgba(255, 255, 255, .12); border-radius: 8px; color: #e8f0e0; }
+.cheat-sheet header { display: flex; justify-content: space-between; align-items: center; }
+.cheat-sheet h2 { margin: 0; font-size: 1.1rem; }
+.cheat-sheet h3 { margin: .5rem 0 .25rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.cheat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: .25rem 1.5rem; }
+.cheat-grid dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .6rem; margin: 0; }
+.cheat-grid dt { text-align: right; }
+.cheat-grid dd { margin: 0; }
+.cheat-sheet kbd { font: 12px ui-monospace, monospace; padding: .05rem .35rem; border-radius: 4px;
+  background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .18); }
+.cheat-clash kbd { border-color: #ff8a80; color: #ff8a80; }
+.cheat-conflict { color: #ff8a80; }
+
+/* The top view's line (camera/top_view.js): the height cut and the keys */
+.top-indicator { position: fixed; left: 50%; bottom: .6rem; transform: translateX(-50%); z-index: 6; margin: 0;
+  padding: .3rem .7rem; border-radius: 6px; background: rgba(0, 0, 0, .6); color: #e8f0e0;
+  font: 12px/1.35 ui-monospace, monospace; pointer-events: none; white-space: nowrap; }
+
+/* The context menu (panels/context_menu.js): what is under the pointer, each item with its key */
+.context-menu { position: fixed; z-index: 2000; min-width: 14rem; padding: .25rem 0; background: rgba(27, 32, 39, .98);
+  border: 1px solid #56677c; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); font-size: 13px; }
+.context-menu-title { padding: .2rem .75rem .35rem; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border);
+  margin-bottom: .2rem; }
+.context-menu-item { display: flex; width: 100%; gap: 1rem; padding: .25rem .75rem; background: none; border: 0;
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.context-menu-item:hover, .context-menu-item.active { background: #2f4a6b; }
+.context-menu-item:disabled { color: var(--muted); cursor: default; background: none; }
+.context-menu-item.danger { color: #ff9a90; }
+.context-menu-key { margin-left: auto; color: var(--muted); font-size: 12px; }
+.context-menu-separator { border: 0; border-top: 1px solid var(--border); margin: .2rem 0; }
+
+/* the settings filter (edit UI step 4) */
+.settings-search { width: 100%; box-sizing: border-box; margin: .25rem 0; padding: .25rem .4rem; background: var(--bg);
+  color: var(--text); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+
+/* the stored number behind a named value (panels/panel_sections.js idMark) */
+.value-id { color: #7d8794; font-size: 0.85em; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
+
+/* A quest's own settings under its card (quests/quest_sections.js): violet, as amber is a type's */
+.inspector-section.section-quest {
+  margin-top: .6rem; padding: 0 .5rem .5rem; border: 1px solid #5b4a86; border-radius: 6px;
+  background: rgba(170, 140, 255, .05);
+}
+.inspector-section.section-quest h3 { color: #b9a2ff; }
+
+/* A checkbox cell (panels/panel_sections.js toggle), and the Wowhead reference section (wowhead/). */
+.inspector-toggle { display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
+.inspector-toggle input { margin: 0; }
+.section-reference { border-left: 2px dashed #8a8f99; padding-left: .5rem; }
+.wowhead-paste { width: 100%; min-height: 9rem; font: .75rem monospace; background: #11151c; color: #dde;
+  border: 1px solid #39414f; border-radius: 4px; padding: .4rem; box-sizing: border-box; }
+
+/* Status and settings: the Wowhead bookmarklet (wowhead/bookmarklet.js), a link to drag to the bookmarks bar */
+.bookmarklet-link { display: inline-block; margin: 4px 0 6px; padding: 3px 10px; border: 1px dashed #b8c4d6;
+  border-radius: 4px; color: #c8d2e2; text-decoration: none; cursor: grab; }

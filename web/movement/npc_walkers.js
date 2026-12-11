@@ -3,6 +3,15 @@
 //
 //   const walkers = new NpcWalkers({ settings, store, spawns, floorAt, liquidOver, buildings })
 //   walkers.update(clock, eye)     once per frame after the play clock, before the models are animated
+//   draftOf(spawnId) -> {column: value}   the NPC's spawn columns as the draft edits them (edits/npc_draft.js
+//                                  spawnEdits; '~carried': not shown); pathsOf(document) -> the document's paths as
+//                                  the draft has them (paths/path_draft.js); both given by renderer/world_view.js
+//   walkers.rebuild()              play started: the routes built again from the loaded tiles and the draft, so an
+//                                  unsaved move, movement type or wander distance is what plays (renderer/
+//                                  world_view.js); a carried NPC does not walk
+//   walkers.reset()                play stopped: every walker back on its spawn point as the draft has it, standing
+//
+// Editing requires play to be off (edits/change_set.js lock), so no NPC is ever edited while it walks.
 //
 // A walker's place is a pure function of the play clock's seconds (movement/npc_routes.js): nothing steps from
 // frame to frame, so an NPC coming into view stands where its route has taken it, and stopping play leaves
@@ -48,8 +57,9 @@ const LINK_HEIGHT = 1.5;        // yards above the route's height the floor look
 const SWIM_DEPTH = 0.75;        // x the collision box height: deeper liquid makes a unit swim (Unit_C.cpp)
 
 export class NpcWalkers {
-  constructor({ settings, store, spawns, floorAt, liquidOver, buildings }) {
-    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings });
+  constructor({ settings, store, spawns, floorAt, liquidOver, buildings, pathsOf = (document) => document.paths,
+    draftOf = () => ({}), emoteAt = () => null }) {
+    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings, pathsOf, draftOf, emoteAt });
     this.walkers = new Map();     // instance key 'c<spawn id>' -> {route, motion, speed}
     this.followers = new Map();   // member key -> its formation link, until its leader's route is known
     this.seenVersion = -1;
@@ -60,6 +70,40 @@ export class NpcWalkers {
     this.quaternion = new Quaternion();
     this.scale = new Vector3();
     this.stats = { walkers: 0, placed: 0, floorLookups: 0, ms: 0 };
+  }
+
+  rebuild() {
+    this.walkers.clear();
+    this.followers.clear();
+    this.addedTiles.clear();
+    this.seenVersion = -1;
+  }
+
+  reset() {
+    const store = this.spawns.spawns.creatures;
+    for (const key of this.walkers.keys()) {
+      const id = Number(key.slice(1));
+      const stored = store.get(id);
+      if (stored === undefined) continue;
+      const shown = this.spawns.creatureDraft(id, stored);
+      if (shown === null) continue;   // carried: not shown
+      if (this.spawns.models.instances.has(key)) this.spawns.models.setMotion(key, null);
+      const walker = this.walkers.get(key);
+      if (walker.emoting !== undefined && this.spawns.models.instances.has(key)) {
+        walker.emoting = undefined;
+        this.spawns.models.setState(key, walker.ownState);
+      }
+      this.spawns.placeCreature(id, shown.position, shown.orientation);
+    }
+  }
+
+  // A spawn's draft edits, and whether it walks at all: not when carried, nor when its movement type is edited
+  // to another than `type` (1 wander, 2 waypoints).
+  edited(spawnId, type) {
+    const edits = this.draftOf(spawnId) || {};
+    const carried = Array.isArray(edits['~carried']);
+    const moved = edits.movement_type !== undefined && edits.movement_type !== type;
+    return { edits, walks: !carried && !moved };
   }
 
   update(clock, eye) {
@@ -78,6 +122,7 @@ export class NpcWalkers {
     let placed = 0;
     let lookups = 0;
     for (const [key, walker] of this.walkers) {
+      if (clock.only != null && key !== clock.only) continue;   // playing one NPC: the others stay where they stand
       const instance = models.instances.get(key);   // undefined: the NPC is drawn as a marker only
       const entry = this.spawns.entries.get(key);
       if (instance === undefined && entry === undefined) continue;
@@ -116,11 +161,26 @@ export class NpcWalkers {
         else if (near && at.moving) motion = walker.motion;
         if (motion !== null) this.rate(instance, walker, motion);
         models.setMotion(key, motion);
+        this.emote(instance, walker, near && !at.moving ? at.emote : undefined);
       }
     }
     this.spawns.flushMarkers();
     models.refreshBounds();
     this.stats = { walkers: this.walkers.size, placed, floorLookups: lookups, ms: performance.now() - started };
+  }
+
+  // A path point's emote while the walker stops there (npc_routes.js): its state for that while, then its own.
+  emote(instance, walker, animation) {
+    if (animation !== undefined) {
+      if (walker.emoting !== animation) {
+        if (walker.emoting === undefined) walker.ownState = instance.state;
+        walker.emoting = animation;
+        this.spawns.models.setState(instance.key, { name: animation, mode: 'loop' });
+      }
+    } else if (walker.emoting !== undefined) {
+      walker.emoting = undefined;
+      this.spawns.models.setState(instance.key, walker.ownState);
+    }
   }
 
   // The ground under a walker at `position` (three.js; the route's height): its floor, and the surface of a
@@ -161,21 +221,47 @@ export class NpcWalkers {
     for (const [key, tile] of this.store.tiles) {
       if (tile.state !== 'loaded' || this.addedTiles.has(key)) continue;
       this.addedTiles.add(key);
-      for (const path of tile.document.paths) {
+      for (const path of this.pathsOf(tile.document)) {
         if (path.script_only || path.points.length === 0) continue;
+        if (!this.edited(path.spawn, 2).walks) continue;
         const speed = path.always_run ? RUN_SPEED : WALK_SPEED;
-        this.walkers.set(`c${path.spawn}`, { route: waypointRoute(path, speed), motion: path.always_run ? 'run' : 'walk',
-          speed });
+        this.walkers.set(`c${path.spawn}`, { route: waypointRoute(path, speed, this.emoteAt),
+          motion: path.always_run ? 'run' : 'walk', speed });
       }
       for (const wanderer of tile.document.wanderers) {
-        this.walkers.set(`c${wanderer.spawn}`, { route: new WanderRoute(wanderer, seedOf(wanderer.spawn)),
-          motion: 'walk', speed: WALK_SPEED });
+        const { edits, walks } = this.edited(wanderer.spawn, 1);
+        if (walks) this.addWanderer(wanderer.spawn, wanderer, edits);
       }
       for (const link of tile.document.formations) {
         if (link.moves) this.followers.set(`c${link.member}`, link);
       }
     }
+    this.addDraftWanderers();
     this.addFollowers();
+  }
+
+  // A wanderer as the draft has it: its spawn point, orientation and wander distance edited.
+  addWanderer(spawnId, wanderer, edits) {
+    const [x, y, z] = wanderer.position;
+    const radius = edits.wander_distance ?? wanderer.radius;
+    if (!(radius > 0)) return;
+    const home = { position: [edits.position_x ?? x, edits.position_y ?? y, edits.position_z ?? z], radius,
+      orientation: edits.orientation ?? wanderer.orientation };
+    this.walkers.set(`c${spawnId}`, { route: new WanderRoute(home, seedOf(spawnId)), motion: 'walk', speed: WALK_SPEED });
+  }
+
+  // NPCs the draft makes wander (movement type edited to 1) that the tiles do not: from the loaded spawn.
+  addDraftWanderers() {
+    for (const [id, spawn] of this.spawns.spawns.creatures) {
+      const key = `c${id}`;
+      if (this.walkers.has(key)) continue;
+      const { edits, walks } = this.edited(id, 1);
+      if (!walks || edits.movement_type !== 1) continue;
+      const shown = this.spawns.creatureDraft(id, spawn);
+      if (shown === null) continue;
+      this.addWanderer(id, { position: shown.position, radius: edits.wander_distance ?? spawn.wander_distance ?? 0,
+        orientation: shown.orientation }, edits);
+    }
   }
 
   // Formation members whose leader's route is known: a walker's (loaded with its tile), or where it stands.

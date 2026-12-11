@@ -6,8 +6,11 @@
 //   await commands.run('.tel goldshire')   -> [{text, kind: 'info' | 'error'}]
 //
 // A line is ".<name> <arguments>"; the name is case-insensitive, arguments
-// are split on whitespace (`raw` keeps the text after the name as typed).
-// .help lists every command, then the sections added with addHelp() (the keys).
+// are split on whitespace (`raw` keeps the text after the name as typed). A line without the dot goes to the
+// fallback when one is set (commands.setFallback(run): the search, search/search_commands.js).
+// .help lists the chat commands only, and ends with how to see the keys (the ? cheat sheet, input/cheat_sheet.js).
+
+import { keymap } from '../input/keymap.js';
 
 export function info(text) {
   return { text, kind: 'info' };
@@ -20,21 +23,19 @@ export function error(text) {
 export class Commands {
   constructor() {
     this.commands = new Map();   // name -> {usage, help, run}
-    this.helpSections = [];      // functions returning lines, read when .help runs
     this.register('help', {
       usage: '.help',
-      help: 'list the commands and keys',
+      help: 'list the commands',
       run: async () => [
         info('Commands:'),
         ...[...this.commands.values()].map((command) => info(`  ${command.usage} - ${command.help}`)),
-        ...this.helpSections.flatMap((section) => section().map(info)),
+        info(`Press ${keymap.binding('help.keys')} for all keys.`),
       ],
     });
   }
 
-  // section(): lines of text added after the commands in .help.
-  addHelp(section) {
-    this.helpSections.push(section);
+  setFallback(run) {
+    this.fallback = run;
   }
 
   register(name, command) {
@@ -45,7 +46,10 @@ export class Commands {
   async run(line) {
     const text = line.trim();
     if (text === '') return [];
-    if (!text.startsWith('.')) return [error('Commands start with a dot, e.g. .tel goldshire. Type .help for a list.')];
+    if (!text.startsWith('.')) {
+      if (this.fallback) return this.fallback(text);
+      return [error('Commands start with a dot, e.g. .tel goldshire. Type .help for a list.')];
+    }
     const match = /^\.(\S+)\s*(.*)$/s.exec(text);
     const name = match[1].toLowerCase();
     const raw = match[2];

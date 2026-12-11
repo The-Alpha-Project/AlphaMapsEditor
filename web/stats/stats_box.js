@@ -4,9 +4,11 @@
 // render.stats_toggle_key (I) shows and hides it on this page only. Owns its element; reads the
 // numbers from the renderer, GpuMemory and the streamer. The text refreshes
 // twice a second; the latest numbers are also kept in `snapshot` (and on
-// window.alphaMapsStats) for the headless screenshots.
+// window.alphaMapsStats) for the headless screenshots. Its text can be selected and copied (Ctrl+C): it is not
+// written again while the pointer is over it or a selection is inside it (the numbers keep being measured).
 
 import { loadFailures } from '../streaming/load_failures.js';
+import { keymap } from '../input/keymap.js';
 
 const REFRESH_MS = 500;
 const MB = 1024 * 1024;
@@ -41,15 +43,21 @@ export class StatsBox {
     this.element.hidden = !visible;
   }
 
-  // The toggle key: settings.value(key) of render.stats_toggle_key, read when pressed.
-  listen(settings) {
-    window.addEventListener('keydown', (event) => {
-      const tag = event.target && event.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.repeat) return;
-      if (event.key.toLowerCase() !== String(settings.value('render.stats_toggle_key')).toLowerCase()) return;
+  // The toggle key: render.stats_toggle_key, through the keymap (input/keymap.js).
+  listen() {
+    keymap.on('view.stats', (event) => {
+      if (event.repeat) return true;
       this.element.hidden = !this.element.hidden;
       if (!this.element.hidden && this.snapshot.fps !== undefined) this.element.textContent = this.format(this.snapshot);
+      return true;
     });
+  }
+
+  // Being read or copied: the pointer over it, or a selection inside it.
+  held() {
+    if (this.element.matches(':hover')) return true;
+    const selection = window.getSelection();
+    return selection !== null && !selection.isCollapsed && this.element.contains(selection.anchorNode);
   }
 
   // The camera, so a place can be reported and opened again (/#x=...&y=...&z=...&facing=...&pitch=...).
@@ -112,7 +120,7 @@ export class StatsBox {
       failures: loadFailures.recent.map((failure) => `${failure.queue}: ${failure.message}`),
     };
     window.alphaMapsStats = this.snapshot;
-    if (!this.element.hidden) this.element.textContent = this.format(this.snapshot);
+    if (!this.element.hidden && !this.held()) this.element.textContent = this.format(this.snapshot);
   }
 
   format(s) {

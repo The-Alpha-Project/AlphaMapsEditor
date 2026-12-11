@@ -7,6 +7,8 @@
 //   store.update()                once per frame: start queued fetches
 //   store.tiles                   tile key -> {state: 'loading' | 'loaded' | 'failed', document}
 //   store.version                 grows whenever a tile arrived
+//   store.refresh() -> Promise    every loaded tile fetched again, each kept until its new document is in (after a
+//                                 path was saved: edits/edit_sync.js)
 
 import { tileKey, tilesWithin } from '../renderer/coordinates.js';
 import { LoadQueue } from '../streaming/load_queue.js';
@@ -44,5 +46,13 @@ export class MovementStore {
 
   update() {
     this.queue.pump();
+  }
+
+  refresh() {
+    return Promise.all([...this.tiles.entries()].filter(([, tile]) => tile.state === 'loaded').map(([key, tile]) =>
+      this.loader.request('json', { url: `/api/movement/${this.map.id}/${key}` }).then((document) => {
+        tile.document = document;
+        this.version += 1;
+      }, () => {})));
   }
 }

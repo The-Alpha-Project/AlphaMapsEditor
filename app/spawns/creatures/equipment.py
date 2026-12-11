@@ -24,10 +24,13 @@ sheath_state with 0 and 1 swapped, normal without an addon row.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.database.pool import ConnectionPool
-from app.database.queries import fetch_all, quote_identifier
+from app.database.queries import Row, fetch_all, fetch_one, quote_identifier
+from app.edits.field_owner import FieldEditing
 from app.settings.owner import SettingsOwner
+from app.spawns.creatures.types import EQUIPMENT
 
 WORLD_DATABASE_SETTING = "alpha_core.world_database"  # as app/spawns/creatures/owner.py
 MAIN_HAND, OFF_HAND, RANGED = 0, 1, 2
@@ -84,15 +87,50 @@ def place_weapons(slots: tuple[Item | None, Item | None, Item | None], mode: int
     return placed
 
 
-class CreatureEquipment:
+class CreatureEquipment(FieldEditing):
+    # Editing an equipment set (NPC step B, app/edits/field_owner.py): creature_equip_template by its entry,
+    # shared by every template and addon naming it (a save of it asks first)
+    EDIT_OWNER = "creature_equipment"
+    EDIT_TABLE = "creature_equip_template"
+    EDIT_KEY_COLUMN = "entry"
+    EDIT_FIELDS = EQUIPMENT
+
+    def affects(self, key: int, row: Row) -> dict[str, dict[str, list[Any]]]:
+        del row
+        return {"creature": {"equipment": [key]}}
+
+    def users(self, entry: int) -> int:
+        """How many spawns carry this set: by their template's equipment_id or their addon's."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        found = fetch_one(
+            self._pool,
+            f"SELECT COUNT(*) AS n FROM {database}.spawns_creatures AS s "
+            f"LEFT JOIN {database}.creature_addon AS a ON a.guid = s.spawn_id "
+            f"LEFT JOIN {database}.creature_template AS t ON t.entry = CASE WHEN s.spawn_entry1 <> 0 "
+            "THEN s.spawn_entry1 WHEN s.spawn_entry2 <> 0 THEN s.spawn_entry2 WHEN s.spawn_entry3 <> 0 "
+            "THEN s.spawn_entry3 ELSE s.spawn_entry4 END "
+            "WHERE (a.equipment_id > 0 AND a.equipment_id = %s) "
+            "OR ((a.equipment_id IS NULL OR a.equipment_id <= 0) AND t.equipment_id = %s)",
+            (entry, entry),
+        )
+        return int(found["n"]) if found is not None else 0
+
     def __init__(self, pool: ConnectionPool, settings: SettingsOwner) -> None:
         self._pool = pool
         self._settings = settings
 
+    def row(self, entry: int) -> Row | None:
+        """An equipment set's row (creature_equip_template: equipentry1-3), for the NPC panel."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        return fetch_one(
+            self._pool, f"SELECT * FROM {database}.creature_equip_template WHERE entry = %s", (entry,)
+        )
+
     def slots(
-        self, equipment: list[tuple[int, int]]
+        self, equipment: list[tuple[int, int]], overrides: dict[int, list[int]] | None = None
     ) -> dict[tuple[int, int], tuple[Item | None, Item | None, Item | None]]:
-        """(template equipment id, addon equipment id) -> the three virtual item slots."""
+        """(template equipment id, addon equipment id) -> the three virtual item slots. overrides: a set's
+        three entries as a draft has them (the NPC look preview), instead of the stored ones."""
         ids = sorted({value for pair in equipment for value in pair if value > 0})
         if not ids:
             return {}
@@ -105,6 +143,7 @@ class CreatureEquipment:
             ids,
         )
         templates = {int(row["entry"]): [int(row[f"equipentry{n}"]) for n in (1, 2, 3)] for row in rows}
+        templates.update(overrides or {})
         entries_by_pair: dict[tuple[int, int], list[int]] = {}
         for pair in set(equipment):
             entries = [0, 0, 0]

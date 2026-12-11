@@ -31,6 +31,13 @@
 // buildings (addBuilding); displays the client data lacks are shown as markers.
 // An NPC's stand and emote states (creature_addon, step 3.8d) pick what it plays while it stands, frozen or
 // playing (unitState); its Stand varies while playing by the client's pick (mdx/mdx_tracks.js StandSchedule).
+// Placement (step 4.5a): a spawn with `preview` (edits/placement.js) is drawn half see-through, is never picked
+// (entry.preview), and moves with placeGameObject(id, [x, y, z], orientation) without being built again (an NPC's,
+// edit UI step 3, with placeCreature).
+// Edits (step 4.3): a game object is shown as the draft has it (draft(id, spawn) -> the spawn as edited, from
+// edits/draft_view.js), and refreshGameObject(id) builds it again after the draft or the stored spawn changed;
+// an NPC likewise (NPC step B: creatureDraft(id, spawn), refreshCreature(id): its model, mount, rider and worn
+// items built again).
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { worldToThree } from '../renderer/coordinates.js';
@@ -45,13 +52,15 @@ const TINT = { creature: [1.0, 0.82, 0.2], gameobject: [0.3, 0.8, 1.0], invisibl
 const INVISIBLE_SIZE = 0.6;      // of spawns.marker_size
 const INVISIBLE_OPACITY = 0.45;
 const UP = new Vector3(0, 1, 0);
+const PREVIEW_ALPHA = 0.5;      // the placement preview, half see-through
+const REPLAN_PLACED_MS = 250;   // a moved preview not drawn yet asks for a plan at most this often
 const MOUNT_ATTACHMENT = 0;   // ATTACH_MOUNTMAIN: where the client links the rider to its mount
 const RIDING = Object.freeze({ name: 'Mount', mode: 'loop' });   // ANIM_STATE_MOUNTED -> ANIM_MOUNT
 
 export class SpawnStreamer {
   constructor({ scene, loader, settings, shared, wmoLight, memory, residency, textures, particles, firstDraws,
-    spawns, placements }) {
-    Object.assign(this, { settings, spawns, placements });
+    spawns, placements, draft = (id, spawn) => spawn, creatureDraft = (id, spawn) => spawn }) {
+    Object.assign(this, { settings, spawns, placements, draft, creatureDraft });
     this.worn = [];        // worn items still at their bind-pose points: {key, hostKey, hostMatrix, attachment}
     this.wornAll = [];     // every worn item, to follow its creature's animation while playing
     this.seenReady = -1;
@@ -122,7 +131,7 @@ export class SpawnStreamer {
   addSpawns() {
     this.seenVersion = this.spawns.version;
     for (const [id, spawn] of this.spawns.creatures) {
-      if (!this.entries.has(`c${id}`)) this.addCreature(id, spawn);
+      if (!this.entries.has(`c${id}`)) this.addCreature(id, this.creatureDraft(id, spawn));
     }
     for (const [id, spawn] of this.spawns.gameobjects) {
       if (!this.entries.has(`g${id}`)) this.addGameObject(id, spawn);
@@ -131,6 +140,7 @@ export class SpawnStreamer {
   }
 
   addCreature(id, spawn) {
+    if (spawn === null) return null;   // not shown in the draft (carried: edits/carry.js)
     const [x, y, z] = spawn.position;
     const position = worldToThree(x, y, z, new Vector3());
     const display = spawn.display === null ? undefined : this.spawns.creatureDisplays.get(spawn.display);
@@ -141,7 +151,9 @@ export class SpawnStreamer {
     } else if (display !== undefined && display.model !== null) {
       const matrix = new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, spawn.orientation),
         new Vector3().setScalar(spawn.scale));
-      instance = this.addInstance(`c${id}`, this.creatureVariant(spawn.display, display), 'creature', spawn, matrix);
+      const variant = spawn.preview ? this.creatureVariant(spawn.display, display, alphaOf(display) * PREVIEW_ALPHA)
+        : this.creatureVariant(spawn.display, display);   // the placement preview (edits/placement.js): half see-through
+      instance = this.addInstance(`c${id}`, variant, 'creature', spawn, matrix);
       const state = unitState(id, spawn);
       if (instance !== undefined && state !== undefined) instance.state = state;
       this.addWorn(id, spawn, display, matrix);
@@ -153,7 +165,8 @@ export class SpawnStreamer {
       : display === undefined ? null : display.collision_height;
     const collisionHeight = height === null || height === undefined ? null
       : height * (mountDisplay !== null ? 1 : spawn.scale);
-    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance, collisionHeight });
+    this.addEntry({ key: `c${id}`, type: 'creature', ignored: spawn.ignored, position, instance, collisionHeight,
+      preview: spawn.preview === true });
   }
 
   // A walking NPC's place (three.js), from movement/npc_walkers.js: its entry follows, so its marker walks too
@@ -223,7 +236,82 @@ export class SpawnStreamer {
     return instance;
   }
 
-  addGameObject(id, spawn) {
+  // An NPC built again: its instances (model or mount, rider, worn items), marker and entry go, and it is added as
+  // the draft and the store have it.
+  refreshCreature(id) {
+    const key = `c${id}`;
+    const entry = this.entries.get(key);
+    if (entry !== undefined) {
+      this.entries.delete(key);
+      const cell = this.grid.get(cellKey(Math.floor(entry.position.x / GRID_CELL), Math.floor(entry.position.z / GRID_CELL)));
+      if (cell !== undefined) cell.splice(cell.indexOf(entry), 1);
+    }
+    this.models.removeInstance(key);
+    this.models.removeInstances(`${key}:`);
+    const own = (worn) => !worn.key.startsWith(`${key}:`);
+    this.worn = this.worn.filter(own);
+    this.wornAll = this.wornAll.filter(own);
+    const spawn = this.spawns.creatures.get(id);
+    if (spawn !== undefined) this.addCreature(id, this.creatureDraft(id, spawn));
+    this.lastMarkers = null;
+    this.models.invalidate();
+  }
+
+  // An NPC's draft moved or turned it (edits/npc_draft.js): its instance moved in place, keeping its scale, so it is
+  // never rebuilt (no marker while its model would be added again); its worn items and rider follow its matrix
+  // (followWorn). Into another grid cell: built again there.
+  placeCreature(id, [x, y, z], orientation) {
+    const key = `c${id}`;
+    const instance = this.models.instances.get(key);
+    if (instance === undefined) { this.refreshCreature(id); return; }
+    const position = worldToThree(x, y, z, new Vector3());
+    const scale = new Vector3().setFromMatrixScale(instance.matrix);
+    const cell = cellKey(Math.floor(position.x / GRID_CELL), Math.floor(position.z / GRID_CELL));
+    if (instance.cell !== cell) { this.refreshCreature(id); return; }
+    this.models.moveInstance(key, new Matrix4().compose(position, new Quaternion().setFromAxisAngle(UP, orientation),
+      scale));
+    this.moveEntry(key, position);
+    this.followWorn();
+  }
+
+  // A game object built again: its instance, marker and entry go, and it is added as the draft and the store have it
+  // now (or not at all when the store no longer holds it). A WMO game object is left as it is (none is spawned).
+  refreshGameObject(id) {
+    const key = `g${id}`;
+    const entry = this.entries.get(key);
+    if (entry !== undefined && entry.building) return;
+    if (entry !== undefined) {
+      this.entries.delete(key);
+      const cell = this.grid.get(cellKey(Math.floor(entry.position.x / GRID_CELL), Math.floor(entry.position.z / GRID_CELL)));
+      if (cell !== undefined) cell.splice(cell.indexOf(entry), 1);
+    }
+    this.models.removeInstance(key);
+    const spawn = this.spawns.gameobjects.get(id);
+    if (spawn !== undefined) this.addGameObject(id, spawn);
+    this.lastMarkers = null;
+    this.models.invalidate();
+  }
+
+  // The placement preview moved: its instance and entry in place (no rebuild), turned by `orientation` alone.
+  placeGameObject(id, [x, y, z], orientation, scale) {
+    const key = `g${id}`;
+    const position = worldToThree(x, y, z, new Vector3());
+    const rotation = new Quaternion().setFromAxisAngle(UP, orientation);
+    this.models.moveInstance(key, new Matrix4().compose(position, rotation, new Vector3().setScalar(scale)));
+    this.moveEntry(key, position);
+    const instance = this.models.instances.get(key);
+    const cell = cellKey(Math.floor(position.x / GRID_CELL), Math.floor(position.z / GRID_CELL));
+    if (instance !== undefined && instance.cell !== cell) {
+      this.refreshGameObject(id);   // into the grid cell it stands in now (the store has its new place)
+    } else if (instance !== undefined && !instance.drawn && performance.now() - (this.placedPlan || 0) > REPLAN_PLACED_MS) {
+      this.placedPlan = performance.now();   // planned where it stands now; not every frame: a plan takes a few
+      this.models.invalidate();
+    }
+  }
+
+  addGameObject(id, stored) {
+    const spawn = this.draft(id, stored);
+    if (spawn === null) return;   // deleted in the draft (edits/draft_view.js)
     const [x, y, z] = spawn.position;
     const position = worldToThree(x, y, z, new Vector3());
     const display = spawn.display === null ? undefined : this.spawns.gameobjectDisplays.get(spawn.display);
@@ -231,18 +319,22 @@ export class SpawnStreamer {
     const effect = display !== undefined && display.effect_only === true;
     const invisible = display !== undefined && display.invisible === true;
     const building = display !== undefined && display.model !== null && display.wmo === true;
+    if (!spawn.exists) dataIssues.note('gameobject_without_template', `g${id}`, { entry: spawn.entry });
+    else if (display !== undefined && display.model === null && !invisible) {
+      dataIssues.note('gameobject_display_missing', `g${id}`, { display: spawn.display });
+    }
     if (building && !spawn.ignored) this.addBuilding(id, spawn, display, position);
     if (display !== undefined && display.model !== null && !display.wmo && !effect) {
       // World axes to three.js axes, as positions: (x, y, z) -> (-y, z, -x); w stays.
       const [qx, qy, qz, qw] = spawn.rotation;
       const rotation = new Quaternion(-qy, qz, -qx, qw).normalize();
       const matrix = new Matrix4().compose(position, rotation, new Vector3().setScalar(spawn.scale));
-      instance = this.addInstance(`g${id}`, this.modelVariant(display.model, goRule(spawn)), 'gameobject', spawn,
+      instance = this.addInstance(`g${id}`, this.modelVariant(display.model, goRule(spawn), spawn.preview ? PREVIEW_ALPHA : 1), 'gameobject', spawn,
         matrix);
       if (instance !== undefined) instance.goType = spawn.type;   // gameobject_template.type
     }
     this.addEntry({ key: `g${id}`, type: 'gameobject', ignored: spawn.ignored, position, instance, effect,
-      invisible, building: building && !spawn.ignored });
+      invisible, building: building && !spawn.ignored, preview: spawn.preview === true });
   }
 
   // A game object whose display is a WMO (a ship, a moonwell, a tower), placed as the client places it: a map
@@ -385,11 +477,11 @@ export class SpawnStreamer {
 
   // A game object's model as it is (the client fills no replaceable textures for game objects), posed and played
   // on the sequence the client picks for its type and state (rule: goRule).
-  modelVariant(model, rule) {
-    const key = `m${model}|${rule}`;
+  modelVariant(model, rule, alpha = 1) {
+    const key = `m${model}|${rule}${alpha !== 1 ? `|${alpha}` : ''}`;
     let variant = this.variants.get(key);
     if (variant === undefined) {
-      variant = { key, url: cacheUrl(model), textures: null, geosets: null, rule };
+      variant = { key, url: cacheUrl(model), textures: null, geosets: null, rule, alpha };
       this.variants.set(key, variant);
     }
     return variant;

@@ -17,10 +17,13 @@
 //   streamer.readyVersion                grows whenever a variant becomes ready
 //   streamer.moveInstance(key, matrix)   a new world matrix for one instance, written in place if drawn
 //   streamer.setMotion(key, motion)      'walk', 'run' or null: the instance's rows in its bones texture (rowOf)
+//   streamer.setState(key, state)        its stand or emote state ({name, mode} | undefined) changed while playing
 //   instance.state                       {name, mode} or undefined: a unit's stand or emote state (step 3.8d), its
 //                                        own rows while it stands (rowOf; set by the feeder after addInstance)
 //   streamer.poseStates(seconds)         once per frame, playing or not: state rows new since the last frame at
 //                                        their frozen pose (mdx/mdx_model.js posePending)
+//   streamer.resetPoses()                play stopped: every ready model's skeleton and texture animations back to
+//                                        their frozen pose (mdx/mdx_model.js resetPose)
 //   streamer.refreshBounds()             once per frame after moves: the instanced meshes' bounds again
 //   streamer.link(locate, version)       once per frame: links drawn 'link' instances, LINK_BUDGET_MS a frame,
 //                                        again whenever version (the placed buildings) changed
@@ -300,6 +303,19 @@ export class ModelStreamer {
     const instance = this.instances.get(key);
     if (instance === undefined || instance.motion === motion) return;
     instance.motion = motion;
+    this.writeRow(instance);
+  }
+
+  // An instance's stand or emote state ({name, mode} or undefined), as setMotion: a walker playing the emote of
+  // a path point while it stops there (movement/npc_walkers.js).
+  setState(key, state) {
+    const instance = this.instances.get(key);
+    if (instance === undefined || instance.state === state) return;
+    instance.state = state;
+    this.writeRow(instance);
+  }
+
+  writeRow(instance) {
     const record = this.models.get(instance.variant.key);
     if (!instance.drawn || record === undefined || record.drawn[instance.slot] !== instance) return;
     const row = rowOf(instance, record.model, this.stillOf(instance));
@@ -328,10 +344,11 @@ export class ModelStreamer {
   // The play key: every ready variant with something to move and drawn within `radius` yards moves (texture
   // animations, particles; mdx/mdx_model.js animate).
   // budget: {left: ms}, shared by the streamers this frame, for posing skeletons.
-  animate(seconds, step, radius, budget) {
+  animate(seconds, step, radius, budget, only = null) {   // only: a set of variant keys (playing one NPC)
     const skeletons = [];
     const now = performance.now();
-    for (const record of this.models.values()) {
+    for (const [variant, record] of this.models) {
+      if (only !== null && !only.has(variant)) continue;
       if (record.state !== 'ready' || record.shown === 0 || record.distance > radius) continue;
       const model = record.model;
       if (model.moves) model.animate(seconds, step);
@@ -362,6 +379,10 @@ export class ModelStreamer {
       if (record.model.animation === null) this.requestAnimation(record);
       else record.model.posePending(seconds);
     }
+  }
+
+  resetPoses() {
+    for (const record of this.models.values()) if (record.state === 'ready') record.model.resetPose();
   }
 
   requestAnimation(record) {

@@ -210,9 +210,12 @@ export class TexturePool {
     const gl = this.renderer.getContext();
     const handle = this.renderer.properties.get(slot.texture).__webglTexture;
     this.renderer.state.bindTexture(gl.TEXTURE_2D_ARRAY, handle);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    // Through three.js's state, which caches these: set behind its back, its cache went stale and a later
+    // canvas texture (a path label) was uploaded without its flip, upside down.
+    const state = this.renderer.state;
+    state.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    state.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    state.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     const count = Math.min(slot.levels, levels.length);
     const compressed = COMPRESSED[slot.format];
     for (let level = 0; level < count; level += 1) {

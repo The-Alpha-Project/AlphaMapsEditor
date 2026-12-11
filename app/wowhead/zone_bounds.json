@@ -1,0 +1,701 @@
+{
+ "_source": "WorldMapArea of the 5.4.8 client (yards; for zones Cataclysm did not redraw the same as 1.12's), maps 0 and 1; v053: the 0.5.3 client's WorldMapArea (whole ADT tiles) in yards, with how much of the 1.12 rectangle it covers",
+ "zones": {
+  "1": {
+   "map": 0,
+   "name": "DunMorogh",
+   "left": 2137.5,
+   "right": -2760.4165,
+   "top": -3941.6665,
+   "bottom": -7206.2495,
+   "v053": {
+    "left": 1600.0,
+    "right": -2666.7,
+    "top": -3733.3,
+    "bottom": -6400.0,
+    "overlap": 0.66
+   }
+  },
+  "3": {
+   "map": 0,
+   "name": "Badlands",
+   "left": -1902.0833,
+   "right": -4972.9165,
+   "top": -5854.1665,
+   "bottom": -7899.9995,
+   "v053": {
+    "left": -1600.0,
+    "right": -5866.7,
+    "top": -5333.3,
+    "bottom": -8000.0,
+    "overlap": 1.0
+   }
+  },
+  "4": {
+   "map": 0,
+   "name": "BlastedLands",
+   "left": -1193.75,
+   "right": -4856.25,
+   "top": -10583.333,
+   "bottom": -13024.999,
+   "v053": {
+    "left": -533.3,
+    "right": -4800.0,
+    "top": -10133.3,
+    "bottom": -12800.0,
+    "overlap": 0.89
+   }
+  },
+  "8": {
+   "map": 0,
+   "name": "SwampOfSorrows",
+   "left": -2081.25,
+   "right": -4589.583,
+   "top": -9535.416,
+   "bottom": -11208.333,
+   "v053": {
+    "left": -2133.3,
+    "right": -4800.0,
+    "top": -9600.0,
+    "bottom": -11200.0,
+    "overlap": 0.94
+   }
+  },
+  "10": {
+   "map": 0,
+   "name": "Duskwood",
+   "left": 833.3333,
+   "right": -1866.6666,
+   "top": -9716.666,
+   "bottom": -11516.666,
+   "v053": {
+    "left": 1066.7,
+    "right": -1600.0,
+    "top": -9600.0,
+    "bottom": -11200.0,
+    "overlap": 0.74
+   }
+  },
+  "11": {
+   "map": 0,
+   "name": "Wetlands",
+   "left": -389.5833,
+   "right": -4525.0,
+   "top": -2147.9165,
+   "bottom": -4904.1665,
+   "v053": {
+    "left": -533.3,
+    "right": -4800.0,
+    "top": -2133.3,
+    "bottom": -4800.0,
+    "overlap": 0.93
+   }
+  },
+  "12": {
+   "map": 0,
+   "name": "Elwynn",
+   "left": 1535.4166,
+   "right": -1935.4166,
+   "top": -7939.583,
+   "bottom": -10254.166,
+   "v053": {
+    "left": 2133.3,
+    "right": -2133.3,
+    "top": -7466.7,
+    "bottom": -10133.3,
+    "overlap": 0.95
+   }
+  },
+  "14": {
+   "map": 1,
+   "name": "Durotar",
+   "left": -1962.4999,
+   "right": -7249.9995,
+   "top": 1808.3333,
+   "bottom": -1716.6666,
+   "v053": {
+    "left": -1600.0,
+    "right": -7466.7,
+    "top": 2133.3,
+    "bottom": -1600.0,
+    "overlap": 0.97
+   }
+  },
+  "15": {
+   "map": 1,
+   "name": "Dustwallow_terrain1",
+   "left": -975.0,
+   "right": -6225.0,
+   "top": -2033.334,
+   "bottom": -5533.334
+  },
+  "16": {
+   "map": 1,
+   "name": "Aszhara",
+   "left": -3372.9165,
+   "right": -8887.5,
+   "top": 5381.25,
+   "bottom": 1704.1666
+  },
+  "17": {
+   "map": 1,
+   "name": "Barrens",
+   "left": 202.0833,
+   "right": -5543.75,
+   "top": 1810.4166,
+   "bottom": -2020.8333,
+   "v053": {
+    "left": 3733.3,
+    "right": -8533.3,
+    "top": 1600.0,
+    "bottom": -6400.0,
+    "overlap": 0.95
+   }
+  },
+  "28": {
+   "map": 0,
+   "name": "WesternPlaguelands",
+   "left": 416.6667,
+   "right": -3883.3333,
+   "top": 3366.6665,
+   "bottom": 500.0,
+   "v053": {
+    "left": 533.3,
+    "right": -3733.3,
+    "top": 3733.3,
+    "bottom": 1066.7,
+    "overlap": 0.77
+   }
+  },
+  "33": {
+   "map": 0,
+   "name": "StranglethornJungle",
+   "left": 1743.7499,
+   "right": -2356.25,
+   "top": -11016.666,
+   "bottom": -13749.999,
+   "v053": {
+    "left": 2666.7,
+    "right": -3200.0,
+    "top": -11200.0,
+    "bottom": -14933.3,
+    "overlap": 0.93
+   }
+  },
+  "38": {
+   "map": 0,
+   "name": "LochModan",
+   "left": -1993.7499,
+   "right": -4752.083,
+   "top": -4487.5,
+   "bottom": -6327.083,
+   "v053": {
+    "left": -1600.0,
+    "right": -5866.7,
+    "top": -3733.3,
+    "bottom": -6400.0,
+    "overlap": 1.0
+   }
+  },
+  "40": {
+   "map": 0,
+   "name": "Westfall",
+   "left": 3016.6665,
+   "right": -483.3333,
+   "top": -9400.0,
+   "bottom": -11733.333,
+   "v053": {
+    "left": 3733.3,
+    "right": -533.3,
+    "top": -8533.3,
+    "bottom": -11200.0,
+    "overlap": 0.77
+   }
+  },
+  "41": {
+   "map": 0,
+   "name": "DeadwindPass",
+   "left": -833.3333,
+   "right": -3333.3333,
+   "top": -9866.666,
+   "bottom": -11533.333,
+   "v053": {
+    "left": -533.3,
+    "right": -3200.0,
+    "top": -9600.0,
+    "bottom": -11200.0,
+    "overlap": 0.76
+   }
+  },
+  "44": {
+   "map": 0,
+   "name": "Redridge",
+   "left": -1479.1666,
+   "right": -4047.9165,
+   "top": -8514.583,
+   "bottom": -10227.083,
+   "v053": {
+    "left": -1600.0,
+    "right": -4266.7,
+    "top": -8533.3,
+    "bottom": -10133.3,
+    "overlap": 0.89
+   }
+  },
+  "45": {
+   "map": 0,
+   "name": "Arathi",
+   "left": -1127.0833,
+   "right": -4604.1665,
+   "top": -141.6667,
+   "bottom": -2460.4165,
+   "v053": {
+    "left": -533.3,
+    "right": -4800.0,
+    "top": 0.0,
+    "bottom": -2666.7,
+    "overlap": 1.0
+   }
+  },
+  "46": {
+   "map": 0,
+   "name": "BurningSteppes",
+   "left": -464.5833,
+   "right": -3616.6665,
+   "top": -6985.4165,
+   "bottom": -9085.416,
+   "v053": {
+    "left": 0.0,
+    "right": -2666.7,
+    "top": -6933.3,
+    "bottom": -8533.3,
+    "overlap": 0.51
+   }
+  },
+  "47": {
+   "map": 0,
+   "name": "Hinterlands",
+   "left": -1575.0,
+   "right": -5425.0,
+   "top": 1466.6666,
+   "bottom": -1100.0,
+   "v053": {
+    "left": -1066.7,
+    "right": -5333.3,
+    "top": 1600.0,
+    "bottom": -1066.7,
+    "overlap": 0.96
+   }
+  },
+  "51": {
+   "map": 0,
+   "name": "SearingGorge",
+   "left": -322.9167,
+   "right": -2554.1665,
+   "top": -6100.0,
+   "bottom": -7587.4995,
+   "v053": {
+    "left": 1600.0,
+    "right": -2666.7,
+    "top": -5333.3,
+    "bottom": -8000.0,
+    "overlap": 1.0
+   }
+  },
+  "85": {
+   "map": 0,
+   "name": "Tirisfal",
+   "left": 3033.3333,
+   "right": -1485.4166,
+   "top": 3837.4998,
+   "bottom": 824.9999,
+   "v053": {
+    "left": 2666.7,
+    "right": -1600.0,
+    "top": 3733.3,
+    "bottom": 1066.7,
+    "overlap": 0.81
+   }
+  },
+  "130": {
+   "map": 0,
+   "name": "Silverpine",
+   "left": 3449.9998,
+   "right": -750.0,
+   "top": 1666.6666,
+   "bottom": -1133.3333,
+   "v053": {
+    "left": 3733.3,
+    "right": -533.3,
+    "top": 1600.0,
+    "bottom": -1066.7,
+    "overlap": 0.9
+   }
+  },
+  "139": {
+   "map": 0,
+   "name": "EasternPlaguelands",
+   "left": -2287.5,
+   "right": -6318.75,
+   "top": 3704.1665,
+   "bottom": 1016.6666,
+   "v053": {
+    "left": -1066.7,
+    "right": -6933.3,
+    "top": 4800.0,
+    "bottom": 1066.7,
+    "overlap": 0.98
+   }
+  },
+  "141": {
+   "map": 1,
+   "name": "Teldrassil",
+   "left": 4235.4165,
+   "right": -1639.5833,
+   "top": 11847.916,
+   "bottom": 7931.2495
+  },
+  "148": {
+   "map": 1,
+   "name": "Darkshore",
+   "left": 3016.6665,
+   "right": -3447.9165,
+   "top": 8222.916,
+   "bottom": 3912.4998
+  },
+  "215": {
+   "map": 1,
+   "name": "Mulgore",
+   "left": 2204.1665,
+   "right": -3245.8333,
+   "top": -168.75,
+   "bottom": -3802.0833,
+   "v053": {
+    "left": 2666.7,
+    "right": -3200.0,
+    "top": 0.0,
+    "bottom": -3733.3,
+    "overlap": 0.97
+   }
+  },
+  "267": {
+   "map": 0,
+   "name": "HillsbradFoothills",
+   "left": 1849.9999,
+   "right": -3012.5,
+   "top": 1481.25,
+   "bottom": -1760.4166,
+   "v053": {
+    "left": 1600.0,
+    "right": -2666.7,
+    "top": 533.3,
+    "bottom": -2133.3,
+    "overlap": 0.62
+   }
+  },
+  "331": {
+   "map": 1,
+   "name": "Ashenvale",
+   "left": 1699.9999,
+   "right": -4066.6665,
+   "top": 4672.9165,
+   "bottom": 829.1666
+  },
+  "357": {
+   "map": 1,
+   "name": "Feralas",
+   "left": 5441.6665,
+   "right": -1508.3333,
+   "top": -2366.6665,
+   "bottom": -6999.9995
+  },
+  "361": {
+   "map": 1,
+   "name": "Felwood",
+   "left": 1797.9166,
+   "right": -4264.583,
+   "top": 7237.4995,
+   "bottom": 3195.8333
+  },
+  "400": {
+   "map": 1,
+   "name": "ThousandNeedles",
+   "left": -433.3333,
+   "right": -4833.333,
+   "top": -3966.6665,
+   "bottom": -6899.9995
+  },
+  "405": {
+   "map": 1,
+   "name": "Desolace",
+   "left": 4233.333,
+   "right": -262.5,
+   "top": 452.0833,
+   "bottom": -2545.8333
+  },
+  "406": {
+   "map": 1,
+   "name": "StonetalonMountains",
+   "left": 3902.0833,
+   "right": -1997.9166,
+   "top": 3404.1665,
+   "bottom": -529.1666
+  },
+  "440": {
+   "map": 1,
+   "name": "Tanaris",
+   "left": -62.5,
+   "right": -7274.9995,
+   "top": -5770.833,
+   "bottom": -10579.166
+  },
+  "490": {
+   "map": 1,
+   "name": "UngoroCrater",
+   "left": 533.3333,
+   "right": -3166.6665,
+   "top": -5966.6665,
+   "bottom": -8433.333
+  },
+  "493": {
+   "map": 1,
+   "name": "Moonglade",
+   "left": -1381.25,
+   "right": -3689.5833,
+   "top": 8491.666,
+   "bottom": 6952.083
+  },
+  "616": {
+   "map": 1,
+   "name": "Hyjal_terrain1",
+   "left": -929.1666,
+   "right": -5175.0,
+   "top": 6195.833,
+   "bottom": 3364.5833
+  },
+  "618": {
+   "map": 1,
+   "name": "Winterspring",
+   "left": -991.6666,
+   "right": -7141.6665,
+   "top": 8793.75,
+   "bottom": 4693.75
+  },
+  "1377": {
+   "map": 1,
+   "name": "Silithus",
+   "left": 2983.3333,
+   "right": -1075.0,
+   "top": -5872.9165,
+   "bottom": -8579.166
+  },
+  "1497": {
+   "map": 0,
+   "name": "Undercity",
+   "left": 873.1926,
+   "right": -86.1824,
+   "top": 1877.9453,
+   "bottom": 1237.8412
+  },
+  "1519": {
+   "map": 0,
+   "name": "StormwindCity",
+   "left": 1722.9166,
+   "right": -14.5833,
+   "top": -7995.833,
+   "bottom": -9154.166
+  },
+  "1537": {
+   "map": 0,
+   "name": "Ironforge",
+   "left": -713.5914,
+   "right": -1504.2164,
+   "top": -4569.2412,
+   "bottom": -5096.8457
+  },
+  "1637": {
+   "map": 1,
+   "name": "Orgrimmar",
+   "left": -3506.354,
+   "right": -5245.729,
+   "top": 2486.6667,
+   "bottom": 1327.0833
+  },
+  "1638": {
+   "map": 1,
+   "name": "ThunderBluff",
+   "left": 516.6666,
+   "right": -527.0833,
+   "top": -849.9999,
+   "bottom": -1545.8333
+  },
+  "1657": {
+   "map": 1,
+   "name": "Darnassus",
+   "left": 3187.5,
+   "right": 1647.9166,
+   "top": 10464.583,
+   "bottom": 9437.5
+  },
+  "4706": {
+   "map": 0,
+   "name": "RuinsofGilneas",
+   "left": 3439.5833,
+   "right": 293.75,
+   "top": -533.3333,
+   "bottom": -2631.25
+  },
+  "4709": {
+   "map": 1,
+   "name": "SouthernBarrens",
+   "left": 1356.25,
+   "right": -6056.25,
+   "top": 204.1667,
+   "bottom": -4737.5
+  },
+  "4815": {
+   "map": 0,
+   "name": "VashjirKelpForest",
+   "left": 5070.833,
+   "right": 2268.75,
+   "top": -4018.7498,
+   "bottom": -5887.5
+  },
+  "4922": {
+   "map": 0,
+   "name": "TwilightHighlands_terrain1",
+   "left": -2437.5,
+   "right": -7708.333,
+   "top": -2156.25,
+   "bottom": -5670.833
+  },
+  "5034": {
+   "map": 1,
+   "name": "Uldum_terrain1",
+   "left": 2441.6665,
+   "right": -3752.0833,
+   "top": -8029.1665,
+   "bottom": -12158.333
+  },
+  "5144": {
+   "map": 0,
+   "name": "VashjirRuins",
+   "left": 6681.2495,
+   "right": 1831.2499,
+   "top": -4756.25,
+   "bottom": -7989.583
+  },
+  "5145": {
+   "map": 0,
+   "name": "VashjirDepths",
+   "left": 8233.333,
+   "right": 4158.333,
+   "top": -4906.25,
+   "bottom": -7622.9165
+  },
+  "5146": {
+   "map": 0,
+   "name": "Vashjir",
+   "left": 8754.166,
+   "right": 1808.3333,
+   "top": -3720.8333,
+   "bottom": -8352.083
+  },
+  "5287": {
+   "map": 0,
+   "name": "TheCapeOfStranglethorn",
+   "left": 2108.3333,
+   "right": -1837.4999,
+   "top": -12516.666,
+   "bottom": -15147.916
+  },
+  "5339": {
+   "map": 0,
+   "name": "StranglethornVale",
+   "left": 2977.0833,
+   "right": -3574.9998,
+   "top": -10964.583,
+   "bottom": -15333.333
+  },
+  "5351": {
+   "map": 0,
+   "name": "RuinsofGilneasCity",
+   "left": 1933.3333,
+   "right": 1043.75,
+   "top": -1306.25,
+   "bottom": -1899.9999
+  },
+  "5695": {
+   "map": 1,
+   "name": "AhnQirajTheFallenKingdom",
+   "left": 3891.6665,
+   "right": -158.3333,
+   "top": -8033.333,
+   "bottom": -10733.333
+  },
+  "6170": {
+   "map": 0,
+   "name": "Northshire",
+   "left": 187.5,
+   "right": -781.25,
+   "top": -8570.832,
+   "bottom": -9216.666
+  },
+  "6176": {
+   "map": 0,
+   "name": "ColdridgeValley",
+   "left": 979.167,
+   "right": 14.584,
+   "top": -5962.5,
+   "bottom": -6606.25
+  },
+  "6450": {
+   "map": 1,
+   "name": "ShadowglenStart",
+   "left": 1491.667,
+   "right": 41.666,
+   "top": 11033.333,
+   "bottom": 10066.666
+  },
+  "6451": {
+   "map": 1,
+   "name": "ValleyofTrialsStart",
+   "left": -3641.666,
+   "right": -4991.666,
+   "top": 0.0,
+   "bottom": -900.0
+  },
+  "6452": {
+   "map": 1,
+   "name": "CampNaracheStart",
+   "left": 233.334,
+   "right": -1533.334,
+   "top": -2577.084,
+   "bottom": -3754.166
+  },
+  "6453": {
+   "map": 1,
+   "name": "EchoIslesStart",
+   "left": -4491.666,
+   "right": -6297.916,
+   "top": -525.0,
+   "bottom": -1729.166
+  },
+  "6454": {
+   "map": 0,
+   "name": "DeathknellStart",
+   "left": 2147.917,
+   "right": 1058.333,
+   "top": 2270.833,
+   "bottom": 1543.75
+  },
+  "6457": {
+   "map": 0,
+   "name": "NewTinkertownStart",
+   "left": 1206.25,
+   "right": -643.75,
+   "top": -4727.084,
+   "bottom": -5960.416
+  }
+ }
+}

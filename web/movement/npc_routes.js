@@ -2,17 +2,22 @@
 // that steps from frame to frame, so an NPC that comes into view stands where it would be, and two looks at the
 // same second agree. World axes (x north, y west, z up); facings are radians about z, 0 = north.
 //
-//   const route = waypointRoute(path, speed)      a type-2 spawn's path (app/spawns/creatures/movement.py)
+//   const route = waypointRoute(path, speed, emoteAt)   a type-2 spawn's path (app/spawns/creatures/movement.py);
+//                                                 emoteAt(script) -> {animation, pause} | null: what a point's
+//                                                 script plays (paths/point_scripts.js)
 //   const route = new WanderRoute(wanderer, seed) a type-1 spawn: its schedule is drawn from a fixed seed
 //   const route = new StaticRoute(position, facing)       a formation leader without a path: it stands
 //   const route = new FormationRoute(leader, link, speed) a formation member (step 3.8c), from its leader's route
-//   route.at(seconds) -> {x, y, z, facing, moving}
+//   route.at(seconds) -> {x, y, z, facing, moving, emote}   emote: the animation a stopped NPC plays, or undefined
 //   route.turnAt(seconds) -> {facing, previous, since}    the facing at that second, the one before it and when
 //                                                          it changed (LegRoute, StaticRoute, FormationRoute)
 //
 // Waypoints as alpha-core walks them (WaypointMovement.py): from the spawn straight to the point nearest it,
 // then on through the points in order, round and round, at `speed` yards a second; at each point it waits the
 // point's wait, facing the point's orientation when it has one (not 0 or 100) and waits, else the way it came.
+// A point whose script is an emote (alpha-core's EMOTE command) plays it on arrival and pauses the walk
+// `pause` seconds (CreatureAI.player_interacted): the stop is the longer of the two; the emote is shown looping
+// for the pause (the client plays it once, then stands).
 // Wandering as alpha-core does it (WanderingMovement.py): it first rests 4-10 s, then draws how many moves to
 // make (0-8; 0-2 when the radius is at most 1 yard): none rests 4-10 s again; otherwise it walks to that many
 // random points in the circle around its spawn (uniform over the disc, at least 0.1 yards out), one after the
@@ -23,9 +28,14 @@
 export const WALK_SPEED = 2.5;   // alpha-core etc/config: Unit.Defaults.walk_speed (every creature)
 export const RUN_SPEED = 7.0;    // Unit.Defaults.run_speed (waypoint walkers with the always-run flag)
 
-export function waypointRoute(path, speed) {
+export function waypointRoute(path, speed, emoteAt = () => null) {
   const [sx, sy, sz] = path.position;
-  const points = path.points.map(([, x, y, z, orientation, wait]) => ({ x, y, z, orientation, wait: wait / 1000 }));
+  const points = path.points.map(([, x, y, z, orientation, wait, , script]) => {
+    const emote = script ? emoteAt(script) : null;
+    const seconds = wait / 1000;
+    return { x, y, z, orientation, wait: emote === null ? seconds : Math.max(seconds, emote.pause),
+      emote: emote === null ? null : emote.animation, emotePause: emote === null ? 0 : emote.pause };
+  });
   let first = 0;
   points.forEach((p, i) => {
     const best = points[first];
@@ -164,7 +174,8 @@ function legAt(leg, time) {
     return { x: leg.from.x + (leg.to.x - leg.from.x) * f, y: leg.from.y + (leg.to.y - leg.from.y) * f,
       z: leg.from.z + (leg.to.z - leg.from.z) * f, facing: leg.facing, moving: true };
   }
-  return { x: leg.to.x, y: leg.to.y, z: leg.to.z, facing: leg.waitFacing, moving: false };
+  const emote = leg.to.emote && time < leg.arrive + leg.to.emotePause ? leg.to.emote : undefined;
+  return { x: leg.to.x, y: leg.to.y, z: leg.to.z, facing: leg.waitFacing, moving: false, emote };
 }
 
 // The last leg starting at or before `time` (legs sorted by start).

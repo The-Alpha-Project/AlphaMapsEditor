@@ -25,12 +25,13 @@ A spawn of type 0 or 1 can still have a creature_movement path of its own: only 
 alpha-core's schema is never changed; every query is per tile and by primary key.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, fetch_all, quote_identifier
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
+from app.spawns.creatures.waypoint_scripts import summaries
 from app.spawns.tiles import tile_bounds
 
 IDLE, WANDER, WAYPOINTS = 0, 1, 2
@@ -52,7 +53,8 @@ WHERE s.map = %s
 ORDER BY s.spawn_id
 """
 _POINTS = """
-SELECT {key} AS owner, point, position_x, position_y, position_z, orientation, waittime
+SELECT {key} AS owner, point, position_x, position_y, position_z, orientation, waittime, wander_distance,
+       script_id
 FROM {db}.{table}
 WHERE {key} IN ({ids})
 ORDER BY {key}, point
@@ -88,6 +90,8 @@ class Waypoint:
     position: tuple[float, float, float]  # world axes
     orientation: float  # radians; 0 and 100 mean "do not turn"
     wait_ms: int
+    wander_distance: float = 0.0  # kept as stored (editing keeps every column: app/spawns/creatures/paths.py)
+    script_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,7 @@ class Path:
     points: tuple[Waypoint, ...]
     orientation: float = 0.0  # the spawn's facing
     always_run: bool = False  # walks its waypoints at run speed (creature_template.flags_extra)
+    entry: int = 0  # the spawn's entry (the key of an "entry" path: creature_movement_template)
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,8 @@ class MovementTile:
     paths: tuple[Path, ...]
     wanderers: tuple[Wanderer, ...]
     formations: tuple[FormationLink, ...]
+    # what the points' scripts do: {script id: {"emote", "commands"}} (waypoint_scripts.py)
+    scripts: dict[int, dict[str, object]] = field(default_factory=dict)
 
 
 class CreatureMovement:
@@ -162,8 +169,15 @@ class CreatureMovement:
         entries = sorted({int(s["entry"]) for s in walkers if s["entry"]})
         by_entry = self._points(database, "creature_movement_template", "entry", entries)
         by_special = self._points(database, "creature_movement_special", "id", entries)
+        paths = tuple(_paths(spawns, by_guid, by_entry, by_special, groups))
+        script_ids = [p.script_id for path in paths for p in path.points if p.script_id]
+        scripts = summaries(
+            lambda sql, params: fetch_all(self._pool, sql, params),
+            str(self._settings.get_value(WORLD_DATABASE_SETTING)),
+            script_ids,
+        )
         return MovementTile(
-            paths=tuple(_paths(spawns, by_guid, by_entry, by_special, groups)),
+            paths=paths,
             wanderers=tuple(
                 Wanderer(
                     int(s["spawn_id"]),
@@ -179,7 +193,82 @@ class CreatureMovement:
                 and int(s["spawn_id"]) not in groups.members
             ),
             formations=tuple(self._formations(database, spawns, groups)),
+            scripts=scripts,
         )
+
+    def for_spawn(self, spawn_id: int, entry: int) -> dict[str, object]:
+        """One spawn's path (by spawn id, else its entry's template or special path: {source, points, waits})
+        and its group (leader, members with distance and angle, whether it moves in formation), for its
+        panel."""
+        database = quote_identifier(str(self._settings.get_value(WORLD_DATABASE_SETTING)))
+        path: dict[str, object] | None = None
+        for source, table, key in (
+            ("guid", "creature_movement", spawn_id),
+            ("entry", "creature_movement_template", entry),
+            ("special", "creature_movement_special", entry),
+        ):
+            found = self._points(
+                database, table, "id" if table != "creature_movement_template" else "entry", [key]
+            )
+            if key and key in found:
+                points = found[key]
+                path = {
+                    "source": source,
+                    "points": len(points),
+                    "waits_ms": sum(p.wait_ms for p in points),
+                    "first": list(points[0].position),
+                }
+                break
+        rows = fetch_all(
+            self._pool,
+            f"SELECT g.leader_guid, g.member_guid, g.dist, g.angle, g.flags, s.spawn_id AS exists_id, "
+            f"t.name AS name FROM {database}.creature_groups AS g "
+            f"LEFT JOIN {database}.spawns_creatures AS s ON s.spawn_id = g.member_guid "
+            f"LEFT JOIN {database}.creature_template AS t ON t.entry = s.spawn_entry1 "
+            f"WHERE g.leader_guid = (SELECT COALESCE((SELECT leader_guid FROM {database}.creature_groups "
+            f"WHERE member_guid = %s LIMIT 1), (SELECT leader_guid FROM {database}.creature_groups "
+            "WHERE leader_guid = %s LIMIT 1)))",
+            (spawn_id, spawn_id),
+        )
+        return {"path": path, "group": self._group(database, rows)}
+
+    def _group(self, database: str, rows: list[Row]) -> dict[str, object] | None:
+        """The group of for_spawn's rows: its leader (and name), flags (all rows' together), whether it
+        walks in formation, and each member with distance, angle, its row's flags, name and whether its
+        spawn exists."""
+        if not rows:
+            return None
+        leader = int(rows[0]["leader_guid"])
+        flags = 0
+        members = []
+        for row in rows:
+            flags |= int(row["flags"])
+            if int(row["member_guid"]) != leader:
+                members.append(
+                    {
+                        "spawn": int(row["member_guid"]),
+                        "distance": float(row["dist"]),
+                        "angle": float(row["angle"]),
+                        "flags": int(row["flags"]),
+                        "name": row["name"],
+                        "exists": row["exists_id"] is not None,
+                    }
+                )
+        named = fetch_all(
+            self._pool,
+            f"SELECT t.name FROM {database}.spawns_creatures AS s "
+            f"JOIN {database}.creature_template AS t ON t.entry = s.spawn_entry1 WHERE s.spawn_id = %s",
+            (leader,),
+        )
+        return {
+            "leader": leader,
+            "leader_name": named[0]["name"] if named else None,
+            "leader_exists": bool(named),
+            "members": members,
+            "flags": flags,
+            "moving": bool(flags & FORMATION_MOVE),
+            "self_row": any(int(row["member_guid"]) == leader for row in rows),
+        }
 
     def _points(self, database: str, table: str, key: str, ids: list[int]) -> dict[int, tuple[Waypoint, ...]]:
         if not ids:
@@ -197,6 +286,8 @@ class CreatureMovement:
                     position=(float(row["position_x"]), float(row["position_y"]), float(row["position_z"])),
                     orientation=float(row["orientation"]),
                     wait_ms=int(row["waittime"]),
+                    wander_distance=float(row["wander_distance"]),
+                    script_id=int(row["script_id"]),
                 )
             )
         return {owner: tuple(points) for owner, points in found.items()}
@@ -295,6 +386,7 @@ def _paths(
                 points,
                 float(spawn["orientation"]),
                 always_run,
+                entry,
             )
         )
     return paths

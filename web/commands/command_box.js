@@ -1,12 +1,15 @@
-// The command box in the lower left corner: Enter opens it, Enter sends the
-// line to the Commands owner (and closes the box, as a game chat does), Esc
+// The command box in the lower left corner, on the 3D view and over the full-screen map alike: Enter opens it,
+// Enter sends the line to the Commands owner (a line without a dot is a search: search/search_commands.js) (and closes the box, as a game chat does), Esc
 // closes it. While open, the input has the focus, so every other key handler
 // ignores the keys (they all skip events typed into an input). Up and down
 // walk the history of sent lines. Output lines show above the box for
-// ui.command_output_seconds, open or not. On every page load a short welcome
+// ui.command_output_seconds, open or not; their text can be selected and copied (Ctrl+C), and none leaves while
+// the pointer is over them or a selection is inside them. On every page load a short welcome
 // says how to open the box and that .help lists the commands.
 //
 //   new CommandBox(document.body, commands, settings)
+
+import { keymap } from '../input/keymap.js';
 
 const HISTORY = 100;
 const WELCOME = [
@@ -26,12 +29,12 @@ export class CommandBox {
     this.input.spellcheck = false;
     this.input.autocomplete = 'off';
     this.input.setAttribute('aria-label', 'Command (Enter sends, Esc closes)');
-    this.input.placeholder = '.help';
+    this.input.placeholder = '.help — or type to search (? for the syntax)';
     this.box = element('div', 'command-box');
     this.box.append(this.output, this.input);
     this.input.hidden = true;
     parent.append(this.box);
-    window.addEventListener('keydown', (event) => this.onWindowKey(event));
+    keymap.on('command.open', (event) => this.onWindowKey(event));   // Enter (input/keymap.js)
     this.input.addEventListener('keydown', (event) => this.onInputKey(event));
     this.input.addEventListener('blur', () => this.close());
     this.show(WELCOME.map((text) => ({ text, kind: 'welcome' })));
@@ -41,26 +44,30 @@ export class CommandBox {
     return !this.input.hidden;
   }
 
+  // The keymap's command.open (not while typing: input/keymap.js) -> whether it opened the box.
   onWindowKey(event) {
-    if (this.isOpen || event.key !== 'Enter' || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (this.isOpen) return false;
     const tag = event.target && event.target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
-    event.preventDefault();
+    // A focused button takes Enter itself, except the map's and the search list's (they only show things).
+    if (tag === 'BUTTON' && !event.target.closest('.minimap, .search-results, .minimap-quests')) return false;
     this.open();
+    return true;
   }
 
+  // Keys inside the box: Enter sends (the box's own: an input's Enter), the keymap's escape closes, its
+  // command.history_back / _on walk the history.
   onInputKey(event) {
     if (event.key === 'Enter') {
       event.preventDefault();
       const line = this.input.value;
       this.close();
       if (line.trim() !== '') this.send(line);
-    } else if (event.key === 'Escape') {
+    } else if (keymap.matches('escape', event)) {
       event.preventDefault();
       this.close();
-    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    } else if (keymap.matches('command.history_back', event) || keymap.matches('command.history_on', event)) {
       event.preventDefault();
-      this.walk(event.key === 'ArrowUp' ? -1 : 1);
+      this.walk(keymap.matches('command.history_back', event) ? -1 : 1);
     }
   }
 
@@ -93,12 +100,23 @@ export class CommandBox {
   show(lines) {
     const seconds = this.settings.value('ui.command_output_seconds');
     for (const line of lines) {
-      const row = element('div', `command-line command-${line.kind}`);
+      const row = element(line.kind === 'caret' ? 'pre' : 'div', `command-line command-${line.kind}`);
       row.textContent = line.text;
+      if (line.action) row.addEventListener('click', () => line.action());
       this.output.append(row);
-      setTimeout(() => row.remove(), seconds * 1000);
+      this.expire(row, seconds * 1000);
     }
     while (this.output.childElementCount > 40) this.output.firstElementChild.remove();
+  }
+
+  // A line leaves after `ms`, but not while it is being read or copied: then it is looked at again a second later.
+  expire(row, ms) {
+    setTimeout(() => {
+      const selection = window.getSelection();
+      const selecting = selection !== null && !selection.isCollapsed && this.output.contains(selection.anchorNode);
+      if (this.output.matches(':hover') || selecting) this.expire(row, 1000);
+      else row.remove();
+    }, ms);
   }
 }
 

@@ -58,7 +58,9 @@ def test_movement_document() -> None:
         formations=(FormationLink(3, 4, (0.0, 0.0, 0.0), (1.0, 1.0, 1.0), 2.0, 1.5),),
     )
     document = movement_document(0, 49, 31, tile)
-    assert document["paths"][0]["points"] == [[1, 4.0, 5.0, 6.0, 100.0, 30000]]
+    # [point, x, y, z, orientation, waittime, wander_distance, script_id] (app/spawns/creatures/paths.py)
+    assert document["paths"][0]["points"] == [[1, 4.0, 5.0, 6.0, 100.0, 30000, 0.0, 0]]
+    assert document["paths"][0]["entry"] == 0
     assert document["wanderers"] == [
         {"spawn": 2, "position": [7.0, 8.0, 9.0], "radius": 5.0, "ignored": True, "orientation": 0.0}
     ]

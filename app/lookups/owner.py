@@ -7,6 +7,7 @@
     owner.gameobject_display(display_id) -> GameObjectDisplay | None
     owner.item_model(display_id) -> ItemModel | None      (a weapon or shield, the first model)
     owner.emote(emote_id) -> Emote | None                 (Emotes.dbc: its animation and flags)
+    owner.emotes() -> [Emote]                             (every Emotes.dbc row)
 
 Callers never learn where an answer comes from. Today every answer comes from
 the extractor's lookup files (cache/lookups/v<n>/, extractor/steps/lookups.py),
@@ -74,6 +75,7 @@ class GameObjectDisplay:
     model: str | None
     wmo: bool  # the model is a WMO (ships, a moonwell), not an MDX
     effect_only: bool = False  # the model has no geometry (particle emitters, ribbons)
+    source: str | None = None  # the client's model path (GameObjectDisplayInfo), e.g. World\\...\\Chest02.mdx
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,20 @@ class LookupOwner:
             return None
         return _creature_display(display_id, row, tables)
 
+    def creature_display_names(self) -> dict[int, str]:
+        """Every creature display named by its model and skin ("dragonwhelp: dragonwhelpskinblack"), or by
+        "no model" (the reference owner's creature_display kind)."""
+        tables = self._current()
+        if tables is None:
+            return {}
+        names = {}
+        for key, row in tables.creatures.items():
+            model = row.get("model")
+            name = Path(model).stem if model else "no model"
+            skins = [Path(texture).stem for texture in (row.get("textures") or []) if texture]
+            names[int(key)] = f"{name}: {skins[0]}" if skins and skins[0] != name else name
+        return names
+
     def gameobject_display(self, display_id: int) -> GameObjectDisplay | None:
         tables = self._current()
         row = tables.gameobjects.get(str(display_id)) if tables else None
@@ -117,7 +133,11 @@ class LookupOwner:
         model = f"{tables.models_dir}/{row['model']}" if row.get("model") else None
         wmo = str(row.get("source", "")).lower().endswith(".wmo")
         return GameObjectDisplay(
-            display_id=display_id, model=model, wmo=wmo, effect_only=bool(row.get("effect_only"))
+            display_id=display_id,
+            model=model,
+            wmo=wmo,
+            effect_only=bool(row.get("effect_only")),
+            source=str(row["source"]) if row.get("source") else None,
         )
 
     def item_model(self, display_id: int) -> ItemModel | None:
@@ -139,6 +159,16 @@ class LookupOwner:
         return Emote(
             emote_id=emote_id, animation=row.get("animation") or None, flags=int(row.get("flags") or 0)
         )
+
+    def emotes(self) -> list[Emote]:
+        """Every Emotes.dbc row, by id."""
+        tables = self._current()
+        if tables is None:
+            return []
+        return [
+            Emote(emote_id=int(key), animation=row.get("animation") or None, flags=int(row.get("flags") or 0))
+            for key, row in sorted(tables.emotes.items(), key=lambda item: int(item[0]))
+        ]
 
     def _current(self) -> _Tables | None:
         """The lookup tables of the current cache, re-read when the manifest changed."""

@@ -23,6 +23,11 @@ covered tile is stored as RGB, any other as RGBA. A tile with no
 children is not written, so the client should use the tile list in
 maps.json (or treat 404 as empty).
 
+Editor rule (v3): some client tiles (DXT; 49 of Azeroth's 701, 7 of Kalimdor's 951, 24 of Shadowfang's 25)
+carry a grey first row (about 127, 127, 127, flat or a little noisy) above ordinary terrain, a stripe across
+the map where they meet the tile above; such a row is replaced by the one below it (mend_grey_top_row). Only
+the odd row out: a grey row like the rows below it (stone, snow) is left alone.
+
 Minimap directories (md5translate.txt) are matched to maps by name, with
 the aliases below where the names differ. A directory that matches no map
 with terrain is a warning.
@@ -39,6 +44,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
 from PIL import Image
 
 from extractor.maps import find_maps
@@ -53,7 +60,7 @@ from libs.mpq.game_data import GameData
 from libs.wdt.geometry import TILE_SIZE, X_MAX
 
 STEP = "minimap"
-VERSION = 1
+VERSION = 3  # 2: grey top rows mended; 3: also noisy grey ones
 TRANSLATE = "textures\\Minimap\\md5translate.txt"
 TILE_PIXELS = 256
 NATIVE_ZOOM = 6  # 2^6 = 64 tiles per side
@@ -218,10 +225,32 @@ def _json(document: object) -> bytes:
 # --- worker processes --------------------------------------------------------
 
 
+GREY_EDGE = 127
+GREY_TOLERANCE = 16  # per channel
+GREY_SHARE = 0.75  # of the row's pixels within the tolerance
+EDGE_DIFFERENCE = 20.0  # mean per channel between the row and the one below it
+ODD_ROW = 3.0  # and that many times the difference between the next two rows
+
+
+def mend_grey_top_row(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """The tile with a grey first row unlike the rows below, that row replaced (see the module notes)."""
+    row = rgb[0].astype(np.int16)
+    below = rgb[1].astype(np.int16)
+    grey = float((np.abs(row - GREY_EDGE) <= GREY_TOLERANCE).all(axis=1).mean())
+    edge = float(np.abs(row - below).mean())
+    inner = float(np.abs(below - rgb[2].astype(np.int16)).mean())
+    if grey < GREY_SHARE or edge <= EDGE_DIFFERENCE or edge <= ODD_ROW * inner:
+        return rgb
+    mended = rgb.copy()
+    mended[0] = rgb[1]
+    return mended
+
+
 def _bake_native(task: NativeTask) -> int:
     image = decode(worker_game().read(task.blp))
     assert (image.width, image.height) == (TILE_PIXELS, TILE_PIXELS), task.blp
-    return _write_png(Image.fromarray(image.rgba[:, :, :3]), task.output, task.png_level)
+    rgb = mend_grey_top_row(np.ascontiguousarray(image.rgba[:, :, :3]))
+    return _write_png(Image.fromarray(rgb), task.output, task.png_level)
 
 
 def _bake_parent(task: ParentTask) -> int:

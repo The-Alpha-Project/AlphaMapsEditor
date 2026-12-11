@@ -9,7 +9,7 @@
 // off and nothing is converted on output.
 
 import { streamingBudget } from '../streaming/streaming_budget.js';
-import { StartPreload } from './start_preload.js';
+import { StartPreload, cappedSettings } from './start_preload.js';
 import { ColorManagement, LinearSRGBColorSpace, Scene, Vector2, WebGLRenderer } from 'three';
 import { FlyCamera } from '../camera/fly_camera.js';
 import { DayLight } from '../lights/day_light.js';
@@ -18,6 +18,7 @@ import { LineOfSight } from './line_of_sight.js';
 import { LiquidMaterials } from '../liquid/liquid_material.js';
 import { ModelTextures } from '../models/model_textures.js';
 import { MinimapView } from '../minimap/minimap_view.js';
+import { MinimapLayers } from '../minimap/minimap_layers.js';
 import { GpuMemory } from '../stats/gpu_memory.js';
 import { GpuTimer } from '../stats/gpu_timer.js';
 import { StatsBox } from '../stats/stats_box.js';
@@ -48,6 +49,7 @@ import { MapCatalog } from './map_catalog.js';
 import { dataIssues } from '../issues/data_issues.js';
 import { isFirefox } from './browser.js';
 import { SceneUniforms } from './scene_uniforms.js';
+import { GroundTeleport } from '../camera/ground_teleport.js';
 
 ColorManagement.enabled = false;
 
@@ -72,7 +74,9 @@ export class WorldView {
   }
 
   constructor(elements, settings, loader, catalog, map, start) {
-    this.settings = settings;
+    // The settings as every part of the view reads them: while the start-up preload runs its radius caps the
+    // streaming radii (renderer/start_preload.js cappedSettings).
+    this.settings = cappedSettings(settings, () => this.preload);
     this.loader = loader;
     this.map = map;
     this.canvas = elements.canvas;
@@ -81,6 +85,22 @@ export class WorldView {
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.scene = new Scene();
+    this.mapListeners = [];
+    this.playListeners = [];   // (playing) => void: play started or stopped (main.js locks editing while playing)
+    this.groundTeleport = new GroundTeleport({ view: this, settings });
+    // What the minimap draws over its tiles, for every map (minimap/minimap_layers.js); layers register there.
+    this.minimapLayers = new MinimapLayers({ world: this });
+    this.spawnDraft = null;   // (id, spawn) -> the game object spawn as the draft has it (edits/draft_view.js)
+    this.creatureDraft = null;   // (id, spawn) -> the NPC spawn as the draft has it (edits/draft_view.js)
+    // NPC paths and movement as the draft has them (paths/path_draft.js, edits/npc_draft.js; set by main.js),
+    // for the path view, the minimap and the walkers of every map
+    this.pathsOf = (document) => document.paths;
+    this.pathsVersion = () => 0;
+    // what a path point's script plays (paths/point_scripts.js; set by main.js): {animation, pause} | null, and
+    // the label beside the point ("Wave") or null
+    this.pointEmote = () => null;
+    this.pointLabel = () => null;
+    this.spawnEditsOf = () => ({});
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
     // frame with Stormwind and its doodads in the scene. Everything placed computes its world
@@ -126,6 +146,7 @@ export class WorldView {
     this.catalog = catalog;
     this.elements = elements;
     dataIssues.loadFound(loader, catalog).catch((error) => console.warn('data issues:', error));
+    dataIssues.ready = dataIssues.ready.catch(() => {});   // the WMOs wait for it (wmo/wmo_model.js), never fail on it
     this.terrainShared = createTerrainShared({ loader, catalog, memory: this.memory, renderer: this.renderer });
     this.modelTextures = new ModelTextures({
       loader, queue: new LoadQueue('model textures', 1), memory: this.memory, residency: this.residency,
@@ -173,14 +194,19 @@ export class WorldView {
     this.lineOfSight = new LineOfSight({ terrain: this.streamer, wmos: this.wmos, doodads: this.doodads,
       tiles: map.fineTiles });
     this.spawnStore = new SpawnStore({ loader, map });
-    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore });
+    this.spawns = new SpawnStreamer({ ...models, spawns: this.spawnStore,
+      draft: (id, spawn) => (this.spawnDraft === null ? spawn : this.spawnDraft(id, spawn)),
+      creatureDraft: (id, spawn) => (this.creatureDraft === null ? spawn : this.creatureDraft(id, spawn)) });
     // NPC movement (movement/movement_store.js): the paths view (paths/path_view.js, on or off as it was on the
     // previous map) and the walkers (movement/npc_walkers.js).
     this.movementStore = new MovementStore({ loader, map });
     const pathsShown = this.paths !== undefined && this.paths.shown;
     this.paths = new PathView({ scene: this.scene, settings: this.settings, store: this.movementStore,
-      spawns: this.spawns, terrain: this.streamer });
+      spawns: this.spawns, terrain: this.streamer, pathsOf: (document) => this.pathsOf(document),
+      version: () => this.pathsVersion(), flyCamera: this.camera, scriptLabel: (script) => this.pointLabel(script) });
     this.walkers = new NpcWalkers({ settings: this.settings, store: this.movementStore, spawns: this.spawns,
+      pathsOf: (document) => this.pathsOf(document), draftOf: (id) => this.spawnEditsOf(id),
+      emoteAt: (script) => this.pointEmote(script),
       floorAt: (position, reach) => this.portalView.floorAt(position, this.wmos.instances.values(), this.streamer,
         reach),
       liquidOver: (position, reach) => this.cameraLiquid.surfaceOver(position, this.streamer, this.wmos, reach),
@@ -191,6 +217,7 @@ export class WorldView {
     const hidden = this.minimap === undefined ? false : this.minimap.userHidden;
     this.minimap = new MinimapView(this.elements.minimap, this.settings, loader, {
       baseUrl: catalog.base('minimap'), index: catalog.minimap, mapKey: map.key, tiles: map.minimapTiles, hidden,
+      layers: this.minimapLayers, continent: map.ids.includes(0) || map.ids.includes(1),
     });
   }
 
@@ -216,6 +243,7 @@ export class WorldView {
       try {
         this.disposeMap();
         this.buildMap(next);
+        for (const listener of this.mapListeners) listener(next);
         await this.streamer.start();
         this.applySettings();
       } finally {
@@ -229,6 +257,25 @@ export class WorldView {
     this.camera.place();
     this.map.id = mapId;
     return map;
+  }
+
+  // listener(map) after a switch to another map, once its parts are built (the GO inspector drops its selection).
+  onMapChange(listener) {
+    this.mapListeners.push(listener);
+  }
+
+  onPlayChange(listener) {
+    this.playListeners.push(listener);
+  }
+
+  // Play stopped: everything back to the data. The clock to 0, walkers on their spawn points (as the draft has
+  // them), every model's skeleton at its frozen pose, texture animations and liquids at their first frame.
+  resetMotion() {
+    this.playClock.seconds = 0;
+    this.liquidMaterials.animate(null);
+    this.walkers.reset();
+    this.spawns.models.resetPoses();
+    this.doodads.models.resetPoses();
   }
 
   // Every setting is live: called with the changed keys whenever the settings change.
@@ -309,12 +356,19 @@ export class WorldView {
     renderer.autoClear = true;
   }
 
-  // The play key: liquids show their frame of the clock once anything has played (and keep it when play stops),
-  // models within render.play_radius move only while playing.
+  // The play key: liquids show their frame of the clock while playing, models within render.play_radius move only
+  // while playing. Editing requires play to be off: starting play builds the walkers from the draft (unsaved
+  // moves, movement types and wander distances are what plays); stopping it puts everything back (resetMotion).
   animate(frameSeconds) {
     const clock = this.playClock;
     clock.update(frameSeconds);
-    if (clock.seconds > 0) this.liquidMaterials.animate(clock.seconds);
+    if (clock.changed) {
+      if (clock.playing) this.walkers.rebuild();
+      else this.resetMotion();
+      for (const listener of this.playListeners) listener(clock.playing);
+    }
+    const only = clock.only;   // playing one NPC only (path tools): nothing else moves, liquids and clouds included
+    if (clock.seconds > 0 && only === null) this.liquidMaterials.animate(clock.seconds);
     // Walking NPCs (movement/npc_walkers.js) stand where the clock's seconds put them, playing or not, so an
     // instance that streams in while stopped is placed too; their worn items follow.
     this.walkers.update(clock, this.camera.world);
@@ -323,6 +377,13 @@ export class WorldView {
     if (!clock.playing) return;
     const radius = this.settings.value('render.play_radius');
     const budget = { left: SKELETON_BUDGET_MS };   // posing skeletons, shared by spawns and doodads, nearest kind first
+    if (only !== null) {
+      const instance = this.spawns.models.instances.get(only);
+      if (instance !== undefined) this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget,
+        new Set([instance.variant.key]));
+      this.spawns.followWorn();
+      return;
+    }
     this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget);
     this.doodads.models.animate(clock.seconds, frameSeconds, radius, budget);
     this.spawns.followWorn();   // again: the skeletons posed this frame
@@ -384,7 +445,8 @@ export class WorldView {
     const uploadMb = this.settings.value(isFirefox() ? 'streaming.texture_upload_mb_firefox' : 'streaming.texture_upload_mb');
     this.pool.uploadSome(uploadMb * 1024 * 1024);
     this.pool.flush();
-    this.sky.update({ camera: this.camera.camera, light: this.light, clock: this.playClock,
+    this.sky.update({ camera: this.camera.camera, light: this.light,
+      clock: this.playClock.only === null ? this.playClock : { playing: false, seconds: 0 },
       frameSeconds: Math.min(interval / 1000, MAX_FRAME_SECONDS), underWater: this.liquid !== CAMERA_LIQUID.none,
       lineOfSight: this.lineOfSight });
     const rendering = performance.now();

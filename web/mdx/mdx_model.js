@@ -179,6 +179,29 @@ export class MdxModel {
     return true;
   }
 
+  // Play stopped (animation/play_clock.js): every row back to the frozen pose, as before anything played. The
+  // motion rows to the identity (the still pose), the state rows posed frozen again (posePending, next frame),
+  // texture animations at their start; particles keep their simulation.
+  resetPose() {
+    if (this.textureAnimated.length > 0) {   // as built (the still clock)
+      const clock = stillClock(this.meta, this.rule);
+      for (const { material, animation } of this.textureAnimated) {
+        const m = textureMatrix(animation, clock);
+        material.uniforms.uUvRow0.value.set(m[0], m[1], m[2]);
+        material.uniforms.uUvRow1.value.set(m[3], m[4], m[5]);
+      }
+    }
+    if (this.bones === null) return;
+    const texture = this.bones.value;
+    const fresh = bonesTexture(this.meta.groupCount, texture.image.height, this.geosetStills);
+    texture.image.data.set(fresh.image.data);
+    fresh.dispose();
+    this.freshBones = true;   // the whole texture goes up (finishPose)
+    this.playAttachments = [];
+    for (const { base } of this.states) for (let row = base; row < base + this.clocks; row += 1) this.frozenRows.add(row);
+    this.finishPose();
+  }
+
   // The base row of a stand or emote state ({name, mode}, mdx_tracks.js stateClock) for this model, made on
   // first use; null when the model has no such animation (the instance stands) or cannot be posed.
   stateRow(state) {
