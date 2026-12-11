@@ -25,6 +25,7 @@ from app.search.routes import build_search_blueprint
 from app.settings.routes import build_settings_blueprint
 from app.spawns.routes import build_spawns_blueprint
 from app.status.routes import build_status_blueprint
+from app.wowhead.routes import build_wowhead_blueprint
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,7 @@ def register_routes(flask_app: Flask, services: Services) -> None:
     flask_app.register_blueprint(build_edits_blueprint(services.edits))
     flask_app.register_blueprint(build_references_blueprint(services.spawns.references))
     flask_app.register_blueprint(build_quests_blueprint(services.spawns.quests))
+    flask_app.register_blueprint(build_wowhead_blueprint(services.wowhead))
     flask_app.register_error_handler(pymysql.MySQLError, database_unavailable)
 
 

@@ -113,6 +113,7 @@ export class SpawnInspector {
     this.paths = null;
     this.actionsFor = null;
     this.quests = null;   // the quest documents (quests/quest_store.js), from setTools
+    this.reference = null;   // the Wowhead reference (wowhead/wowhead_reference.js), from setReference
     this.ready = null;         // {key, field}: the field the spawn's panel opens with, ready to type (prepare)
     // Ctrl+D and Delete on the focused panel's game object: the keymap's bindings (input/keymap.js)
     keymap.on('spawn.copy', () => this.onKey('copy'));
@@ -241,6 +242,13 @@ export class SpawnInspector {
     if (quests !== null) quests.onChange(() => this.showAll());
   }
 
+  // The NPC panel's Wowhead reference (wowhead/wowhead_reference.js), set once it exists.
+  setReference(reference) {
+    this.reference = reference;
+    reference.onChange(() => this.showAll());
+    this.showAll();
+  }
+
   // A new game object spawn (negative id) has no row yet: its template's detail, the draft holds its columns.
   goDetailUrl(id) {
     if (id >= 0) return `/api/gameobjects/${id}`;
@@ -309,7 +317,7 @@ export class SpawnInspector {
     if (item.kind === 'c') {
       const path = this.paths === null ? null : this.paths.pathOf(item.id);
       panel.show(npcSections(item.detail, { issues, edit, actions, zone, path, ready, pathActions,
-        quests: this.questTools(item) }), { locked });
+        quests: this.questTools(item), extra: this.reference ? this.reference.sections(item) : [] }), { locked });
     } else {
       panel.show(goSections(item.detail, { issues, edit, actions, zone, ready, quests: this.questTools(item) }),
         { locked });

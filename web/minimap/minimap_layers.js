@@ -13,7 +13,7 @@
 //   layers.tick(view), layers.modeChanged(view)      every frame / small <-> full, by the view
 //
 // A layer: { id, group, label, initial, draw(frame), live?, version?(), menu? }
-//   group     the menu heading: 'Spawns', 'Work', 'Movement', 'Orientation' or 'Map behaviour'
+//   group     the menu heading: 'Spawns', 'Work', 'Movement', 'Reference', 'Orientation' or 'Map behaviour'
 //   initial   on or off before the viewer chose; choices: { kind: 'choice', options: [[value, label]] }
 //   under     the id of the layer this one refines: indented under it in the menu
 //   menu      false: not in the menu, always drawn (the editing overlay, minimap/map_editing.js)
@@ -41,7 +41,7 @@ import { QuestList } from './quest_list.js';
 import { keymap } from '../input/keymap.js';
 
 const CHOICES_KEY = 'alphamapsedit.minimap.layers';
-const GROUPS = ['Spawns', 'Work', 'Movement', 'Orientation', 'Map behaviour'];
+const GROUPS = ['Spawns', 'Work', 'Movement', 'Reference', 'Orientation', 'Map behaviour'];
 const HOVER_PX = 7;
 const HOVER_LISTED = 6;
 const CLICK_PX = 4;

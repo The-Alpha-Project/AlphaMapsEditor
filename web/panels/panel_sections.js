@@ -38,6 +38,8 @@
 //               whole numbers, 0.1 otherwise), x10 with Shift, /10 with Ctrl.
 //               choice: {options: [{value, label}], value, commit(value)} the options as buttons side by side,
 //               the current one pressed; a click commits at once (no editor to open)
+//               toggle: {checked, label, change(checked)} a checkbox that acts at once (a view choice, not an edit:
+//               never locked while playing)
 //               pending: shown as an unsaved draft value; was: the saved value, in its tooltip
 //               readOnly: a tooltip saying why it cannot be edited here (shown with a dotted mark: not a link)
 //   Every panel's text can be selected and copied (Ctrl+C): a drag over an editable value selects its text
@@ -192,9 +194,23 @@ function choiceElement(value, locked) {
   return group;
 }
 
+// A checkbox with its label; a click acts at once.
+function toggleElement(value) {
+  const label = document.createElement('label');
+  label.className = 'inspector-toggle';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = value.toggle.checked;
+  box.addEventListener('change', () => value.toggle.change(box.checked));
+  label.append(box, document.createTextNode(` ${value.toggle.label}`));
+  if (value.title) label.title = value.title;
+  return label;
+}
+
 function renderValue(value, locked = null) {
   if (typeof value === 'string') return document.createTextNode(value);
   if (value.choice !== undefined) return choiceElement(value, locked);
+  if (value.toggle !== undefined) return toggleElement(value);
   if (locked !== null && value.edit !== undefined) {   // editable, but not now
     const { edit: _, ...shown } = value;
     const element = renderValue({ ...shown, readOnly: locked });

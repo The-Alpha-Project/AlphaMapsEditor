@@ -4,6 +4,8 @@
 //   const dialogs = new Dialogs(panels)                         panels: the PanelManager (its Esc comes first)
 //   const answer = await dialogs.ask({ title, message, items?, buttons: [{label, value, kind?}] })
 //       kind 'danger' or 'primary' marks a button; the first button not 'cancel' has the keyboard (Enter)
+//   const { value, text } = await dialogs.ask({ ..., field: { placeholder, rows } })   with a text box (a paste):
+//       it has the keyboard; the answer carries its text
 
 export class Dialogs {
   constructor(panels) {
@@ -15,7 +17,7 @@ export class Dialogs {
     });
   }
 
-  ask({ title, message, items = [], buttons }) {
+  ask({ title, message, items = [], buttons, field = null }) {
     if (this.open !== null) this.open.done('cancel');
     return new Promise((resolve) => {
       const root = document.createElement('div');
@@ -38,13 +40,22 @@ export class Dialogs {
         }
         box.append(list);
       }
+      let fieldBox = null;
+      if (field !== null) {
+        fieldBox = document.createElement('textarea');
+        fieldBox.className = 'wowhead-paste dialog-field';
+        fieldBox.rows = field.rows ?? 8;
+        fieldBox.placeholder = field.placeholder ?? '';
+        fieldBox.spellcheck = false;
+        box.append(fieldBox);
+      }
       const bar = document.createElement('div');
       bar.className = 'dialog-buttons';
       const done = (value) => {
         if (this.open === null || this.open.root !== root) return;
         this.open = null;
         root.remove();
-        resolve(value);
+        resolve(fieldBox === null ? value : { value, text: fieldBox.value });
       };
       for (const { label, value, kind } of buttons) {
         const button = document.createElement('button');
@@ -69,7 +80,8 @@ export class Dialogs {
       document.body.append(root);
       this.open = { root, done };
       const first = [...bar.querySelectorAll('button')].find((b) => b.dataset.value !== 'cancel');
-      if (first) first.focus();
+      if (fieldBox !== null) fieldBox.focus();
+      else if (first) first.focus();
     });
   }
 }

@@ -193,7 +193,7 @@ const PLACEHOLDERS = { creature: 'NPC name or entry', creature_display: 'Model n
   pickpocketing_loot: 'An item it drops', skinning_loot: 'An item it drops' };
 
 export function npcSections(detail, { issues, edit = null, actions = null, zone = null, path = null, ready = null,
-  pathActions = [], quests = null }) {
+  pathActions = [], quests = null, extra = [] }) {
   const { fields, values, labels } = detail;
   const template = values.template;
   const id = detail.id;
@@ -304,7 +304,7 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   rows: moreRows, note: values.addon === null && addonValues !== null
     ? 'No creature_addon row yet: alpha-core\'s defaults. The first edit of a "this spawn only" value makes it.' : null };
 
-  const sections = [head, place, { title: 'Behaviour', rows: behaviour }, ...questPart, looks, more];
+  const sections = [head, place, { title: 'Behaviour', rows: behaviour }, ...questPart, looks, more, ...extra];
   if (values.equipment !== null) {
     const users = detail.equipment_users;
     sections.push({ title: `Equipment set ${detail.equipment_entry}`, tone: 'template',

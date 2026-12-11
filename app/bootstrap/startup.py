@@ -48,6 +48,7 @@ from app.spawns.gameobjects.templates import GameObjectTemplates
 from app.spawns.services import SpawnServices
 from app.status.board import StatusBoard
 from app.status.monitor import StatusMonitor
+from app.wowhead.owner import WowheadReferences
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ class Services:
     areas: AreaOwner
     search: SearchOwner
     edits: EditService
+    wowhead: WowheadReferences
 
 
 def bootstrap(config: AppConfig) -> Services:
@@ -157,4 +159,5 @@ def bootstrap(config: AppConfig) -> Services:
         areas=areas,
         search=search,
         edits=edits,
+        wowhead=WowheadReferences(settings_pool, alpha_pool, settings),
     )

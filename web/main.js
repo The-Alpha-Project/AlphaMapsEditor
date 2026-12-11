@@ -35,6 +35,7 @@ import { NodePanel } from './paths/node_panel.js';
 import { PathChecks } from './paths/path_checks.js';
 import { PathFollow } from './paths/path_follow.js';
 import { WanderHandle } from './paths/wander_handle.js';
+import { WowheadReference } from './wowhead/wowhead_reference.js';
 import { PointScripts } from './paths/point_scripts.js';
 import { QuestStore } from './quests/quest_store.js';
 
@@ -129,7 +130,8 @@ async function startWorld(settings, { changes, toolbar }) {
     new ConflictPanel({ changes, panels });
     // Adding, copying and deleting game objects (step 4.5a) and NPCs (edit UI step 3).
     const placement = new Placement({ view, changes, templates, panels, draft });
-    inspector.setTools({ placement, dialogs: new Dialogs(panels) });
+    const dialogs = new Dialogs(panels);
+    inspector.setTools({ placement, dialogs });
     const adder = new AddPanel({ panels, placement, view });
     toolbar.addButton({ id: 'add', label: 'Add', title: 'Add an NPC or a game object: search its type, then place it',
       run: () => adder.open(), enabled: () => changes.locked === null });
@@ -288,6 +290,11 @@ async function startWorld(settings, { changes, toolbar }) {
       actionsFor: (target) => actions.menuFor(target, null).items });
     const gestures = new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu,
       actions, changes, panels, report });
+    // the Wowhead Classic reference: the overlay, the NPC panel's section, the gap list (wowhead/wowhead_reference.js)
+    const wowhead = new WowheadReference({ view, layers: view.minimapLayers, changes, inspector, editor: pathEditor,
+      checks: pathChecks, dialogs, selection, focus: window.alphaMapsFocus, report });
+    inspector.setReference(wowhead);
+    window.alphaMapsWowhead = wowhead;
     // the selected wandering NPC's radius, dragged by its handle (paths/wander_handle.js)
     gestures.wander = new WanderHandle({ view, changes, inspector, placement });
     window.alphaMapsWander = gestures.wander;

@@ -477,3 +477,10 @@ button.inline-result.highlighted, .inspector-copy button.inline-result.highlight
   background: rgba(170, 140, 255, .05);
 }
 .inspector-section.section-quest h3 { color: #b9a2ff; }
+
+/* A checkbox cell (panels/panel_sections.js toggle), and the Wowhead reference section (wowhead/). */
+.inspector-toggle { display: inline-flex; align-items: center; gap: .3rem; cursor: pointer; }
+.inspector-toggle input { margin: 0; }
+.section-reference { border-left: 2px dashed #8a8f99; padding-left: .5rem; }
+.wowhead-paste { width: 100%; min-height: 9rem; font: .75rem monospace; background: #11151c; color: #dde;
+  border: 1px solid #39414f; border-radius: 4px; padding: .4rem; box-sizing: border-box; }

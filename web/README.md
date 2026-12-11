@@ -34,6 +34,7 @@ Read top-down from `main.js`. Every responsibility has one owner:
 | `movement/` | NPC movement while playing: the movement data per tile, routes (waypoints, wandering, formations) and the walkers. |
 | `paths/path_view.js` | NPC paths, wander circles and formation links (O); the edited NPC's path alone without O. |
 | `paths/path_checks.js`, `paths/path_follow.js`, `paths/wander_handle.js` | The path tools: the edited NPC's path checked (floors, water, slopes, walls; red marks, Problems, data issues), its own path moving with it (edit.npc_moves_path), the wander radius handle. Grounding and reversing are the path editor's. |
+| `wowhead/wowhead_reference.js` | The Wowhead Classic reference: the overlay (3D and the map layer), the NPC panel's Reference (Wowhead) section with its checkbox, Use this position / path, the paste dialog and the gap list. |
 | `quests/quest_store.js`, `quests/quest_sections.js` | Quests as cards in the NPC and GO panels (Starts / Ends, Add a quest…, ×), and a quest's own settings in a violet frame (visibility and rewards), read from `GET /api/quests/<entry>`. |
 | `paths/path_editor.js`, `paths/node_panel.js`, `paths/point_scripts.js` | Drawing and editing path points (N, clicks, Enter), a point's panel (stop, facing, emote), what points' scripts do. |
 | `spawns/spawn_markers.js` | Markers for spawns drawn without a model. |
