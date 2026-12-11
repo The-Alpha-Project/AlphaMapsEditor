@@ -12,7 +12,7 @@
 import { copyText } from '../panels/panel_sections.js';
 import { error, info } from '../commands/commands.js';
 import { keymap } from '../input/keymap.js';
-import { STOP_PRESETS } from '../paths/node_panel.js';
+import { STOP_PRESETS } from '../paths/path_tab.js';
 
 export class ContextActions {
   constructor(tools) {
@@ -84,9 +84,9 @@ export class ContextActions {
       items: [
         ...extra,
         ...stops,
-        edit({ label: 'Stop here for…', title: 'Type the time in its panel', run: () => {
+        edit({ label: 'Stop here for…', title: 'Type the time in the Path tab', run: () => {
           this.selection.select(target);
-          this.nodePanel.prepare('stop');
+          this.pathTab.prepare('stop');
         } }),
         ...(wait > 0 ? [edit({ label: 'No stop', run: () => this.report(this.editor.setStop(node, 0)) })] : []),
         'separator',

@@ -16,6 +16,16 @@
 //       onHover(hovered)   while the pointer is over it
 //   panel.show(sections, { locked })  panel.showMessage(text, kind, sections?)  panel.setTitle(text)   (after a
 //       " · ": grey, "Marshal Dughan · NPC 80334")
+//   panel.show({ kind, head, tabs }, { locked })   a panel with tabs (the edit UI's panel sub-tabs):
+//       head   sections always shown above the tabs (the summary line and the action bar; the title is the bar's)
+//       tabs   [{id, label, count?, dirty?, problem?, sections}]: count after the label ("Quests 13"), dirty an
+//              amber dot (unsaved changes in it), problem a red dot (a check found something in it)
+//       kind   'npc' | 'go': the tab last chosen for a kind is where the next panel of that kind opens (kept in
+//              the browser); a panel keeps its own tab while it is redrawn
+//       Only the tab's content scrolls (panel.scroller); a collapsed panel shows its title bar only.
+//   panel.selectTab(id, { remember }), panel.tab (the shown tab's id, or null without tabs), panel.scroller (what scrolls)
+//   open(id, {..., onTab})   onTab(id) after the user or selectTab changed the tab
+//   The keymap's panel.next_tab and panel.prev_tab (Alt+. and Alt+,) switch the focused panel's tab.
 //   panel.setCollapsed(collapsed), panel.focus(), panel.close()
 //   panels.get(id), panels.close(id), panels.focused (id or null), panels.blur() (none focused), panels.applySettings()
 //   panels.onEscape(handler)   handler(event) -> true when it took the Esc: asked first, newest first (placement
@@ -30,6 +40,7 @@ import { escapeInside, renderMessage, renderSections } from './panel_sections.js
 import { keymap } from '../input/keymap.js';
 
 const GAP_PX = 8;
+const TAB_STORAGE = 'alphamapsedit.panelTab.';   // + kind: the tab last chosen
 const SHRUNK = '7.5rem';   // the height an unfocused panel shrinks to (styles.css .dock-panel min-height)
 
 export class PanelManager {
@@ -46,6 +57,25 @@ export class PanelManager {
     window.addEventListener('resize', () => this.layout());
     // Capture: before the minimap's own Esc leaves full screen, so that Esc does not close a panel too.
     window.addEventListener('keydown', (event) => this.onKey(event), { capture: true });
+    keymap.on('panel.next_tab', () => this.stepTab(1));
+    keymap.on('panel.prev_tab', () => this.stepTab(-1));
+  }
+
+  // The focused panel's next (or previous) tab, round; false (the key not taken) without one.
+  stepTab(step) {
+    const panel = this.panels.get(this.focused);
+    if (panel === undefined || panel.tabs === null || panel.collapsed) return false;
+    const ids = panel.tabs.map((tab) => tab.id);
+    panel.selectTab(ids[(ids.indexOf(panel.tab) + step + ids.length) % ids.length]);
+    return true;
+  }
+
+  lastTab(kind) {
+    try { return window.localStorage.getItem(TAB_STORAGE + kind); } catch { return null; }
+  }
+
+  rememberTab(kind, id) {
+    try { window.localStorage.setItem(TAB_STORAGE + kind, id); } catch { /* private mode: not kept */ }
   }
 
   applySettings() {
@@ -75,11 +105,11 @@ export class PanelManager {
     return this.panels.get(id);
   }
 
-  open(id, { title, onClose = null, onFocus = null, onHover = null }) {
+  open(id, { title, onClose = null, onFocus = null, onHover = null, onTab = null }) {
     let panel = this.panels.get(id);
     if (panel === undefined) {
       this.makeRoom();
-      panel = new Panel(this, id, { onClose, onFocus, onHover });
+      panel = new Panel(this, id, { onClose, onFocus, onHover, onTab });
       this.panels.set(id, panel);
       this.dock.prepend(panel.element);
     }
@@ -160,6 +190,7 @@ class Panel {
     Object.assign(this, { manager, id, handlers });
     this.element = document.createElement('section');
     this.element.className = 'dock-panel';
+    this.element.dataset.panel = id;
     const bar = document.createElement('header');
     bar.className = 'dock-panel-bar';
     this.titleElement = document.createElement('h2');
@@ -170,17 +201,109 @@ class Panel {
     this.body.className = 'dock-panel-body';
     this.element.append(bar, this.body);
     this.collapsed = false;
+    this.tabs = null;      // the tabs shown ([{id, ...}]), or null: plain sections
+    this.tab = null;       // the shown tab's id
+    this.kind = null;
     this.element.addEventListener('pointerdown', () => manager.focus(id, { scroll: false }));
     this.element.addEventListener('pointerenter', () => this.hover(true));
     this.element.addEventListener('pointerleave', () => this.hover(false));
   }
 
-  show(sections, options = {}) {
-    this.body.replaceChildren(...renderSections(sections, options));
+  show(content, options = {}) {
+    if (!Array.isArray(content)) { this.showTabs(content, options); return; }
+    this.plain();
+    this.body.replaceChildren(...renderSections(content, options));
   }
 
   showMessage(text, kind = 'muted', sections = []) {
+    this.plain();
     this.body.replaceChildren(renderMessage(text, kind), ...renderSections(sections));
+  }
+
+  plain() {
+    this.tabs = null;
+    this.pages = null;
+    this.body.classList.remove('tabbed');
+  }
+
+  // The head, the tab strip and every tab's content (the others hidden: a switch redraws nothing).
+  showTabs({ kind, head = [], tabs }, options) {
+    const ids = tabs.map((tab) => tab.id);
+    const remembered = this.manager.lastTab(kind);
+    const tab = ids.includes(this.tab) ? this.tab : ids.includes(remembered) ? remembered : ids[0];
+    Object.assign(this, { kind, tabs, tab });
+    const top = document.createElement('div');
+    top.className = 'panel-head';
+    top.append(...renderSections(head, options));
+    const strip = document.createElement('div');
+    strip.className = 'panel-tabs';
+    strip.setAttribute('role', 'tablist');
+    this.buttons = new Map();
+    this.pages = new Map();
+    this.content = document.createElement('div');
+    this.content.className = 'panel-tab-content';
+    for (const entry of tabs) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.className = 'panel-tab';
+      control.dataset.tab = entry.id;
+      control.setAttribute('role', 'tab');
+      control.append(entry.label);
+      const marks = [];
+      if (entry.count !== undefined && entry.count !== null) {
+        const count = document.createElement('span');
+        count.className = 'panel-tab-count';
+        count.textContent = String(entry.count);
+        control.append(' ', count);
+      }
+      for (const [on, mark, why] of [[entry.dirty, 'dirty', 'unsaved changes'], [entry.problem, 'problem', 'problems']]) {
+        if (!on) continue;
+        const dot = document.createElement('span');
+        dot.className = `panel-tab-dot ${mark}`;
+        control.append(dot);
+        marks.push(typeof on === 'string' ? on : why);
+      }
+      control.title = marks.length === 0 ? entry.label : `${entry.label}: ${marks.join('; ')}`;
+      control.addEventListener('click', () => this.selectTab(entry.id));
+      strip.append(control);
+      this.buttons.set(entry.id, control);
+      const page = document.createElement('div');
+      page.className = 'panel-tab-page';
+      page.dataset.tab = entry.id;
+      page.setAttribute('role', 'tabpanel');
+      page.append(...renderSections(entry.sections, { ...options, notice: false }));
+      this.content.append(page);
+      this.pages.set(entry.id, page);
+    }
+    this.body.classList.add('tabbed');
+    this.body.replaceChildren(top, strip, this.content);
+    this.markTab();
+  }
+
+  markTab() {
+    for (const [id, control] of this.buttons) {
+      control.classList.toggle('on', id === this.tab);
+      control.setAttribute('aria-selected', String(id === this.tab));
+    }
+    for (const [id, page] of this.pages) page.hidden = id !== this.tab;
+  }
+
+  // remember: false when the page chose it (a selected path point opens its NPC on Path), not the user. Before
+  // the tabs are drawn (the panel still loading) it is the tab they open on.
+  selectTab(id, { remember = true } = {}) {
+    if (id === this.tab) return;
+    this.tab = id;
+    if (this.tabs !== null && this.pages.has(id)) {
+      this.markTab();
+      this.content.scrollTop = 0;
+    }
+    if (remember && this.kind !== null) this.manager.rememberTab(this.kind, id);
+    if (this.handlers.onTab !== null) this.handlers.onTab(id);
+  }
+
+  // What scrolls: the tab's content, or the whole body without tabs.
+  get scroller() {
+    return this.tabs === null ? this.body : this.content;
   }
 
   // "Name · kind and id": what follows the first " · " shows in grey (the name stands out).

@@ -221,30 +221,54 @@ class CreatureMovement:
                 break
         rows = fetch_all(
             self._pool,
-            f"SELECT leader_guid, member_guid, dist, angle, flags FROM {database}.creature_groups "
-            f"WHERE leader_guid = (SELECT COALESCE((SELECT leader_guid FROM {database}.creature_groups "
+            f"SELECT g.leader_guid, g.member_guid, g.dist, g.angle, g.flags, s.spawn_id AS exists_id, "
+            f"t.name AS name FROM {database}.creature_groups AS g "
+            f"LEFT JOIN {database}.spawns_creatures AS s ON s.spawn_id = g.member_guid "
+            f"LEFT JOIN {database}.creature_template AS t ON t.entry = s.spawn_entry1 "
+            f"WHERE g.leader_guid = (SELECT COALESCE((SELECT leader_guid FROM {database}.creature_groups "
             f"WHERE member_guid = %s LIMIT 1), (SELECT leader_guid FROM {database}.creature_groups "
             "WHERE leader_guid = %s LIMIT 1)))",
             (spawn_id, spawn_id),
         )
-        group = None
-        if rows:
-            leader = int(rows[0]["leader_guid"])
-            flags = 0
-            members = []
-            for row in rows:
-                flags |= int(row["flags"])
-                if int(row["member_guid"]) != leader:
-                    members.append(
-                        {
-                            "spawn": int(row["member_guid"]),
-                            "distance": float(row["dist"]),
-                            "angle": float(row["angle"]),
-                            "flags": int(row["flags"]),
-                        }
-                    )
-            group = {"leader": leader, "members": members, "moving": bool(flags & FORMATION_MOVE)}
-        return {"path": path, "group": group}
+        return {"path": path, "group": self._group(database, rows)}
+
+    def _group(self, database: str, rows: list[Row]) -> dict[str, object] | None:
+        """The group of for_spawn's rows: its leader (and name), flags (all rows' together), whether it
+        walks in formation, and each member with distance, angle, its row's flags, name and whether its
+        spawn exists."""
+        if not rows:
+            return None
+        leader = int(rows[0]["leader_guid"])
+        flags = 0
+        members = []
+        for row in rows:
+            flags |= int(row["flags"])
+            if int(row["member_guid"]) != leader:
+                members.append(
+                    {
+                        "spawn": int(row["member_guid"]),
+                        "distance": float(row["dist"]),
+                        "angle": float(row["angle"]),
+                        "flags": int(row["flags"]),
+                        "name": row["name"],
+                        "exists": row["exists_id"] is not None,
+                    }
+                )
+        named = fetch_all(
+            self._pool,
+            f"SELECT t.name FROM {database}.spawns_creatures AS s "
+            f"JOIN {database}.creature_template AS t ON t.entry = s.spawn_entry1 WHERE s.spawn_id = %s",
+            (leader,),
+        )
+        return {
+            "leader": leader,
+            "leader_name": named[0]["name"] if named else None,
+            "leader_exists": bool(named),
+            "members": members,
+            "flags": flags,
+            "moving": bool(flags & FORMATION_MOVE),
+            "self_row": any(int(row["member_guid"]) == leader for row in rows),
+        }
 
     def _points(self, database: str, table: str, key: str, ids: list[int]) -> dict[int, tuple[Waypoint, ...]]:
         if not ids:

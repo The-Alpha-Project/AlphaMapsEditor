@@ -26,7 +26,7 @@
 //                                   type shares stays (other spawns walk it): only the NPC stops walking it
 //   editor.groundPath(spawnId) -> lines   every point onto the floor nearest its height, one undo step
 //   editor.reversePath(spawnId) -> lines  the walking order turned round (the first point stays first), one undo step
-//   editor.onSelect(listener)       listener(node | null) when the selected node changes (the node panel)
+//   editor.onSelect(listener)       listener(node | null) when the selected node changes (the Path tab, edits/selection.js)
 //
 // In 3D: a left click on a node selects it (a ring; edits/selection.js, as a spawn); nodes are drawn with the path
 // view on (O), and the path of the NPC being edited (its panel focused, or one of its nodes selected) also with it
@@ -80,9 +80,10 @@ export class PathEditor {
       this.cancel();
       return true;
     });
-    // Delete and Ctrl+D: the spawn inspector's when a spawn is selected; a node's here (one gesture for both)
+    // Delete and Ctrl+D: the spawn inspector's when a spawn is selected; a node's here (one gesture for both). A
+    // selected node's NPC panel is focused, but inspector.selected is null then: the keys are the node's.
     const onNode = (run) => () => {
-      if (this.selected === null || this.drawing !== null || this.inspector.selected !== null) return false;
+      if (this.selected === null || this.drawing !== null) return false;
       if (document.querySelector('.dialog-backdrop') !== null) return false;
       this.report(run(this.selected));
       return true;

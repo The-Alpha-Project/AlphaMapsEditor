@@ -17,14 +17,19 @@
 // other values (main.js reads them from the page address).
 //
 // The top view (step 4, UI part 3; camera/top_view.js owns the mode): camera.camera is then an orthographic camera
-// straight down, north up, centred on top.x, top.y, standing at the height cut top.cut with its near plane there,
+// straight down, centred on top.x, top.y, turned by top.angle (0: north up; a quarter turn anticlockwise: west up),
+// standing at the height cut top.cut with its near plane there,
 // so everything above the cut is not drawn (roofs, upper floors, tree crowns); top.half yards from the centre to the
 // top edge of the view (the zoom). world is (x, y, cut) meanwhile (streaming and levels of detail measure from it).
-// The movement keys pan (W north, S south, A west, D east, at 0.6 of the view's height a second; Shift faster),
-// up and down move the cut. The look drag does nothing.
+// The movement keys pan (W up the screen, S down, A left, D right, at 0.6 of the view's height a second; Shift
+// faster), up and down move the cut (not while a key action holds the same key: Shift+Q turns the view). The
+// look drag does nothing; view.top_pan (MiddleDrag) drags the ground along with the pointer.
+//   camera.turnTop(radians)          the view turned about its centre (view.top_rotate_left/right, camera/top_view.js)
+//   camera.screenAxes() -> {up: {x, y}, right: {x, y}}   the world directions of the screen's up and right
 //   camera.enterTop({x, y, cut, half}), camera.exitTop()   back where the camera was
-//   camera.top                       {x, y, cut, half, anchored} or null; anchored: centred on the selection (T on
-//                                    one, or F): the wheel zooms about the centre, until the view is panned
+//   camera.top                       {x, y, cut, half, angle, anchored} or null; anchored: centred on the selection
+//                                    by F: the wheel zooms about the centre, until the view is panned (else, as in
+//                                    3D, towards the pointer)
 //   camera.zoomTop(ndcX, ndcY, factor)   the half-height times factor, the point under (ndcX, ndcY) kept in place
 //   camera.pointTop(ndcX, ndcY) -> {x, y}   the world point under a point of the view
 
@@ -52,6 +57,7 @@ export class FlyCamera {
     this.level = settings.value('camera.speed_level');
     this.looking = false;
     this.press = null;          // the right button's press: {x, y, dx, dy, dragging}
+    this.panning = null;        // the top view's pan drag: the pointer's last {x, y}
     this.moved = true;
     this.listen(canvas);
     this.place();
@@ -82,7 +88,7 @@ export class FlyCamera {
 
   enterTop({ x, y, cut, half, anchored = false }) {
     if (this.top === null) this.saved = { world: { ...this.world }, facing: this.facing, pitch: this.pitch };
-    this.top = { x, y, cut, half: Math.min(Math.max(half, TOP_HALF[0]), TOP_HALF[1]), anchored };
+    this.top = { x, y, cut, half: Math.min(Math.max(half, TOP_HALF[0]), TOP_HALF[1]), angle: 0, anchored };
     this.place();
   }
 
@@ -97,18 +103,34 @@ export class FlyCamera {
     this.place();
   }
 
+  // The screen's up and right as world directions (north up: up +x, right -y, east).
+  screenAxes() {
+    const angle = this.top === null ? this.facing : this.top.angle;
+    return { up: { x: Math.cos(angle), y: Math.sin(angle) }, right: { x: Math.sin(angle), y: -Math.cos(angle) } };
+  }
+
   pointTop(ndcX, ndcY) {
     const { x, y, half } = this.top;
-    // screen up is north (+x), screen right is east (-y)
-    return { x: x + ndcY * half, y: y - ndcX * half * this.aspect };
+    const { up, right } = this.screenAxes();
+    const [along, side] = [ndcY * half, ndcX * half * this.aspect];
+    return { x: x + up.x * along + right.x * side, y: y + up.y * along + right.y * side };
   }
 
   zoomTop(ndcX, ndcY, factor) {
     const before = this.pointTop(ndcX, ndcY);
     const half = Math.min(Math.max(this.top.half * factor, TOP_HALF[0]), TOP_HALF[1]);
     this.top.half = half;
-    this.top.x = before.x - ndcY * half;
-    this.top.y = before.y + ndcX * half * this.aspect;
+    const { up, right } = this.screenAxes();
+    const [along, side] = [ndcY * half, ndcX * half * this.aspect];
+    this.top.x = before.x - up.x * along - right.x * side;
+    this.top.y = before.y - up.y * along - right.y * side;
+    this.place();
+  }
+
+  turnTop(radians) {
+    if (this.top === null) return;
+    const turn = Math.PI * 2;
+    this.top.angle = (((this.top.angle + radians) % turn) + turn) % turn;
     this.place();
   }
 
@@ -152,21 +174,24 @@ export class FlyCamera {
   // The top view: the movement keys pan, up and down move the cut.
   updateTop(seconds) {
     if (keymap.typing({ target: document.activeElement })) return;
-    let north = 0;
-    let west = 0;
+    let ahead = 0;
+    let left = 0;
     let up = 0;
-    if (keymap.held('camera.forward')) north += 1;
-    if (keymap.held('camera.back')) north -= 1;
-    if (keymap.held('camera.left')) west += 1;
-    if (keymap.held('camera.right')) west -= 1;
-    if (keymap.held('camera.up') || keymap.held('camera.up_alt')) up += 1;
-    if (keymap.held('camera.down') || keymap.held('camera.down_alt')) up -= 1;
-    if (north === 0 && west === 0 && up === 0) return;
-    if (north !== 0 || west !== 0) this.top.anchored = false;   // panned: the wheel zooms about the pointer again
+    if (keymap.held('camera.forward')) ahead += 1;
+    if (keymap.held('camera.back')) ahead -= 1;
+    if (keymap.held('camera.left')) left += 1;
+    if (keymap.held('camera.right')) left -= 1;
+    // the cut keys, unless the key is held for a key action of the top view (Shift+Q and Shift+E turn it)
+    const turning = keymap.chordHeld('view.top_rotate_left') || keymap.chordHeld('view.top_rotate_right');
+    if (!turning && (keymap.held('camera.up') || keymap.held('camera.up_alt'))) up += 1;
+    if (!turning && (keymap.held('camera.down') || keymap.held('camera.down_alt'))) up -= 1;
+    if (ahead === 0 && left === 0 && up === 0) return;
+    if (ahead !== 0 || left !== 0) this.top.anchored = false;   // panned: the wheel zooms about the pointer again
     const sprint = keymap.held('camera.sprint') ? this.settings.value('camera.sprint_multiplier') : 1;
     const step = this.top.half * 2 * TOP_PAN * sprint * seconds;
-    this.top.x += north * step;
-    this.top.y += west * step;
+    const axes = this.screenAxes();
+    this.top.x += (axes.up.x * ahead - axes.right.x * left) * step;
+    this.top.y += (axes.up.y * ahead - axes.right.y * left) * step;
     this.top.cut += up * TOP_CUT_SPEED * sprint * seconds;
     this.place();
   }
@@ -193,7 +218,8 @@ export class FlyCamera {
     camera.bottom = -half;
     camera.updateProjectionMatrix();
     worldToThree(x, y, cut, camera.position);
-    camera.up.copy(worldToThree(1, 0, 0, new Vector3()));   // north up on screen
+    const { up } = this.screenAxes();
+    camera.up.copy(worldToThree(up.x, up.y, 0, new Vector3()));   // north up on screen, unless turned
     camera.lookAt(worldToThree(x, y, cut - 1, new Vector3()));
     camera.updateMatrixWorld();
     this.world = { x, y, z: cut };
@@ -208,6 +234,34 @@ export class FlyCamera {
         && keymap.heldCodes().has(event.code)) event.preventDefault();
     });
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+    // the top view: view.top_pan drags the ground along with the pointer (the middle button: no autoscroll)
+    canvas.addEventListener('mousedown', (event) => {
+      if (this.top !== null && keymap.mouse('view.top_pan', event, 'drag')) event.preventDefault();
+    });
+    canvas.addEventListener('pointerdown', (event) => {
+      if (this.top === null || !keymap.mouse('view.top_pan', event, 'drag')) return;
+      event.preventDefault();
+      this.panning = { x: event.clientX, y: event.clientY };
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (this.panning === null || this.top === null) return;
+      const yards = (this.top.half * 2) / Math.max(canvas.clientHeight, 1);
+      const [dx, dy] = [event.clientX - this.panning.x, event.clientY - this.panning.y];
+      this.panning = { x: event.clientX, y: event.clientY };
+      const { up, right } = this.screenAxes();
+      this.top.x += (-right.x * dx + up.x * dy) * yards;
+      this.top.y += (-right.y * dx + up.y * dy) * yards;
+      this.top.anchored = false;
+      this.place();
+    });
+    const endPan = (event) => {
+      if (this.panning === null) return;
+      this.panning = null;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    };
+    canvas.addEventListener('pointerup', endPan);
+    canvas.addEventListener('pointercancel', endPan);
     canvas.addEventListener('pointerdown', (event) => {
       if (!keymap.mouse('camera.look', event, 'drag')) return;
       this.looking = true;

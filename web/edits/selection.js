@@ -1,7 +1,8 @@
 // The one selection (step 4, edit UI step 1): an NPC, a game object or a path node, the same in the 3D view, the top
 // view and on the full-screen map. A spawn is selected when its panel has focus (inspector/spawn_inspector.js), a
-// node when the path editor has it (paths/path_editor.js); selecting one clears the other, and a click on nothing
-// clears both (the panels stay open, none focused).
+// node when the path editor has it (paths/path_editor.js); a click on nothing clears both (the panels stay open,
+// none focused). A selected node's NPC panel opens (or is focused) on its Path tab, the node set apart there
+// (paths/path_tab.js); focusing another panel, or another tab of that one, ends the node's selection.
 //
 //   const selection = new Selection({ view, inspector, editor, panels })
 //   selection.current() -> target | null     {kind: 'n', node} | {kind: 'g' | 'c', id, key}
@@ -15,8 +16,24 @@
 export class Selection {
   constructor({ view, inspector, editor, panels }) {
     Object.assign(this, { view, inspector, editor, panels });
-    // a spawn's panel focused (clicked, or opened) takes the selection from a node
-    inspector.onFocused(() => { if (this.editor.selected !== null) this.editor.select(null); });
+    // another spawn's panel focused (clicked, or opened) takes the selection from a node; its own NPC's does not
+    inspector.onFocused((key) => {
+      const node = this.editor.selected;
+      if (node !== null && key !== `c${node.spawn}`) this.editor.select(null);
+    });
+    inspector.onTab((key, tab) => {
+      const node = this.editor.selected;
+      if (node !== null && key === `c${node.spawn}` && tab !== 'path') this.editor.select(null);
+    });
+    // a node selected (here, by the path editor itself: one dropped, duplicated): its NPC's panel on Path
+    this.shown = null;
+    editor.onSelect((node) => {
+      const before = this.shown;
+      this.shown = node;
+      if (node === null || (before !== null && before.spawn === node.spawn && before.owner === node.owner
+        && before.key === node.key && before.point === node.point)) return;
+      inspector.showTab(`c${node.spawn}`, 'path');
+    });
   }
 
   current() {
@@ -42,7 +59,6 @@ export class Selection {
       return;
     }
     if (target.kind === 'n') {
-      this.panels.blur();
       this.editor.select(target.node);
       return;
     }

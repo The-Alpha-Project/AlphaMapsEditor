@@ -4,34 +4,37 @@
 // kind), so this file names only the columns it puts in a place of their own. No elements here.
 //
 //   npcTitle(name, id) -> string             "Marshal Dughan · NPC 80334" (panels: the part after " · " grey)
-//   npcSections(detail, { issues, edit, actions, zone, path }) -> sections
+//   npcSections(detail, { issues, edit, actions, zone, ready, quests, pathTab, groupTab, pending })
+//       -> {kind: 'npc', head, tabs}   for panel.show (panels/panel_manager.js: a panel with tabs)
 //       edit     the inspector's editor (or null: read only)
 //       actions  the action bar's items (edits/context_actions.js, the context menu's own), or null
-//       zone     "Goldshire, Elwynn Forest" or null;  path: the spawn's path as the draft has it, or null
+//       zone     "Goldshire, Elwynn Forest" or null
 //       ready    'respawn': Respawn time opens ready to type in (a new spawn)
+//       pathTab  {count, problem, dirty, sections} (paths/path_tab.js), or null: the stored summary only
+//       groupTab {count, problem, sections} (inspector/group_sections.js)
+//       pending(owner, key) -> whether the draft changes a row: the tabs' amber dots
 //   npcTileSections(spawn) -> sections        what the loaded tile says, when the server has no answer
 //
-// The layout (the edit UI pass, docs/EDIT_UI_PROPOSAL.md 3.2), the same order as every panel: a summary line and
-// the actions; Place (position in yards, facing in degrees and a compass word); Behaviour (respawn time as one
+// The layout (the edit UI pass, docs/EDIT_UI_PROPOSAL.md 3.2; the tabs: group movement and events, step 1): above
+// the tabs a summary line and the actions; the tabs Overview | Quests | Path | Group. Overview: Place (position in yards, facing in degrees and a compass word); Behaviour (respawn time as one
 // value, movement as three choices, pose, what it keeps doing); Quests; Looks (model, what it holds, mount: each
 // says whether it is this spawn's own or the NPC type's, and an edit here is this spawn's: creature_addon); then
 // folded: More for this spawn; the equipment set (shared); the NPC type (shared: "affects N spawns", its common
-// fields first, the rest under More); Problems only when there are any.
+// fields first, the rest under More); Problems only when there are any. Quests: the quest cards and their
+// settings. Path: paths/path_tab.js. Group: inspector/group_sections.js.
 // Owners: 'creature' (spawn), 'creature_addon' (a spawn without a row shows alpha-core's defaults; the first edit
 // makes the row), 'creature_equipment' (the set it carries), 'creature_template' and 'creature_quests' (the entry;
 // saving them asks first, naming the spawns they affect). Read only, with a tooltip saying why: keys, formation
 // (its own step), pools (MyISAM), problems.
 
 import { fixed, live } from './go_sections.js';
-import { questSections } from '../quests/quest_sections.js';
+import { questLinks, questSections } from '../quests/quest_sections.js';
 import {
-  formatDuration, formatFacing, formatMoney, formatRespawn, facingDegrees, parseFacing, parseMoney, parseRespawn,
+  formatFacing, formatMoney, formatRespawn, facingDegrees, parseFacing, parseMoney, parseRespawn,
 } from '../panels/units.js';
 
 const OWNERS = { spawn: 'creature', addon: 'creature_addon', equipment: 'creature_equipment', template: 'creature_template' };
 const WHY = {
-  formation: 'creature_groups: editing formations comes in its own step',
-  path: 'Click a point of the path to edit it (the path of the NPC being edited shows without O); N adds points',
   pools: 'pool_creature and pool_creature_template are MyISAM: shown, not editable',
   issues: 'Found by this page, not stored in the database',
   questTitle: 'Titles belong to quest_template (a quest panel later)',
@@ -192,8 +195,8 @@ const PLACEHOLDERS = { creature: 'NPC name or entry', creature_display: 'Model n
   emote: 'Emote name or id', creature_spells: 'Spell list name or id', creature_loot: 'An item it drops',
   pickpocketing_loot: 'An item it drops', skinning_loot: 'An item it drops' };
 
-export function npcSections(detail, { issues, edit = null, actions = null, zone = null, path = null, ready = null,
-  pathActions = [], quests = null, extra = [] }) {
+export function npcSections(detail, { issues, edit = null, actions = null, zone = null, ready = null, quests = null,
+  pathTab = null, groupTab = null, pending = () => false }) {
   const { fields, values, labels } = detail;
   const template = values.template;
   const id = detail.id;
@@ -256,14 +259,6 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
       ? { movement_type: 1, wander_distance: WANDER_START } : { movement_type: to }, 'movement') } };
   const behaviour = [['Respawn time', respawnRow], ['Movement', movementRow]];
   if (movement === 1) behaviour.push(fieldRow(spawnFields.get('wander_distance'), values.spawn, labels, spawnEditing));
-  const stored = detail.movement.path;   // the loaded summary, when the paths of its tiles are not loaded
-  if (movement === 2 || path !== null || stored !== null) {
-    behaviour.push(['Path', { text: path !== null ? pathText(path, movement) : storedPathText(stored, movement),
-      readOnly: WHY.path, actions: pathActions.filter((a) => !a.disabled).map(({ label, title, run }) => ({ label,
-        title, run })) }]);
-  }
-  const group = detail.movement.group;
-  if (group !== null) behaviour.push(['Formation', { text: formationText(group, id), readOnly: WHY.formation }]);
   if (addonValues !== null) {
     behaviour.push(fieldRow(addonFields.get('stand_state'), addonValues, labels, addonEditing, { plain: true }));
     behaviour.push(fieldRow({ ...addonFields.get('emote_state'), zero: 'nothing' }, addonValues, labels, addonEditing,
@@ -304,7 +299,7 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   rows: moreRows, note: values.addon === null && addonValues !== null
     ? 'No creature_addon row yet: alpha-core\'s defaults. The first edit of a "this spawn only" value makes it.' : null };
 
-  const sections = [head, place, { title: 'Behaviour', rows: behaviour }, ...questPart, looks, more, ...extra];
+  const sections = [place, { title: 'Behaviour', rows: behaviour }, looks, more];
   if (values.equipment !== null) {
     const users = detail.equipment_users;
     sections.push({ title: `Equipment set ${detail.equipment_entry}`, tone: 'template',
@@ -333,7 +328,28 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
     sections.push({ title: 'Problems', rows: issues.map((found) => [found.kind, {
       text: found.detail === null ? '' : JSON.stringify(found.detail), readOnly: WHY.issues }]) });
   }
-  return sections;
+
+  // --- the tabs -----------------------------------------------------------------------------------------
+  const entry = detail.entry;
+  const links = template === null ? null : questLinks({ links: detail.quests, linkOwner: 'creature_quests', entry, edit });
+  const stored = detail.movement.path;
+  const path = pathTab ?? { count: stored === null ? null : stored.points, problem: null, dirty: false,
+    sections: [{ title: 'Path', rows: [], empty: stored === null ? 'Walks no path.' : 'Loading…' }] };
+  const group = groupTab ?? { count: null, problem: null, sections: [] };
+  const tabs = [
+    { id: 'overview', label: 'Overview', sections,
+      dirty: pending('creature', id) || pending('creature_addon', id) || pending('creature_template', entry)
+        || (detail.equipment_entry ? pending('creature_equipment', detail.equipment_entry) : false),
+      problem: issues.length === 0 ? null : `${issues.length} problem${issues.length === 1 ? '' : 's'}` },
+    { id: 'quests', label: 'Quests', count: links === null ? null : links.all.length,
+      sections: questPart.length > 0 ? questPart : [{ title: 'Quests', rows: [],
+        empty: template === null ? 'No NPC type: no quests.' : 'Not shown here.' }],
+      dirty: links !== null && (links.pending || links.all.some((quest) => pending('quest_template', quest))) },
+    { id: 'path', label: 'Path', count: path.count, dirty: path.dirty, problem: path.problem, sections: path.sections },
+    { id: 'group', label: 'Group', count: group.count, problem: group.problem, sections: group.sections,
+      dirty: group.dirty ?? false },
+  ];
+  return { kind: 'npc', head: [head], tabs };
 }
 
 // "Level 25 · Stormwind · Quest giver, Vendor": what it is, in a line.
@@ -399,38 +415,6 @@ function looksRows(detail, { addonValue, addonFields, addonValues, addonEditing,
     ['Mount', cell('mount_display_id', shownMount ? name('creature_display', shownMount) ?? 'a model' : 'none',
       mount !== null && mount >= 0 && addonValues !== null && detail.values.addon !== null, shownMount)],
   ];
-}
-
-// "4 points · stops 6 s in all · its own path": the path as the draft has it.
-function pathText(path, movement) {
-  if (path === null) return movement === 2 ? 'No path yet: press N (or "Give it a path…" in its menu) to draw one.'
-    : 'Has a path, walked only by scripts (Movement is not "Walks a path").';
-  const points = path.points.length;
-  const waits = path.points.reduce((sum, node) => sum + (node[5] || 0), 0) / 1000;
-  let length = 0;
-  for (let i = 0; i < points; i += 1) {
-    const [a, b] = [path.points[i], path.points[(i + 1) % points]];
-    length += Math.hypot(b[1] - a[1], b[2] - a[2], b[3] - a[3]);
-  }
-  const whose = path.owner === 'creature_movement_template' || path.source === 'entry' ? 'shared by its NPC type'
-    : path.owner === null ? 'a special path (read only)' : 'its own';
-  return `${points} point${points === 1 ? '' : 's'} · ${fixed(length, 0)} yd round · `
-    + `${waits > 0 ? `stops ${formatDuration(waits)} in all` : 'no stops'} · ${whose}`
-    + `${movement === 2 ? '' : ' · walked only by scripts'}`;
-}
-
-function storedPathText(stored, movement) {
-  if (stored === null) return pathText(null, movement);
-  const whose = { guid: 'its own', entry: 'shared by its NPC type', special: 'a special path (read only)' }[stored.source];
-  const waits = stored.waits_ms / 1000;
-  return `${stored.points} point${stored.points === 1 ? '' : 's'} · ${waits > 0 ? `stops ${formatDuration(waits)} in all`
-    : 'no stops'} · ${whose}${movement === 2 ? '' : ' · walked only by scripts'}`;
-}
-
-function formationText(group, id) {
-  if (group.leader === id) return `Leads ${group.members.length - 1} other${group.members.length === 2 ? '' : 's'}`
-    + `${group.moving ? ', who follow its path' : ''}`;
-  return `Follows NPC ${group.leader}${group.moving ? ' on its path' : ''}`;
 }
 
 export function npcTileSections(spawn) {

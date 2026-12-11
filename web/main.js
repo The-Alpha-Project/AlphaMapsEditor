@@ -15,7 +15,7 @@ import { Gestures } from './edits/gestures.js';
 import { Turning } from './edits/turning.js';
 import { ContextActions } from './edits/context_actions.js';
 import { ContextMenu } from './panels/context_menu.js';
-import { CheatSheet, keyLines } from './input/cheat_sheet.js';
+import { CheatSheet } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
 import { Commands, error } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
@@ -31,7 +31,7 @@ import { AddPanel } from './edits/add_panel.js';
 import { Carry, registerCarryCommands } from './edits/carry.js';
 import { PathDraft } from './paths/path_draft.js';
 import { PathEditor } from './paths/path_editor.js';
-import { NodePanel } from './paths/node_panel.js';
+import { PathTab } from './paths/path_tab.js';
 import { PathChecks } from './paths/path_checks.js';
 import { PathFollow } from './paths/path_follow.js';
 import { WanderHandle } from './paths/wander_handle.js';
@@ -145,7 +145,7 @@ async function startWorld(settings, { changes, toolbar }) {
     window.alphaMapsQuests = questStore;
     view.pathsOf = (document) => pathDraft.paths(document);
     // What path points do besides stopping: the emote they play (paths/point_scripts.js), for the labels beside
-    // the points, the node panel and the walkers' preview while playing.
+    // the points, its NPC's Path tab and the walkers' preview while playing.
     const pointScripts = new PointScripts({ storeOf: () => view.movementStore });
     window.alphaMapsPointScripts = pointScripts;
     view.pathsVersion = () => `${pathDraft.version}|${pointScripts.version}`;
@@ -192,16 +192,16 @@ async function startWorld(settings, { changes, toolbar }) {
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     window.alphaMapsPathEditor = pathEditor;
     pathEditor.floorNear = (x, y, z) => floorNear(view, x, y, z);
-    // the path check of the NPC being edited (paths/path_checks.js): on its path, in the point's panel, as data issues
+    // the path check of the NPC being edited (paths/path_checks.js): on its path, in the NPC's Path tab, as data issues
     const pathChecks = new PathChecks({ view, paths: pathDraft });
     window.alphaMapsPathChecks = pathChecks;
     // an NPC moved: its own path along with it, or offered (paths/path_follow.js, edit.npc_moves_path)
     window.alphaMapsPathFollow = new PathFollow({ changes, paths: pathDraft, settings, inspector,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
-    // a selected path point's own panel (paths/node_panel.js)
-    const nodePanel = new NodePanel({ panels, editor: pathEditor, paths: pathDraft, scripts: pointScripts, inspector,
+    // an NPC panel's Path tab: its path, its points and the selected point (paths/path_tab.js)
+    const pathTab = new PathTab({ editor: pathEditor, paths: pathDraft, scripts: pointScripts, inspector,
       changes, checks: pathChecks });
-    window.alphaMapsNodePanel = nodePanel;
+    inspector.setPathTab(pathTab);
     // F: the camera in front of the selection, looking at it (camera/camera_focus.js)
     window.alphaMapsFocus = new CameraFocus({ view, inspector, paths: pathEditor,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
@@ -270,7 +270,6 @@ async function startWorld(settings, { changes, toolbar }) {
     const commands = new Commands();
     registerTeleportCommands(commands, { view, settings });
     registerTimeCommands(commands, { view, settings });
-    commands.addHelp(() => keyLines());   // from the keymap (input/keymap.js)
     registerCarryCommands(commands, carry);
     // Clicks on the 3D view, handed to their actions by the keymap's mouse bindings (input/keymap.js): the stack's
     // pick up and put down (edits/carry.js, answered in the command output) and inspect. Placing and path nodes take
@@ -286,7 +285,7 @@ async function startWorld(settings, { changes, toolbar }) {
     const menu = new ContextMenu({ panels });
     window.alphaMapsMenu = menu;
     const teleport = new GroundTeleport({ view, settings });
-    const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry, nodePanel,
+    const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry, pathTab,
       focus: window.alphaMapsFocus, turning, adder, teleport, report });
     // the panels' action bar: the context menu's own items (one way in)
     inspector.setTools({ placement, dialogs: inspector.dialogs, paths: pathDraft, quests: questStore,

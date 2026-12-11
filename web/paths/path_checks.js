@@ -8,12 +8,12 @@
 //   steep   a leg (to the next point, the last back to the first: alpha-core walks round) steeper than STEEP_DEGREES
 //   wall    a leg whose line, RAY_LIFT yards above both points, crosses a building or goes into the terrain
 //           (renderer/line_of_sight.js buildingsBlock, terrainBlocks; doodads are not walls here)
-// Shown on the path (a red ring on a point, a red line on a leg, this module's own overlay), in the point's panel
-// (paths/node_panel.js Problems) and logged as data issues (issues/data_issues.js 'path_problem', key
+// Shown on the path (a red ring on a point, a red line on a leg, this module's own overlay), in its NPC's Path tab
+// (paths/path_tab.js, the selected point) and logged as data issues (issues/data_issues.js 'path_problem', key
 // 'c<spawn>|<point>|<kind>').
 //
 //   const checks = new PathChecks({ view, paths })     paths: paths/path_draft.js
-//   checks.version                       grows whenever a result changes (the node panel redraws on it)
+//   checks.version                       grows whenever a result changes (the Path tab redraws on it)
 //   checks.problemsAt(node) -> [{label, text, title}]   for a selected node ({spawn, index})
 //   checks.of(spawnId) -> {points: Map(index -> [problem]), legs: [{from, to, kind, text}], count} | null
 //   checks.run(spawnId) -> the same, checked now (tests; the tick checks the edited NPC by itself)

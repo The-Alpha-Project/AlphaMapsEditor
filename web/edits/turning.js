@@ -143,7 +143,7 @@ export class Turning {
     if (this.changes.locked !== null) { this.report([error(`${this.changes.locked}.`)]); return true; }
     const yards = this.size(event, YARDS);
     const camera = this.view.camera;
-    const facing = camera.top !== null ? 0 : camera.facing;   // the top view: north up
+    const facing = camera.top !== null ? camera.top.angle : camera.facing;   // the top view: its up, as turned
     const dx = (Math.cos(facing) * forward + Math.sin(facing) * right) * yards;
     const dy = (Math.sin(facing) * forward - Math.cos(facing) * right) * yards;
     const moved = (x, y, z) => {

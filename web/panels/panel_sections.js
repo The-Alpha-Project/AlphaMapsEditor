@@ -1,10 +1,11 @@
 // How a panel's content is drawn (panels/panel_manager.js panel.show): a panel type supplies plain data, and only
 // this file makes elements from it, so every panel looks the same.
 //
-//   renderSections(sections, { locked }) -> [HTMLElement]
+//   renderSections(sections, { locked, notice }) -> [HTMLElement]
 //     locked    null, or why nothing can be edited now (the change set's lock, edits/change_set.js: while playing,
-//               "Press P to stop playing and edit"): a line above the sections says it, and every editable value
-//               shows as read only (its draft value and unsaved mark kept), the reason in its tooltip
+//               "Press P to stop playing and edit"): a line above the sections says it (not with notice false: a
+//               panel's tabs, the line is in its head), and every editable value shows as read only (its draft
+//               value and unsaved mark kept), the reason in its tooltip
 //     sections  [{title, rows: [[label, value]], empty?, note?, tone?, aside?, summary?, actions?, fold?, more?}]
 //               title: the heading (null: none); empty: the text shown when there are no rows; note: a line under
 //               the title; tone: 'template' sets the section apart (a frame of its own); aside: grey words at the
@@ -13,9 +14,12 @@
 //               fold: {id, hint?} the whole section folds ("▸ title — hint"), closed until opened; its state is
 //               kept per id while the page lives, so redrawing a panel keeps it
 //               more: {id, label, rows} a fold inside the section, after its rows
+//               current: the section is what is selected (a path point's in its NPC's Path tab): set apart
 //     value     a string, or {text, muted?, path?, title?, copy?, copyLabel?, actions?: [{label, title, run}]}
 //               muted: grey; path: a file path in a fixed-width font; title: its tooltip; copy: the text a Copy
 //               button puts on the clipboard; actions: small buttons after it (run(button) on a click)
+//               pick: run() a click on the value selects what it names (a point in a path's list, a member of a
+//               group); current: its row is the selected one (marked)
 //               edit: the value can be edited in place (a click on it opens its editor; Enter or OK commits,
 //               Esc or Cancel closes it): {kind, commit(value), ...} with kind
 //                 'number'   {value, step?, min?, max?, unit?}
@@ -51,9 +55,9 @@
 
 import { keymap } from '../input/keymap.js';
 
-export function renderSections(sections, { locked = null } = {}) {
+export function renderSections(sections, { locked = null, notice = true } = {}) {
   const rendered = sections.map((section) => renderSection(section, locked));
-  if (locked === null) return rendered;
+  if (locked === null || !notice) return rendered;
   const line = renderMessage(locked);
   line.className = 'panel-locked';
   return [line, ...rendered];
@@ -70,9 +74,9 @@ const folds = new Map();   // fold id -> open, while the page lives
 
 function renderSection(section, locked = null) {
   const { title = null, rows = [], empty = null, note = null, tone = null, aside = null, summary = null,
-    actions = null, fold = null, more = null } = section;
+    actions = null, fold = null, more = null, current = false } = section;
   const element = document.createElement('section');
-  element.className = `inspector-section${tone ? ` section-${tone}` : ''}`;
+  element.className = `inspector-section${tone ? ` section-${tone}` : ''}${current ? ' section-current' : ''}`;
   let body = element;
   if (fold !== null) {
     const details = foldElement(fold.id, title, fold.hint);
@@ -113,6 +117,10 @@ function rowList(rows, locked) {
     term.textContent = label;
     const description = document.createElement('dd');
     description.append(renderValue(value, locked));
+    if (value !== null && typeof value === 'object' && value.current) {
+      term.classList.add('row-current');
+      description.classList.add('row-current');
+    }
     list.append(term, description);
   }
   return list;
@@ -227,7 +235,13 @@ function renderValue(value, locked = null) {
   if (value.path) text.className = 'inspector-path';
   if (value.title) text.title = value.title;
   if (value.edit !== undefined) makeEditable(text, value);
-  else if (value.readOnly) {
+  else if (value.pick !== undefined) {
+    text.classList.add('inspector-pick');
+    text.setAttribute('role', 'button');
+    text.tabIndex = 0;
+    text.addEventListener('click', () => value.pick());
+    text.addEventListener('keydown', (event) => { if (event.key === 'Enter') value.pick(); });
+  } else if (value.readOnly) {
     text.classList.add('read-only');
     text.title = value.readOnly;
   }

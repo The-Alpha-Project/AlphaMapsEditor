@@ -11,6 +11,7 @@
 //   keymap.mouse(id, event, gesture)      a pointer or wheel event against an action's mouse binding; gesture
 //                                         'click', 'drag' or 'wheel'
 //   keymap.held(id)                       whether a held key's binding is down now (the camera's movement keys)
+//   keymap.chordHeld(id)                  whether a key action's binding, modifiers and key, is held now
 //   keymap.keyIs(id, event)               the key alone, whatever modifiers are held (a number field's step keys,
 //                                         whose size Shift and Ctrl change)
 //   keymap.modifier(id, event)            whether a modifier action's key (Shift, Ctrl or Alt) is held in the event
@@ -57,6 +58,8 @@ const ACTIONS = [
   ['help.keys', 'General', 'Cheat sheet: every key and mouse binding', 'global', '?', 'keys.help_keys', 'key'],
   ['command.open', 'General', 'Open the command box (a line without a dot searches)', 'global', 'Enter', 'keys.command_open', 'key'],
   ['escape', 'General', 'Close or cancel, one layer at a time (an edit, a dialog, placing, a panel, the map)', 'global', 'Escape', 'keys.escape', 'key'],
+  ['panel.next_tab', 'General', 'The focused panel\'s next tab (Overview, Quests, Path, Group)', 'global', 'Alt+.', 'keys.panel_next_tab', 'key'],
+  ['panel.prev_tab', 'General', 'The focused panel\'s previous tab', 'global', 'Alt+,', 'keys.panel_prev_tab', 'key'],
   ['edit.undo', 'Editing', 'Undo', 'global', 'Ctrl+Z', 'keys.edit_undo', 'key'],
   ['edit.redo', 'Editing', 'Redo', 'global', 'Ctrl+Y', 'keys.edit_redo', 'key'],
   ['edit.redo_alt', 'Editing', 'Redo (alternative)', 'global', 'Ctrl+Shift+Z', 'keys.edit_redo_alt', 'key'],
@@ -92,6 +95,9 @@ const ACTIONS = [
   ['view.top', 'Top view', 'Top view: straight down, on the selection or the camera (again: back)', 'global', 't', 'keys.view_top', 'key'],
   ['view.top_cut', 'Top view', 'Move the height cut (nothing above it is drawn)', 'top', 'Shift+Wheel', 'keys.view_top_cut', 'mouse'],
   ['view.top_cut_reset', 'Top view', 'Height cut back to just above the floor', 'top', 'Home', 'keys.view_top_cut_reset', 'key'],
+  ['view.top_rotate_left', 'Top view', 'Turn the top view left about its centre (camera.top_rotate_step_deg a press)', 'top', 'Shift+Q', 'keys.view_top_rotate_left', 'key'],
+  ['view.top_rotate_right', 'Top view', 'Turn the top view right about its centre', 'top', 'Shift+E', 'keys.view_top_rotate_right', 'key'],
+  ['view.top_pan', 'Top view', 'Pan: drag the ground along', 'top', 'MiddleDrag', 'keys.view_top_pan', 'mouse'],
   ['camera.forward', 'Camera', 'Forward', 'held', 'w', 'keys.camera_forward', 'held'],
   ['camera.back', 'Camera', 'Back', 'held', 's', 'keys.camera_back', 'held'],
   ['camera.left', 'Camera', 'Left', 'held', 'a', 'keys.camera_left', 'held'],
@@ -228,6 +234,16 @@ class Keymap {
     return false;
   }
 
+  // Whether a key action's whole binding is held now (its modifiers and its key, by the physical key): a held key
+  // such as q then belongs to Shift+Q (camera/fly_camera.js: the top view's turn keys and its cut keys).
+  chordHeld(id) {
+    const wanted = parse(this.binding(id));
+    if (wanted.key === null || wanted.mouse !== null) return false;
+    const has = (left, right) => this.down.has(left) || this.down.has(right);
+    return wanted.shift === has('ShiftLeft', 'ShiftRight') && wanted.ctrl === has('ControlLeft', 'ControlRight')
+      && wanted.alt === has('AltLeft', 'AltRight') && this.down.has(physicalCode(wanted.key));
+  }
+
   held(id) {
     const wanted = parse(this.binding(id));
     if (wanted.key === 'Shift') return this.down.has('ShiftLeft') || this.down.has('ShiftRight');
@@ -289,6 +305,8 @@ function keyMatches(wanted, event) {
   const key = event.key === ' ' ? 'Space' : event.key;
   if (NAMED.has(wanted.key) || /^F\d+$/.test(wanted.key)) return key === wanted.key && wanted.shift === event.shiftKey;
   if (wanted.ctrl || wanted.alt) return key.toLowerCase() === wanted.key.toLowerCase() && wanted.shift === event.shiftKey;
+  // "Shift+Q": a letter with Shift written out, either case as typed (Caps Lock)
+  if (wanted.shift && /^[a-z]$/i.test(wanted.key)) return event.shiftKey && key.toLowerCase() === wanted.key.toLowerCase();
   return key === wanted.key;   // a character as typed: Shift is in it ("M", "?")
 }
 

@@ -2,7 +2,9 @@
 // from GET /api/gameobjects/<spawn id> (app/spawns/routes.py gameobject_detail_document). No elements here.
 //
 //   goTitle(source, id) -> string                  source: the detail's template or the tile's spawn
-//   goSections(detail, { issues, edit, actions, zone }) -> sections
+//   goSections(detail, { issues, edit, actions, zone, ready, quests, pending }) -> {kind: 'go', head, tabs}
+//       for panel.show (panels/panel_manager.js): above the tabs the summary line and the actions; the tabs
+//       Overview (everything else) and Quests (the quest cards); pending(owner, key): the tabs' amber dots
 //       issues  [{kind, detail}] noted for it (issues/data_issues.js)
 //       actions the action bar's items (edits/context_actions.js, the context menu's own), or null
 //       zone    "Goldshire, Elwynn Forest" or null;  ready: 'respawn' opens Respawn time to type in
@@ -21,7 +23,7 @@
 import {
   facingDegrees, formatFacing, formatMoney, formatMoneyRange, formatRespawn, parseFacing, parseMoneyRange, parseRespawn,
 } from '../panels/units.js';
-import { questSections } from '../quests/quest_sections.js';
+import { questLinks, questSections } from '../quests/quest_sections.js';
 
 const SPAWN = 'gameobject';
 const TEMPLATE = 'gameobject_template';
@@ -67,7 +69,8 @@ export function goTitle(source, id) {
 // actions; Place; Behaviour (respawn time as one value, how it starts); Quests; then folded: More for this spawn,
 // the game object type (shared: "affects N spawns", its type's own fields first, the rest under More); Problems
 // only when there are any.
-export function goSections(detail, { issues, edit = null, actions = null, zone = null, ready = null, quests = null }) {
+export function goSections(detail, { issues, edit = null, actions = null, zone = null, ready = null, quests = null,
+  pending = () => false }) {
   const id = detail.id;
   const template = detail.template;
   const entry = detail.entry;
@@ -175,13 +178,22 @@ export function goSections(detail, { issues, edit = null, actions = null, zone =
   const questPart = quests === null || template === null ? [] : questSections({ links: detail.quests, linkOwner: QUESTS,
     entry, typeName: 'game object type', name: template.name, edit, quests: quests.store, open: quests.open,
     toggle: quests.toggle, ask: quests.ask });
-  const sections = [head, place, behaviour, ...questPart, more];
+  const sections = [place, behaviour, more];
   if (template !== null) sections.push(templateSection(detail, { field, row, set, edit }));
   if (issues.length > 0) {
     sections.push({ title: 'Problems', rows: issues.map((found) => [found.kind, {
       text: found.detail === null ? '' : JSON.stringify(found.detail), readOnly: WHY.issues }]) });
   }
-  return sections;
+  const links = template === null ? null : questLinks({ links: detail.quests, linkOwner: QUESTS, entry, edit });
+  const tabs = [
+    { id: 'overview', label: 'Overview', sections, dirty: pending(SPAWN, id) || pending(TEMPLATE, entry),
+      problem: issues.length === 0 ? null : `${issues.length} problem${issues.length === 1 ? '' : 's'}` },
+    { id: 'quests', label: 'Quests', count: links === null ? null : links.all.length,
+      sections: questPart.length > 0 ? questPart : [{ title: 'Quests', rows: [],
+        empty: template === null ? 'No type: no quests.' : 'Not shown here.' }],
+      dirty: links !== null && (links.pending || links.all.some((quest) => pending('quest_template', quest))) },
+  ];
+  return { kind: 'go', head: [head], tabs };
 }
 
 // Live editing (panels/panel_sections.js): the row's own commit, run as a preview while the value is edited

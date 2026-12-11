@@ -10,6 +10,8 @@
 //     edit       the panel's editor (inspector/spawn_inspector.js editorBase): field, set, search, label
 //     quests     the quest documents (quests/quest_store.js); open: the set of quests unfolded in this panel;
 //     toggle(quest) unfolds or folds one; ask(question) -> Promise<answer> (panels/dialog.js)
+//   questLinks({ links, linkOwner, entry, edit }) -> {starts, ends, all, pending}   the type's quests as the draft
+//     has them (all: each quest once, sorted; pending: a link changed and not saved): the Quests tab's count and dot
 //
 // The cards: "Starts", "Ends" or "Starts and ends", the title, its quest level and from level; Settings unfolds its
 // quest, x takes it off this type (one undo step). "Add a quest…" searches by title or id, asks once: Starts here,
@@ -24,19 +26,25 @@ import { LINK_KINDS, withDraftLink } from './quest_store.js';
 const QUEST_OWNER = 'quest_template';
 const ROLES = { starts: 'Starts', ends: 'Ends', both: 'Starts and ends' };
 
-export function questSections({ links, linkOwner, entry, typeName, name, edit, quests, open, toggle, ask }) {
+export function questLinks({ links, linkOwner, entry, edit }) {
   const lists = {};
   for (const column of ['starts', 'ends']) {
     const base = links[column].map((link) => link.quest).sort((a, b) => a - b);
     lists[column] = edit === null ? { value: base, pending: false } : edit.field(linkOwner, entry, column, base);
   }
+  return { ...lists, all: [...new Set([...lists.starts.value, ...lists.ends.value])].sort((a, b) => a - b),
+    pending: lists.starts.pending || lists.ends.pending };
+}
+
+export function questSections({ links, linkOwner, entry, typeName, name, edit, quests, open, toggle, ask }) {
+  const lists = questLinks({ links, linkOwner, entry, edit });
   const titles = new Map([...links.starts, ...links.ends].map((link) => [link.quest, link.title]));
   const titleOf = (quest) => quests.get(quest)?.title || titles.get(quest) || (edit?.label('quest', quest)) || `Quest ${quest}`;
   // this type's own links as the draft has them, for the settings' "started by ..., ended by ..."
   if (name) quests.typeNames.set(`${LINK_KINDS[linkOwner]}|${entry}`, name);
   const own = (quest, column) => ({ kind: LINK_KINDS[linkOwner], entry, name,
     has: lists[column].value.includes(quest) });
-  const all = [...new Set([...lists.starts.value, ...lists.ends.value])].sort((a, b) => a - b);
+  const all = lists.all;
   const setLists = (starts, ends, label) => edit.set(linkOwner, entry, {
     ...(sameList(starts, lists.starts.value) ? {} : { starts: [...starts].sort((a, b) => a - b) }),
     ...(sameList(ends, lists.ends.value) ? {} : { ends: [...ends].sort((a, b) => a - b) }) }, label);

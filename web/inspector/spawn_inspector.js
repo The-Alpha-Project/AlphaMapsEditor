@@ -20,7 +20,11 @@
 //                                         camera/camera_focus.js, for a spawn on another map)
 //   inspector.clear()                     every spawn panel closed
 //   inspector.reload(ids, entries)        the open panels of these game object spawns, or entries, fetched again
-//   inspector.selected                    the focused panel's spawn, {kind, id, key}, or null
+//   inspector.selected                    the focused panel's spawn, {kind, id, key}, or null (also while a path
+//                                         point is selected: its NPC's panel is focused, on the Path tab)
+//   inspector.showTab(key, tab)           the spawn's panel opened or focused on a tab ('overview', 'quests', 'path',
+//                                         'group'); inspector.onTab(listener(key, tab)); inspector.showKind(kind)
+//   inspector.setPathTab(pathTab)         the NPC panels' Path tab (paths/path_tab.js)
 //   inspector.applySettings()
 //
 // One panel per spawn: several can be open at once (the panel manager stacks them), and a right-click on a
@@ -54,6 +58,7 @@ import { escapeInside } from '../panels/panel_sections.js';
 import { Box3, Vector3 } from 'three';
 import { SpawnPicker } from './go_picker.js';
 import { goSections, goTitle, tileSections } from './go_sections.js';
+import { groupTab as groupSections } from './group_sections.js';
 import { npcSections, npcTileSections, npcTitle } from './npc_sections.js';
 import { SelectionOutline } from './selection_outline.js';
 
@@ -127,12 +132,15 @@ export class SpawnInspector {
     }
     this.picker = new SpawnPicker();
     this.focusListeners = [];
+    this.tabListeners = [];
+    this.pathTab = null;       // the Path tab's builder (paths/path_tab.js), from setPathTab
     this.open = new Map();     // 'g<id>' | 'c<id>' -> {kind, id, key, map, detail, outline, hovered}
     view.onMapChange(() => { for (const item of this.open.values()) item.outline.hide(); });
     setInterval(() => this.findOutlines(), OUTLINE_CHECK_MS);
   }
 
   get selected() {
+    if (this.pathTab !== null && this.pathTab.editor.selected !== null) return null;   // a path point is
     const key = this.panels.focused === null ? null : keyOf(this.panels.focused);
     const item = key === null ? undefined : this.open.get(key);
     return item === undefined ? null : { kind: item.kind, id: item.id, key };
@@ -228,6 +236,7 @@ export class SpawnInspector {
         if (focused) for (const listener of this.focusListeners) listener(key);
       },
       onHover: (hovered) => { item.hovered = hovered; this.emphasise(); },
+      onTab: (tab) => { for (const listener of this.tabListeners) listener(key, tab); },
     });
     this.emphasise();
     panel.showMessage('Loading…');
@@ -293,7 +302,8 @@ export class SpawnInspector {
     const panel = this.panels.get(panelId(item.key));
     if (panel === undefined || item.detail === null) return;
     if (panel.body.querySelector('.inline-editor') !== null) return;   // not under an editor in use
-    const scroll = panel.body.scrollTop;
+    const scroll = panel.scroller.scrollTop;
+    const tab = panel.tab;
     const issues = KINDS[item.kind].issues(item.detail);
     const locked = this.changes === null ? null : this.changes.locked;
     const edit = this.changes === null ? null : this.editorFor(item);
@@ -314,15 +324,50 @@ export class SpawnInspector {
         }
       }));
     }
+    if (ready !== null) panel.selectTab('overview', { remember: false });   // the field is there
+    // the tabs' amber dots: the rows the draft changes
+    const changed = new Set((this.changes === null ? [] : this.changes.pending())
+      .map((field) => `${field.owner}|${field.key}`));
+    const pending = (owner, key) => changed.has(`${owner}|${key}`);
     if (item.kind === 'c') {
-      const path = this.paths === null ? null : this.paths.pathOf(item.id);
-      panel.show(npcSections(item.detail, { issues, edit, actions, zone, path, ready, pathActions,
-        quests: this.questTools(item), extra: this.reference ? this.reference.sections(item) : [] }), { locked });
+      const extra = this.reference ? this.reference.sections(item) : [];
+      const movement = this.draftValue(item, 'movement_type', item.detail.values.spawn.movement_type);
+      const pathTab = this.pathTab === null ? null : this.pathTab.tab(item.id, { stored: item.detail.movement.path,
+        movement, pathActions, extra });
+      const groupTab = groupSections(item.detail, { pick: (spawn) => this.showTab(`c${spawn}`, 'group') });
+      panel.show(npcSections(item.detail, { issues, edit, actions, zone, ready, quests: this.questTools(item),
+        pathTab, groupTab, pending }), { locked });
     } else {
-      panel.show(goSections(item.detail, { issues, edit, actions, zone, ready, quests: this.questTools(item) }),
-        { locked });
+      panel.show(goSections(item.detail, { issues, edit, actions, zone, ready, quests: this.questTools(item),
+        pending }), { locked });
     }
-    panel.body.scrollTop = scroll;
+    if (panel.tab === tab) panel.scroller.scrollTop = scroll;
+  }
+
+  // The open panels of one kind ('c' or 'g') drawn again (the Path tab follows the path draft and its selection).
+  showKind(kind) {
+    for (const item of this.open.values()) if (item.kind === kind) this.show(item);
+  }
+
+  // The spawn's panel opened (or focused) on a tab: 'path' for a selected path point, 'group' from a group's list.
+  // Choosing a tab so does not count as the user's choice of tab for the next panel.
+  showTab(key, tab) {
+    const panel = this.openOrFocus(key);
+    if (panel !== undefined && panel !== null) panel.selectTab(tab, { remember: false });
+    return panel;
+  }
+
+  // listener(key, tab) after a spawn's panel changed its tab (edits/selection.js: a path point's selection ends when
+  // its NPC's panel leaves the Path tab).
+  onTab(listener) {
+    this.tabListeners.push(listener);
+  }
+
+  // The Path tab's builder (paths/path_tab.js) and whether a path point is selected (inspector.selected is then
+  // null: Delete, Ctrl+D and the other keys on the selection are the point's).
+  setPathTab(pathTab) {
+    this.pathTab = pathTab;
+    this.showKind('c');
   }
 
   // The quest cards' tools for a panel (quests/quest_sections.js): the quest documents, the quests unfolded in it

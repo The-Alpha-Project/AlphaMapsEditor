@@ -87,17 +87,3 @@ export class CheatSheet {
     this.element = root;
   }
 }
-
-// The bindings as command output lines (.help), grouped by area.
-export function keyLines() {
-  const lines = ['Keys and mouse (? shows them all; each is a setting):'];
-  let area = null;
-  for (const action of keymap.actions()) {
-    if (action.area !== area) {
-      area = action.area;
-      lines.push(`  ${area}:`);
-    }
-    lines.push(`    ${action.binding} - ${action.label}`);
-  }
-  return lines;
-}

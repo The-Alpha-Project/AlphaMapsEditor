@@ -8,7 +8,9 @@
 // A line is ".<name> <arguments>"; the name is case-insensitive, arguments
 // are split on whitespace (`raw` keeps the text after the name as typed). A line without the dot goes to the
 // fallback when one is set (commands.setFallback(run): the search, search/search_commands.js).
-// .help lists every command, then the sections added with addHelp() (the keys).
+// .help lists the chat commands only, and ends with how to see the keys (the ? cheat sheet, input/cheat_sheet.js).
+
+import { keymap } from '../input/keymap.js';
 
 export function info(text) {
   return { text, kind: 'info' };
@@ -21,21 +23,15 @@ export function error(text) {
 export class Commands {
   constructor() {
     this.commands = new Map();   // name -> {usage, help, run}
-    this.helpSections = [];      // functions returning lines, read when .help runs
     this.register('help', {
       usage: '.help',
-      help: 'list the commands and keys',
+      help: 'list the commands',
       run: async () => [
         info('Commands:'),
         ...[...this.commands.values()].map((command) => info(`  ${command.usage} - ${command.help}`)),
-        ...this.helpSections.flatMap((section) => section().map(info)),
+        info(`Press ${keymap.binding('help.keys')} for all keys.`),
       ],
     });
-  }
-
-  // section(): lines of text added after the commands in .help.
-  addHelp(section) {
-    this.helpSections.push(section);
   }
 
   setFallback(run) {

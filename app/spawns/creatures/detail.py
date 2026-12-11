@@ -18,7 +18,9 @@ each table; read only. No queries of its own.
      "equipment_users": spawns carrying the equipment set (what an edit of the set affects)
      "addon_defaults": the values a spawn without a creature_addon row behaves as (its row starts from them)
      "quests":  {"starts": [{quest, title, ignored}], "ends": [...]}
-     "movement": {"path": {source, points, waits_ms, first} | null, "group": {leader, members, moving} | null}
+     "movement": {"path": {source, points, waits_ms, first} | null,
+                  "group": {leader, leader_name, leader_exists, members: [{spawn, distance, angle, flags,
+                            name, exists}], flags, moving, self_row} | null}
      "pools":   [{kind, pool, chance, description, flags}]  (MyISAM: shown, not editable)
      "display": {"id", "model"}   the display it shows (the addon's, else the template's first)}
 """

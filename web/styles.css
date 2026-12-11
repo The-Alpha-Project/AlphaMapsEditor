@@ -329,6 +329,35 @@ tr.invalid input { border-color: var(--error); }
 .dock-panel-bar button { width: 1.6rem; height: 1.6rem; padding: 0; font-size: 1rem; }
 .dock-panel-bar button:hover, .inspector-copy button:hover { border-color: #5a7fae; }
 .dock-panel-body { overflow-y: auto; min-height: 0; padding: .1rem .7rem .7rem; font-size: 13px; }
+/* Panel tabs (panels/panel_manager.js showTabs): the head and the strip stay, only the tab's content scrolls. */
+.dock-panel-body.tabbed { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.dock-panel-body[hidden] { display: none; }   /* collapsed: the title bar only (beats display: flex) */
+.dock-panel-body.tabbed > .panel-head { flex: none; padding: .1rem .7rem 0; }
+.panel-head .inspector-section:first-child h3:empty { display: none; }
+.panel-tabs { flex: none; display: flex; gap: .1rem; padding: .45rem .5rem 0; border-bottom: 1px solid var(--border); }
+.panel-tab {
+  position: relative; background: none; color: var(--muted); border: 1px solid transparent; border-bottom: none;
+  border-radius: 4px 4px 0 0; padding: .25rem .55rem .3rem; font: inherit; font-size: 12px; cursor: pointer;
+  margin-bottom: -1px; white-space: nowrap;
+}
+.panel-tab:hover { color: var(--text); }
+.panel-tab.on { color: var(--text); background: rgba(18, 21, 26, .92); border-color: var(--border); }
+.panel-tab-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.panel-tab-dot { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; margin-left: .3rem;
+  vertical-align: .08em; }
+.panel-tab-dot.dirty { background: #ffd479; }
+.panel-tab-dot.problem { background: #ff6b5e; }
+.panel-tab-content { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding: 0 .7rem .7rem; }
+/* The selected one: a path point in its NPC's Path tab, a row of a list (a point, a group member). */
+.inspector-section.section-current {
+  margin-top: .6rem; padding: 0 .5rem .5rem; border: 1px solid #3f6aa0; border-radius: 6px;
+  background: rgba(91, 141, 214, .08);
+}
+.inspector-section.section-current h3 { color: #9bc4ff; }
+.inspector-pick { cursor: pointer; color: #c6d8f0; }
+.inspector-pick:hover { color: #9bc4ff; text-decoration: underline; }
+.row-current { background: rgba(91, 141, 214, .16); }
+dt.row-current { color: #9bc4ff; }
 
 /* The spawn inspector (inspector/spawn_inspector.js). */
 .inspector-section h3 { margin: .8rem 0 .3rem; font-size: .75rem; }
