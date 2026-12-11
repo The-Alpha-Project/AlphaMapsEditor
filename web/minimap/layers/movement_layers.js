@@ -200,3 +200,124 @@ function drawFormations(frame, document, ignored, context) {
     context.fill();
   }
 }
+
+// The selected NPC (its panel focused, or a point of its path selected: the 3D path view's `only`) on both maps,
+// whatever the layers above and O say: its whole path set apart (a dark halo and a white edge under its colour),
+// every point numbered with its stop, and its formation (a line from each member to the leader, the members as
+// rings). A member walks its leader's path: that path is shown. Not in the layer menu (always drawn), order 40:
+// above every layer but the search's.
+//   world.paths.only            the selected NPC's spawn id, or null (paths/path_view.js setOnly)
+//   world.pathOfSpawn(id)       its path as the draft has it (paths/path_draft.js pathOf), or null
+export function registerSelectedLayer(layers) {
+  const version = (context) => `${context.world.movementStore.version}|${context.world.pathsVersion()}|`
+    + `${context.world.paths?.only ?? ''}`;
+  layers.register({ id: 'movement.selected', group: 'Movement', label: 'The selected NPC\'s path and group',
+    menu: false, order: 40, version, draw: drawSelected });
+}
+
+// The group the spawn is in, from the loaded movement tiles: {leader, links} or null.
+function groupOf(frame, spawn) {
+  const tiles = [...frame.world.movementStore.tiles.values()].filter((tile) => tile.state === 'loaded');
+  let leader = null;
+  for (const tile of tiles) {
+    for (const link of tile.document.formations) {
+      if (link.member === spawn || link.leader === spawn) { leader = link.leader; break; }
+    }
+    if (leader !== null) break;
+  }
+  if (leader === null) return null;
+  const links = [];
+  const seen = new Set();
+  for (const tile of tiles) {
+    for (const link of tile.document.formations) {
+      if (link.leader !== leader || seen.has(link.member)) continue;
+      seen.add(link.member);
+      links.push(link);
+    }
+  }
+  return { leader, links };
+}
+
+function drawSelected(frame) {
+  const world = frame.world;
+  const spawn = world.paths?.only ?? null;
+  if (spawn === null || typeof world.pathOfSpawn !== 'function') return;
+  const context = frame.context;
+  const group = groupOf(frame, spawn);
+  const walker = group === null ? spawn : group.leader;
+  const color = colorOf(walker);
+  const radius = frame.small ? 3 : 4.5;
+  if (group !== null) {
+    context.lineWidth = frame.small ? 1.5 : 2;
+    for (const link of group.links) {
+      const from = frame.toScreen(link.member_position[0], link.member_position[1]);
+      const to = frame.toScreen(link.leader_position[0], link.leader_position[1]);
+      context.strokeStyle = 'rgba(0, 0, 0, .7)';
+      context.lineWidth = frame.small ? 3 : 4;
+      context.beginPath();
+      context.moveTo(...from);
+      context.lineTo(...to);
+      context.stroke();
+      context.strokeStyle = color;
+      context.lineWidth = frame.small ? 1.5 : 2;
+      context.stroke();
+      context.beginPath();
+      context.arc(...from, radius, 0, Math.PI * 2);
+      context.strokeStyle = link.member === spawn ? '#ffffff' : color;
+      context.lineWidth = 2;
+      context.stroke();
+    }
+    const first = group.links[0];
+    if (first !== undefined) {
+      const at = frame.toScreen(first.leader_position[0], first.leader_position[1]);
+      context.beginPath();
+      context.arc(...at, radius + 2, 0, Math.PI * 2);
+      context.strokeStyle = walker === spawn ? '#ffffff' : color;
+      context.lineWidth = 2.5;
+      context.stroke();
+    }
+  }
+  const path = world.pathOfSpawn(walker);
+  if (path === null || path.points.length === 0) return;
+  const screen = path.points.map(([, x, y]) => frame.toScreen(x, y));
+  const closed = !path.script_only && screen.length > 2;
+  const trace = () => {
+    context.beginPath();
+    context.moveTo(...screen[0]);
+    for (const point of screen.slice(1)) context.lineTo(...point);
+    if (closed) context.closePath();
+  };
+  context.setLineDash([]);
+  context.lineJoin = 'round';
+  trace();
+  context.strokeStyle = 'rgba(0, 0, 0, .75)';
+  context.lineWidth = frame.small ? 5 : 7;
+  context.stroke();
+  context.strokeStyle = '#ffffff';
+  context.lineWidth = frame.small ? 3 : 4.5;
+  context.stroke();
+  context.setLineDash(path.script_only ? [4, 3] : []);
+  context.strokeStyle = color;
+  context.lineWidth = frame.small ? 1.75 : 2.5;
+  context.stroke();
+  context.setLineDash([]);
+  const who = npcText(npcOf(frame, walker), walker);
+  path.points.forEach(([point, x, y, z, , wait], index) => {
+    const [sx, sy] = screen[index];
+    context.beginPath();
+    context.arc(sx, sy, radius, 0, Math.PI * 2);
+    context.fillStyle = color;
+    context.fill();
+    context.strokeStyle = '#ffffff';
+    context.lineWidth = 1.5;
+    context.stroke();
+    const text = wait > 0 ? `${index + 1} · ${formatWait(wait)}` : `${index + 1}`;
+    frame.label(text, sx + radius, sy, { font: NUMBER_FONT, color: '#ffffff', priority: 3 });
+    const spot = { world: { x, y, z }, edit: { spawn: walker, owner: path.owner ?? null, key: path.key ?? null, point,
+      index, world: [x, y, z], path } };
+    frame.hoverable(sx, sy, spot, () => ({ color, name: who.name,
+      detail: `Node ${index + 1} of ${path.points.length}${wait > 0 ? ` · waits ${formatWait(wait)}` : ''} · ${who.ids}`
+        + (walker === spawn ? '' : ' · its leader\'s path, which the group walks'),
+      go: { x, y, z, how: 'near' } }));
+  });
+}

@@ -58,7 +58,7 @@ import { SearchState } from './search/search_state.js';
 import { registerSearchCommands } from './search/search_commands.js';
 import { SearchIn3D } from './search/search_3d.js';
 import { registerTopDownPrototype } from './minimap/layers/topdown_prototype.js';
-import { registerMovementLayers } from './minimap/layers/movement_layers.js';
+import { registerMovementLayers, registerSelectedLayer } from './minimap/layers/movement_layers.js';
 import { registerPlaceLayers } from './minimap/layers/place_layers.js';
 import { registerSpawnLayers } from './minimap/layers/spawn_layers.js';
 import { registerWorkLayers } from './minimap/layers/work_layers.js';
@@ -306,6 +306,9 @@ async function startWorld(settings, { changes, toolbar }) {
     };
     registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor, selection, menu, actions,
       settings, report });
+    // the selected NPC's whole path and its group on both maps, whatever O and the other layers say: last, on top
+    view.pathOfSpawn = (id) => pathDraft.pathOf(id);
+    registerSelectedLayer(view.minimapLayers);
     wireModeButtons(toolbar, { view, changes, settings, inspector });
     registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);

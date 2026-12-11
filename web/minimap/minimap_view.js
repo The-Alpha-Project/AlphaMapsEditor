@@ -3,7 +3,9 @@
 // names, paths ...) and the clicks on it belong to the layer owner (minimap/minimap_layers.js). Two modes:
 //
 //   small  a square in the top-right corner (minimap.size_px), centred on the
-//          camera at minimap.zoom, following it; no dragging or zooming. North up, or turned with the camera
+//          camera, following it; no dragging. The wheel over it (keys.minimap_zoom) zooms in and out about the
+//          camera, one level a notch, within minimap.zoom_min..minimap.zoom_max; the level is kept per browser
+//          (localStorage ZOOM_KEY), minimap.zoom until the wheel is first used. North up, or turned with the camera
 //          (the layers' "Map behaviour" choice): then the Leaflet map, a square as large as the corner's
 //          diagonal, is turned so the camera looks up.
 //   full   the whole page, opened at minimap.full_zoom centred on the
@@ -24,6 +26,7 @@ import { CRS, DomUtil, GridLayer, Map as LeafletMap } from 'leaflet';
 import { keymap } from '../input/keymap.js';
 
 const MAX_ZOOM = 10;
+const ZOOM_KEY = 'alphamapsedit.minimapZoom';   // the small map's zoom level, per browser
 const INSTANCE_ZOOM = 8;   // the full-screen map of a map that is not a continent opens this close (instances are small)
 
 export class MinimapView {
@@ -67,6 +70,7 @@ export class MinimapView {
       tileSize: index.tile_pixels, minZoom: 0, maxZoom: MAX_ZOOM, maxNativeZoom: index.native_zoom,
     }).addTo(this.map);
     this.listenForKeys();
+    this.container.addEventListener('wheel', (event) => this.onWheel(event), { passive: false });
     this.layers = layers;
     this.applySettings();
     this.updateVisibility();
@@ -82,6 +86,32 @@ export class MinimapView {
     DomUtil.removeClass(this.container, 'minimap-full');
     DomUtil.removeClass(this.container, 'minimap-small');
     this.container.style.visibility = '';
+  }
+
+  // The small map's zoom: the browser's own level (the wheel), else minimap.zoom; within the settings' limits.
+  zoom() {
+    let stored = null;
+    try { stored = window.localStorage.getItem(ZOOM_KEY); } catch { /* private mode */ }
+    const wanted = stored === null || Number.isNaN(Number(stored)) ? this.settings.value('minimap.zoom') : Number(stored);
+    return this.clampZoom(wanted);
+  }
+
+  clampZoom(zoom) {
+    const low = Number(this.settings.value('minimap.zoom_min') ?? 0);
+    const high = Number(this.settings.value('minimap.zoom_max') ?? MAX_ZOOM);
+    return Math.min(Math.max(Math.round(zoom), Math.max(0, low)), Math.min(MAX_ZOOM, high));
+  }
+
+  // The wheel over the small map: one level a notch, about the camera (it stays centred), kept per browser.
+  onWheel(event) {
+    if (this.full || !keymap.mouse('minimap.zoom', event, 'wheel')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.deltaY === 0) return;
+    const next = this.clampZoom(this.zoom() + (event.deltaY < 0 ? 1 : -1));
+    try { window.localStorage.setItem(ZOOM_KEY, String(next)); } catch { /* private mode: this page only */ }
+    this.lastCentre = null;
+    this.follow({ x: this.camera.x, y: this.camera.y }, this.camera.facing);
   }
 
   applySettings() {
@@ -121,7 +151,7 @@ export class MinimapView {
       this.inner.style.transform = `rotate(${facing}rad)`;
     }
     if (!this.full) {
-      const zoom = this.settings.value('minimap.zoom');
+      const zoom = this.zoom();
       const moved = this.lastCentre === null
         || Math.hypot(world.x - this.lastCentre.x, world.y - this.lastCentre.y) * 2 ** zoom >= this.scale * 0.5;
       if (moved || this.map.getZoom() !== zoom) {

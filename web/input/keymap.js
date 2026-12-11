@@ -32,7 +32,7 @@
 //            exactly ("Ctrl+LeftClick" is not a plain LeftClick)
 // Scopes say where an action applies, for the conflict check: 'global' (everywhere, outside inputs), '3d', 'map'
 // (the full-screen map), 'placing' (the placement mode), 'drawing' (a new path node follows the pointer),
-// 'map item' (on a node or dot of the full-screen map), 'field' (a number field being edited), 'command box'.
+// 'map item' (on a node or dot of the full-screen map), 'minimap' (over the small map), 'field' (a number field being edited), 'command box'.
 // Two actions conflict when their bindings are the same and their scopes meet (global meets every scope; a
 // held key meets the key actions of 3d). The page warns once per new conflict (onConflict), and the cheat
 // sheet marks them.
@@ -112,6 +112,7 @@ const ACTIONS = [
   ['camera.zoom', 'Camera', 'Zoom: the camera towards the pointer (after F: towards the selection); the top view: in and out', '3d', 'Wheel', 'keys.camera_zoom', 'mouse'],
   ['camera.focus', 'Camera', 'Focus: the camera in front of the selection, looking at it', 'global', 'f', 'keys.camera_focus', 'key'],
   ['map.go', 'Map', 'Go there (full-screen map; the small map: always)', 'map', 'LeftClick', 'keys.map_go', 'mouse'],
+  ['minimap.zoom', 'Map', 'Zoom the small map in and out, about the camera (kept per browser)', 'minimap', 'Wheel', 'keys.minimap_zoom', 'mouse'],
   ['map.drag', 'Map', 'Move the selected path node, NPC or game object (full-screen map)', 'map item', 'LeftDrag', 'keys.map_drag', 'mouse'],
   ['map.select', 'Map', 'Select a path node, an NPC or a game object (full-screen map)', 'map item', 'LeftClick', 'keys.map_select', 'mouse'],
   ['field.step_up', 'Fields', 'Step a number up (also the wheel over a field being edited)', 'field', 'ArrowUp', 'keys.field_step_up', 'key'],
