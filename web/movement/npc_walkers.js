@@ -122,6 +122,7 @@ export class NpcWalkers {
     let placed = 0;
     let lookups = 0;
     for (const [key, walker] of this.walkers) {
+      if (clock.only != null && key !== clock.only) continue;   // playing one NPC: the others stay where they stand
       const instance = models.instances.get(key);   // undefined: the NPC is drawn as a marker only
       const entry = this.spawns.entries.get(key);
       if (instance === undefined && entry === undefined) continue;

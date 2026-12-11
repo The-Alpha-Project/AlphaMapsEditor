@@ -51,9 +51,13 @@ export class ContextActions {
       edit({ label: 'Pick up', key: this.key('stack.pickup'), run: () => this.report(this.carry.takeSpawn(kind, id)) }),
       ...(npc ? [edit({ label: this.editor.paths.pathOf(id) === null ? 'Give it a path…' : 'Add path points…',
         key: this.key('path.new_node'), run: () => loaded(() => this.report(this.editor.startNew())) })] : []),
+      ...(npc && this.editor.paths.pathOf(id) !== null ? this.pathItems(id, edit) : []),
       ...(npc && this.walksOrHasPath(id) ? [edit({ label: 'Remove path',
         title: 'It stands still; its own path goes (one undo step)', run: () => this.report(this.editor.removePath(id)) })]
         : []),
+      ...(npc ? [{ label: 'Play only this NPC', key: this.key('view.play_one'),
+        title: 'It walks, stops and plays its emotes; the rest of the world stands still',
+        run: () => loaded(() => keymap.trigger('view.play_one')) }] : []),
       'separator',
       { label: 'Copy id', run: () => this.copy(String(id), `${npc ? 'NPC' : 'Game object'} spawn id ${id} copied.`) },
       { label: 'Copy .tel line', run: () => this.copyTel(this.inspector.placeOf(key)) },
@@ -95,12 +99,23 @@ export class ContextActions {
         edit({ label: 'Pick up', key: this.key('stack.pickup'), run: () => this.report(this.carry.takeNode(node)) }),
         'separator',
         { label: 'Copy .tel line', run: () => this.copyTel({ x: node.world[0], y: node.world[1], z: node.world[2] }) },
+        ...this.pathItems(node.spawn, edit),
         edit({ label: 'Remove the whole path', title: 'The NPC stands still; its own path goes (one undo step)',
           run: () => this.report(this.editor.removePath(node.spawn)) }),
         edit({ label: 'Delete point', key: this.key('spawn.delete'), danger: true,
           run: () => this.report(this.editor.deleteNode(node)) }),
       ],
     };
+  }
+
+  // The path tools for an NPC's whole path (paths/path_editor.js), each one undo step.
+  pathItems(spawnId, edit) {
+    return [
+      edit({ label: 'Put all points on the ground', title: 'Each point onto the floor nearest its height (one undo step)',
+        run: () => this.report(this.editor.groundPath(spawnId)) }),
+      edit({ label: 'Reverse the path', title: 'It walks the same points the other way round (one undo step)',
+        run: () => this.report(this.editor.reversePath(spawnId)) }),
+    ];
   }
 
   // An NPC that walks a path, or has one in the draft.

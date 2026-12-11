@@ -85,6 +85,7 @@ const ACTIONS = [
   ['path.end', 'Paths', 'End drawing (every click drops a point until then)', 'drawing', 'Enter', 'keys.path_end', 'key'],
   ['view.paths', 'View', 'Show or hide NPC paths, wander circles and formations', 'global', 'o', 'render.paths_key', 'key'],
   ['view.play', 'View', 'Play or stop all motion (stopping resets to the data)', 'global', 'p', 'render.play_key', 'key'],
+  ['view.play_one', 'View', 'Play only the selected NPC (its walk, stops and emotes; the rest stands still), or stop', 'global', 'P', 'keys.play_one', 'key'],
   ['view.stats', 'View', 'Stats box', 'global', 'i', 'render.stats_toggle_key', 'key'],
   ['view.map', 'View', 'Full-screen map', 'global', 'm', 'minimap.toggle_key', 'key'],
   ['view.minimap', 'View', 'Hide or show the small minimap', 'global', 'M', 'minimap.hide_key', 'key'],

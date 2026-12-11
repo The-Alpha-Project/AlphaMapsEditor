@@ -24,6 +24,8 @@
 //   editor.duplicateNode(node) -> lines   a copy (stop, facing, script) half way to the next point, on the floor there
 //   editor.removePath(spawnId) -> lines   the NPC stands still and its own path goes, one undo step; a path its NPC
 //                                   type shares stays (other spawns walk it): only the NPC stops walking it
+//   editor.groundPath(spawnId) -> lines   every point onto the floor nearest its height, one undo step
+//   editor.reversePath(spawnId) -> lines  the walking order turned round (the first point stays first), one undo step
 //   editor.onSelect(listener)       listener(node | null) when the selected node changes (the node panel)
 //
 // In 3D: a left click on a node selects it (a ring; edits/selection.js, as a spawn); nodes are drawn with the path
@@ -330,6 +332,50 @@ export class PathEditor {
     this.follow();
     this.select(this.findNode(node.owner, node.key, node.spawn, point));
     return this.withShared(node.owner, node.key, []);
+  }
+
+  // The NPC's path to edit as a whole (its own or its type's), or error lines.
+  wholePath(spawnId) {
+    if (this.changes.locked !== null) return [error(`${this.changes.locked}.`)];
+    const path = this.paths.pathOf(spawnId);
+    if (path === null || path.points.length === 0) return [error(`NPC ${spawnId} has no path.`)];
+    if (path.owner === null) return [error('A special path (creature_movement_special) is read only.')];
+    return path;
+  }
+
+  // Every point onto the floor nearest its own height (the terrain and the buildings straight below it, from
+  // what is loaded: renderer/floor_near.js), one undo step. Points with no floor loaded stay.
+  groundPath(spawnId) {
+    const path = this.wholePath(spawnId);
+    if (Array.isArray(path)) return path;
+    const nodes = this.paths.allNodes(path.owner, path.key);
+    let moved = 0;
+    let most = 0;
+    const next = nodes.map((item) => {
+      const floor = this.floorNear === null ? null : this.floorNear(item[1], item[2], item[3]);
+      if (floor === null || floor === undefined || Math.abs(floor - item[3]) < 0.05) return item;
+      moved += 1;
+      most = Math.max(most, Math.abs(floor - item[3]));
+      return [item[0], item[1], item[2], round(floor), ...item.slice(4)];
+    });
+    if (moved === 0) return [info('Every point is on the ground already.')];
+    if (!this.changes.edit([{ owner: path.owner, key: path.key, field: POINTS, from: nodes, to: next }],
+      `put the points of NPC ${spawnId}'s path on the ground`)) return [error('The points could not be moved.')];
+    return this.withShared(path.owner, path.key, [info(`${moved} point${moved === 1 ? '' : 's'} put on the ground `
+      + `(the most by ${most.toFixed(1)} yd) - Ctrl+Z undoes.`)]);
+  }
+
+  // The walking order turned round: the first point stays first, the rest come in reverse (each point keeps its
+  // stop, facing and script), one undo step.
+  reversePath(spawnId) {
+    const path = this.wholePath(spawnId);
+    if (Array.isArray(path)) return path;
+    const nodes = this.paths.allNodes(path.owner, path.key);
+    if (nodes.length < 3) return [info('A path of two points walks the same both ways.')];
+    const next = [nodes[0], ...nodes.slice(1).reverse()];
+    if (!this.changes.edit([{ owner: path.owner, key: path.key, field: POINTS, from: nodes, to: next }],
+      `reverse NPC ${spawnId}'s path`)) return [error('The path could not be reversed.')];
+    return this.withShared(path.owner, path.key, [info(`NPC ${spawnId} walks its path the other way round - Ctrl+Z undoes.`)]);
   }
 
   removePath(spawnId) {

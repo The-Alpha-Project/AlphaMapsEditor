@@ -367,7 +367,8 @@ export class WorldView {
       else this.resetMotion();
       for (const listener of this.playListeners) listener(clock.playing);
     }
-    if (clock.seconds > 0) this.liquidMaterials.animate(clock.seconds);
+    const only = clock.only;   // playing one NPC only (path tools): nothing else moves, liquids and clouds included
+    if (clock.seconds > 0 && only === null) this.liquidMaterials.animate(clock.seconds);
     // Walking NPCs (movement/npc_walkers.js) stand where the clock's seconds put them, playing or not, so an
     // instance that streams in while stopped is placed too; their worn items follow.
     this.walkers.update(clock, this.camera.world);
@@ -376,6 +377,13 @@ export class WorldView {
     if (!clock.playing) return;
     const radius = this.settings.value('render.play_radius');
     const budget = { left: SKELETON_BUDGET_MS };   // posing skeletons, shared by spawns and doodads, nearest kind first
+    if (only !== null) {
+      const instance = this.spawns.models.instances.get(only);
+      if (instance !== undefined) this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget,
+        new Set([instance.variant.key]));
+      this.spawns.followWorn();
+      return;
+    }
     this.spawns.models.animate(clock.seconds, frameSeconds, radius, budget);
     this.doodads.models.animate(clock.seconds, frameSeconds, radius, budget);
     this.spawns.followWorn();   // again: the skeletons posed this frame
@@ -437,7 +445,8 @@ export class WorldView {
     const uploadMb = this.settings.value(isFirefox() ? 'streaming.texture_upload_mb_firefox' : 'streaming.texture_upload_mb');
     this.pool.uploadSome(uploadMb * 1024 * 1024);
     this.pool.flush();
-    this.sky.update({ camera: this.camera.camera, light: this.light, clock: this.playClock,
+    this.sky.update({ camera: this.camera.camera, light: this.light,
+      clock: this.playClock.only === null ? this.playClock : { playing: false, seconds: 0 },
       frameSeconds: Math.min(interval / 1000, MAX_FRAME_SECONDS), underWater: this.liquid !== CAMERA_LIQUID.none,
       lineOfSight: this.lineOfSight });
     const rendering = performance.now();

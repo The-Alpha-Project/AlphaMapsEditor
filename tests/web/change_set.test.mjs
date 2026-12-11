@@ -218,3 +218,24 @@ test('locked (playing): no new edits or previews, but undo, redo and save work o
   assert.equal(changes.locked, null);
   assert.equal(changes.edit([x(2, 3)], 'move'), true);
 });
+
+test('an expander brings more changes into the same undo step and the same preview, never over the edit\'s own', () => {
+  const changes = new ChangeSet({ saver: async () => ({ saved: {} }) });
+  const seen = [];
+  changes.addExpander((list, { preview }) => {
+    seen.push(preview);
+    const move = list.find((change) => change.field === 'position_x');
+    if (move === undefined) return [];
+    return [{ owner: 'creature_movement', key: 7, field: 'points', from: [[1, 0]], to: [[1, move.to - move.from]] },
+      { owner: 'creature', key: 7, field: 'position_x', from: 0, to: 999 }];   // the edit's own field: ignored
+  });
+  changes.preview(() => changes.edit([{ owner: 'creature', key: 7, field: 'position_x', from: 0, to: 2 }], 'move'));
+  assert.deepEqual(changes.valueOf('creature_movement', 7, 'points'), { value: [[1, 2]] });
+  changes.endPreview();
+  changes.edit([{ owner: 'creature', key: 7, field: 'position_x', from: 0, to: 3 }], 'move');
+  assert.deepEqual(seen, [true, false]);
+  assert.deepEqual(changes.valueOf('creature', 7, 'position_x'), { value: 3 });
+  assert.deepEqual(changes.valueOf('creature_movement', 7, 'points'), { value: [[1, 3]] });
+  assert.equal(changes.undo(), true);   // one step: both back
+  assert.equal(changes.count, 0);
+});

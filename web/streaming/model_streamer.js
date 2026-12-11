@@ -344,10 +344,11 @@ export class ModelStreamer {
   // The play key: every ready variant with something to move and drawn within `radius` yards moves (texture
   // animations, particles; mdx/mdx_model.js animate).
   // budget: {left: ms}, shared by the streamers this frame, for posing skeletons.
-  animate(seconds, step, radius, budget) {
+  animate(seconds, step, radius, budget, only = null) {   // only: a set of variant keys (playing one NPC)
     const skeletons = [];
     const now = performance.now();
-    for (const record of this.models.values()) {
+    for (const [variant, record] of this.models) {
+      if (only !== null && !only.has(variant)) continue;
       if (record.state !== 'ready' || record.shown === 0 || record.distance > radius) continue;
       const model = record.model;
       if (model.moves) model.animate(seconds, step);

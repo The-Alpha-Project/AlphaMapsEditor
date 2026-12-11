@@ -32,6 +32,9 @@
 //   changes.endPreview()                the preview gone (Esc, or just before the edit is committed)
 //   changes.shown() -> fields           pending() with the preview over it: what the views show
 //
+//   changes.addExpander(fn)             fn(changes, {preview}) -> more changes made with them, in the same undo step
+//                                       (and the same preview): an edit that brings another along (paths/
+//                                       path_follow.js: an NPC's own path moves with it); one level, never again
 //   changes.lock(reason), changes.unlock(), changes.locked   no new edits while locked (reason: a line for the
 //                                       user, e.g. while playing: "Press P to stop playing and edit"); edit() and
 //                                       preview() do nothing then (edit returns false); undo, redo and save keep
@@ -64,6 +67,7 @@ export class ChangeSet {
     this.previews = new Map();   // 'owner|key|field' -> {owner, key, field, value}: the live edit's preview
     this.previewing = false;
     this.locked = null;   // why new edits are refused, or null
+    this.expanders = [];   // addExpander
   }
 
   lock(reason) {
@@ -121,8 +125,27 @@ export class ChangeSet {
     this.listeners.push(listener);
   }
 
-  edit(changes, label) {
+  addExpander(fn) {
+    this.expanders.push(fn);
+  }
+
+  // The changes with what the expanders bring along (fields the edit itself sets are not overwritten).
+  expand(changes) {
+    if (this.expanders.length === 0) return changes;
+    const own = new Set(changes.map((change) => fieldKey(change.owner, change.key, change.field)));
+    const more = [];
+    for (const fn of this.expanders) {
+      for (const change of fn(changes, { preview: this.previewing }) || []) {
+        const id = fieldKey(change.owner, change.key, change.field);
+        if (!own.has(id)) { own.add(id); more.push(change); }
+      }
+    }
+    return more.length === 0 ? changes : [...changes, ...more];
+  }
+
+  edit(input, label) {
     if (this.saving || this.locked !== null) return false;
+    const changes = this.expand(input);
     if (this.previewing) {
       for (const change of changes) {
         this.previews.set(fieldKey(change.owner, change.key, change.field), { owner: change.owner, key: change.key,

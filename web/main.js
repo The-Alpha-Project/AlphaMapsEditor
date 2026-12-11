@@ -17,7 +17,7 @@ import { ContextActions } from './edits/context_actions.js';
 import { ContextMenu } from './panels/context_menu.js';
 import { CheatSheet, keyLines } from './input/cheat_sheet.js';
 import { CommandBox } from './commands/command_box.js';
-import { Commands } from './commands/commands.js';
+import { Commands, error } from './commands/commands.js';
 import { registerTeleportCommands } from './commands/teleport_commands.js';
 import { registerTimeCommands } from './commands/time_commands.js';
 import { ChangeSet } from './edits/change_set.js';
@@ -32,6 +32,9 @@ import { Carry, registerCarryCommands } from './edits/carry.js';
 import { PathDraft } from './paths/path_draft.js';
 import { PathEditor } from './paths/path_editor.js';
 import { NodePanel } from './paths/node_panel.js';
+import { PathChecks } from './paths/path_checks.js';
+import { PathFollow } from './paths/path_follow.js';
+import { WanderHandle } from './paths/wander_handle.js';
 import { PointScripts } from './paths/point_scripts.js';
 import { QuestStore } from './quests/quest_store.js';
 
@@ -185,9 +188,15 @@ async function startWorld(settings, { changes, toolbar }) {
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     window.alphaMapsPathEditor = pathEditor;
     pathEditor.floorNear = (x, y, z) => floorNear(view, x, y, z);
+    // the path check of the NPC being edited (paths/path_checks.js): on its path, in the point's panel, as data issues
+    const pathChecks = new PathChecks({ view, paths: pathDraft });
+    window.alphaMapsPathChecks = pathChecks;
+    // an NPC moved: its own path along with it, or offered (paths/path_follow.js, edit.npc_moves_path)
+    window.alphaMapsPathFollow = new PathFollow({ changes, paths: pathDraft, settings, inspector,
+      report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     // a selected path point's own panel (paths/node_panel.js)
     const nodePanel = new NodePanel({ panels, editor: pathEditor, paths: pathDraft, scripts: pointScripts, inspector,
-      changes });
+      changes, checks: pathChecks });
     window.alphaMapsNodePanel = nodePanel;
     // F: the camera in front of the selection, looking at it (camera/camera_focus.js)
     window.alphaMapsFocus = new CameraFocus({ view, inspector, paths: pathEditor,
@@ -219,7 +228,22 @@ async function startWorld(settings, { changes, toolbar }) {
     view.onPlayChange((playing) => {
       if (!playing) { changes.unlock(); return; }
       placement.stop();
-      changes.lock(`Press ${String(settings.value('render.play_key')).toUpperCase()} to stop playing and edit`);
+      const only = view.playClock.only;
+      changes.lock(`${only === null ? '' : `Playing only ${inspector.nameOf(only) || only}. `}Press `
+        + `${String(settings.value('render.play_key')).toUpperCase()} to stop playing and edit`);
+    });
+    // Shift+P (keys.play_one): only the selected NPC plays (its walk, stops and emotes), nothing else moves
+    keymap.on('view.play_one', () => {
+      if (view.playClock.playing) { view.playClock.playOnly(null); return true; }
+      const focused = inspector.selected;
+      const spawn = window.alphaMapsPathEditor?.selected?.spawn
+        ?? (focused !== null && focused.kind === 'c' ? focused.id : null);
+      if (spawn === null) {
+        if (output.box !== null) output.box.show([error('Select an NPC first (click it): Shift+P plays only it.')]);
+        return true;
+      }
+      view.playClock.playOnly(`c${spawn}`);
+      return true;
     });
     editing.sync.checkRestored().catch(() => {});
     settings.onChange(() => {
@@ -262,15 +286,18 @@ async function startWorld(settings, { changes, toolbar }) {
     // the panels' action bar: the context menu's own items (one way in)
     inspector.setTools({ placement, dialogs: inspector.dialogs, paths: pathDraft, quests: questStore,
       actionsFor: (target) => actions.menuFor(target, null).items });
-    new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu, actions, changes,
-      panels, report });
+    const gestures = new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu,
+      actions, changes, panels, report });
+    // the selected wandering NPC's radius, dragged by its handle (paths/wander_handle.js)
+    gestures.wander = new WanderHandle({ view, changes, inspector, placement });
+    window.alphaMapsWander = gestures.wander;
     placement.onPlaced = (kind, id) => {   // a new spawn: selected, its panel open with Respawn time ready to type
       selection.select({ kind, id, key: `${kind}${id}` });
       inspector.prepare(`${kind}${id}`, 'respawn');
     };
     registerMapEditing(view.minimapLayers, { view, changes, carry, editor: pathEditor, selection, menu, actions,
       settings, report });
-    wireModeButtons(toolbar, { view, changes, settings });
+    wireModeButtons(toolbar, { view, changes, settings, inspector });
     registerSearchCommands(commands, { search, ignored: () => view.minimapLayers.option('spawns.ignored') === true });
     output.box = new CommandBox(document.body, commands, settings);
     // Every binding in one place (input/keymap.js): read from the settings, a conflict said in the command output,
@@ -291,7 +318,7 @@ async function startWorld(settings, { changes, toolbar }) {
 
 // The toolbar's mode buttons, lit while their mode is on: the path view (O), the top view (T), play (P), and the cheat
 // sheet (?). Each runs its key's action (keymap.trigger: one way in). While playing the toolbar says editing is off.
-function wireModeButtons(toolbar, { view, changes }) {
+function wireModeButtons(toolbar, { view, changes, inspector }) {
   const key = (id) => keymap.binding(id).toUpperCase();
   const modes = [
     ['paths', 'Paths', 'view.paths', 'NPC paths, wander circles and formations', () => view.paths.shown],
@@ -307,8 +334,12 @@ function wireModeButtons(toolbar, { view, changes }) {
     hint.textContent = key(action);
     button.append(hint);
   }
-  const playing = toolbar.addStatus({ id: 'playing', text: () => (changes.locked !== null
-    ? `Playing: editing is off. ${key('view.play')} stops.` : '') });
+  const playing = toolbar.addStatus({ id: 'playing', text: () => {
+    if (changes.locked === null) return '';
+    const only = view.playClock.only;
+    return only === null ? `Playing: editing is off. ${key('view.play')} stops.`
+      : `Playing only ${inspector.nameOf(only) || only}: editing is off. ${key('view.play_one')} stops.`;
+  } });
   playing.classList.add('toolbar-playing');
   toolbar.addButton({ id: 'keys', label: '?', title: `Every key and mouse binding (${keymap.binding('help.keys')})`,
     run: () => keymap.trigger('help.keys') });

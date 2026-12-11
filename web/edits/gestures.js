@@ -10,6 +10,7 @@
 //   context.menu (RightClick)     the menu of what is under the pointer (edits/context_actions.js); a spawn or node
 //                                 is selected too. A right drag stays the camera's look (camera/fly_camera.js).
 //   stack.pickup, stack.place (Ctrl+LeftClick, Ctrl+RightClick)   the carried stack (edits/carry.js), as before
+//   the wander handle             a drag on the selected wandering NPC's handle sets its radius (paths/wander_handle.js)
 // A click is a press let go within inspector.click_tolerance_px. While placing, drawing path nodes or turning (R)
 // those modes take the left button (edits/placement.js, paths/path_editor.js, edits/turning.js).
 //
@@ -23,6 +24,7 @@ const DRAG_PX = 6;   // edit.drag_threshold_px when the settings database does n
 export class Gestures {
   constructor({ view, settings, selection, placement, editor, carry, turning, menu, actions, changes, panels, report }) {
     Object.assign(this, { view, settings, selection, placement, editor, carry, turning, menu, actions, changes, report });
+    this.wander = null;   // the wander radius handle (paths/wander_handle.js), set by main.js
     this.press = null;   // {x, y, button, busy, drag: target | null, dragging, pointerId}
     const canvas = view.canvas;
     canvas.addEventListener('pointerdown', (event) => this.down(event));
@@ -44,8 +46,11 @@ export class Gestures {
     const busy = this.busy();
     let drag = null;
     if (!busy && keymap.mouse('drag.move', event, 'drag') && this.changes.locked === null) {
-      const target = this.selection.pick(event.clientX, event.clientY);
-      if (target !== null && this.selection.isSelected(target)) drag = target;
+      if (this.wander !== null && this.wander.handleAt(event.clientX, event.clientY)) drag = { kind: 'w' };
+      else {
+        const target = this.selection.pick(event.clientX, event.clientY);
+        if (target !== null && this.selection.isSelected(target)) drag = target;
+      }
     }
     this.press = { x: event.clientX, y: event.clientY, button: event.button, busy, drag, dragging: false,
       pointerId: event.pointerId, point: null };
@@ -58,13 +63,17 @@ export class Gestures {
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= (this.settings.value('edit.drag_threshold_px') ?? DRAG_PX)) return;
       press.dragging = true;
       this.view.canvas.setPointerCapture(press.pointerId);
-      if (press.drag.kind !== 'n') {
+      if (press.drag.kind === 'w') {
+        if (!this.wander.startDrag()) { press.drag = null; return; }
+      } else if (press.drag.kind !== 'n') {
         const { kind, id } = press.drag;
         this.placement.startMove({ kind, id, name: this.selection.label(press.drag), drag: true });
         if (!this.placement.active) { press.drag = null; return; }   // playing meanwhile, or not loaded
       }
     }
-    if (press.drag.kind === 'n') {
+    if (press.drag.kind === 'w') {
+      this.wander.dragTo(event.clientX, event.clientY);
+    } else if (press.drag.kind === 'n') {
       const point = this.placement.pointUnder(event.clientX, event.clientY);
       if (point === null) return;
       press.point = point;
@@ -82,7 +91,9 @@ export class Gestures {
     if (press.dragging) {
       if (this.view.canvas.hasPointerCapture(press.pointerId)) this.view.canvas.releasePointerCapture(press.pointerId);
       if (press.drag === null) return;
-      if (press.drag.kind === 'n') {
+      if (press.drag.kind === 'w') {
+        this.report(this.wander.endDrag());
+      } else if (press.drag.kind === 'n') {
         this.changes.endPreview();
         if (press.point !== null) this.report(this.editor.moveNode(press.drag.node, press.point));
       } else {
@@ -91,6 +102,7 @@ export class Gestures {
       return;
     }
     if (press.busy) return;   // placing, drawing or turning took the click
+    if (press.drag !== null && press.drag.kind === 'w') return;   // a press on the wander handle that did not drag
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > this.settings.value('inspector.click_tolerance_px')) {
       return;   // a drag (the right button: the camera's look)
     }
@@ -117,7 +129,8 @@ export class Gestures {
     const press = this.press;
     this.press = null;
     if (press === null || !press.dragging || press.drag === null) return;
-    if (press.drag.kind === 'n') this.changes.endPreview();
+    if (press.drag.kind === 'w') this.wander.cancel();
+    else if (press.drag.kind === 'n') this.changes.endPreview();
     else this.placement.stop();
   }
 }

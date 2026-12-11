@@ -26,6 +26,9 @@
 //                         (streaming/spawn_streamer.js addGameObject; key 'g<spawn id>'; detail {entry})
 //   gameobject_display_missing   a game object whose display 0.5.3 lacks (or has no model): a marker
 //                         (streaming/spawn_streamer.js addGameObject; key 'g<spawn id>'; detail {display})
+//   path_problem          the path check (paths/path_checks.js) of the NPC being edited: a point far from every
+//                         floor or under water, a leg too steep or through a wall (key 'c<spawn>|<point>|<kind>';
+//                         detail {spawn, index, text, ...})
 // Kinds the extractor finds (extractor/steps/issues.py, cache/issues/v<n>/issues.json):
 //   wmo_never_placed      a WMO the client ships that no map places (key its GLB path; detail {source, groups})
 //   terrain_hole_without_building

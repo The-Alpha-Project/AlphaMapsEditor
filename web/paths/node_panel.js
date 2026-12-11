@@ -6,7 +6,8 @@
 //             (an emote: alpha-core plays it on arrival and pauses the walk; another kind of script is shown, kept)
 //   Path      a summary: points, length, one round, who walks it (its own, or its NPC type's: N spawns)
 //   Place     the point's position (x, y, z)
-//   Problems  what the path check found at this point (paths/path_check.js), only when there is something
+//   Problems  what the path check found at this point and on its leg to the next (paths/path_checks.js), only when
+//             there is something; the Path section counts the whole path's and has the path tools (ground, reverse)
 // Every change is one undo step through the path editor (paths/path_editor.js), so Save, undo and the play lock
 // work as for any edit.
 //
@@ -138,11 +139,27 @@ export class NodePanel {
     const round = length / WALK_SPEED + stops;
     const whose = node.owner === PATH_OWNERS.entry ? `shared by its NPC type (entry ${node.key}): Save asks first`
       : node.owner === null ? 'a special path (read only)' : 'its own';
-    return { title: 'Path', rows: [
+    const report = (lines) => this.editor.report(lines);
+    const readOnly = node.owner === null;
+    const actions = [
+      { label: 'Put all points on the ground', disabled: readOnly, title: 'Each point onto the floor nearest its height (one undo step)',
+        run: () => report(this.editor.groundPath(node.spawn)) },
+      { label: 'Reverse', disabled: readOnly, title: 'It walks the same points the other way round (one undo step)',
+        run: () => report(this.editor.reversePath(node.spawn)) },
+    ];
+    const checked = this.checks === null ? null : this.checks.of(node.spawn);
+    const rows = [
       ['Points', `${shown.length}, round and round`],
       ['One round', `${Math.round(length)} yd · about ${formatDuration(round)} walking`],
       ['Whose', whose],
-    ] };
+    ];
+    if (checked !== null) {
+      rows.push(['Check', checked.count === 0 ? { text: 'nothing found', muted: true,
+        title: 'Floors, water, slopes and walls, from what is loaded' }
+        : { text: `${checked.count} problem${checked.count === 1 ? '' : 's'}: the red marks on the path`,
+          title: 'Points far from a floor or under water, legs too steep or through a wall (from what is loaded)' }]);
+    }
+    return { title: 'Path', actions, rows };
   }
 }
 
