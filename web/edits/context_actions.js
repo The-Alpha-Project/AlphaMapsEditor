@@ -12,6 +12,7 @@
 import { copyText } from '../panels/panel_sections.js';
 import { error, info } from '../commands/commands.js';
 import { keymap } from '../input/keymap.js';
+import { STOP_PRESETS } from '../paths/node_panel.js';
 
 export class ContextActions {
   constructor(tools) {
@@ -50,6 +51,9 @@ export class ContextActions {
       edit({ label: 'Pick up', key: this.key('stack.pickup'), run: () => this.report(this.carry.takeSpawn(kind, id)) }),
       ...(npc ? [edit({ label: this.editor.paths.pathOf(id) === null ? 'Give it a path…' : 'Add path points…',
         key: this.key('path.new_node'), run: () => loaded(() => this.report(this.editor.startNew())) })] : []),
+      ...(npc && this.walksOrHasPath(id) ? [edit({ label: 'Remove path',
+        title: 'It stands still; its own path goes (one undo step)', run: () => this.report(this.editor.removePath(id)) })]
+        : []),
       'separator',
       { label: 'Copy id', run: () => this.copy(String(id), `${npc ? 'NPC' : 'Game object'} spawn id ${id} copied.`) },
       { label: 'Copy .tel line', run: () => this.copyTel(this.inspector.placeOf(key)) },
@@ -64,18 +68,47 @@ export class ContextActions {
 
   nodeMenu(target, extra, locked) {
     const node = target.node;
-    const edit = (item) => ({ ...item, disabled: locked !== null, title: locked ?? item.title });
+    const special = node.owner === null ? 'A special path (creature_movement_special) is read only' : null;
+    const why = locked ?? special;
+    const edit = (item) => ({ ...item, disabled: why !== null, title: why ?? item.title });
+    const nodes = node.owner === null ? [] : this.editor.paths.allNodes(node.owner, node.key);
+    const wait = nodes.find((item) => item[0] === node.point)?.[5] ?? 0;
+    const stops = STOP_PRESETS.filter(([ms]) => ms > 0).map(([ms, label]) => edit({ label: `Stop here ${label}`,
+      checked: wait === ms, run: () => this.report(this.editor.setStop(node, ms)) }));
     return {
       title: `Point ${node.index + 1} · path of NPC ${node.spawn}`,
       items: [
         ...extra,
+        ...stops,
+        edit({ label: 'Stop here for…', title: 'Type the time in its panel', run: () => {
+          this.selection.select(target);
+          this.nodePanel.prepare('stop');
+        } }),
+        ...(wait > 0 ? [edit({ label: 'No stop', run: () => this.report(this.editor.setStop(node, 0)) })] : []),
+        'separator',
         { label: 'Focus', key: this.key('camera.focus'), run: () => this.report(this.focus.go()) },
-        edit({ label: 'Add a point after it…', key: this.key('path.new_node'), run: () => this.report(this.editor.startNew()) }),
+        edit({ label: 'Add points after it…', key: this.key('path.new_node'), run: () => {
+          this.selection.select(target);
+          this.report(this.editor.startNew());
+        } }),
+        edit({ label: 'Duplicate', key: this.key('spawn.copy'), run: () => this.report(this.editor.duplicateNode(node)) }),
         edit({ label: 'Pick up', key: this.key('stack.pickup'), run: () => this.report(this.carry.takeNode(node)) }),
         'separator',
         { label: 'Copy .tel line', run: () => this.copyTel({ x: node.world[0], y: node.world[1], z: node.world[2] }) },
+        edit({ label: 'Remove the whole path', title: 'The NPC stands still; its own path goes (one undo step)',
+          run: () => this.report(this.editor.removePath(node.spawn)) }),
+        edit({ label: 'Delete point', key: this.key('spawn.delete'), danger: true,
+          run: () => this.report(this.editor.deleteNode(node)) }),
       ],
     };
+  }
+
+  // An NPC that walks a path, or has one in the draft.
+  walksOrHasPath(id) {
+    if (this.editor.paths.pathOf(id) !== null) return true;
+    const type = this.inspector.changes?.valueOf('creature', id, 'movement_type');
+    const stored = this.view.spawnStore.creatures.get(id);
+    return (type === undefined ? stored?.movement_type : type.value) === 2;
   }
 
   groundMenu(point, extra, locked) {

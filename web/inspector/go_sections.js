@@ -21,6 +21,7 @@
 import {
   facingDegrees, formatFacing, formatMoney, formatMoneyRange, formatRespawn, parseFacing, parseMoneyRange, parseRespawn,
 } from '../panels/units.js';
+import { questSections } from '../quests/quest_sections.js';
 
 const SPAWN = 'gameobject';
 const TEMPLATE = 'gameobject_template';
@@ -66,7 +67,7 @@ export function goTitle(source, id) {
 // actions; Place; Behaviour (respawn time as one value, how it starts); Quests; then folded: More for this spawn,
 // the game object type (shared: "affects N spawns", its type's own fields first, the rest under More); Problems
 // only when there are any.
-export function goSections(detail, { issues, edit = null, actions = null, zone = null, ready = null }) {
+export function goSections(detail, { issues, edit = null, actions = null, zone = null, ready = null, quests = null }) {
   const id = detail.id;
   const template = detail.template;
   const entry = detail.entry;
@@ -171,7 +172,10 @@ export function goSections(detail, { issues, edit = null, actions = null, zone =
   const more = { title: 'More for this spawn', rows: moreRows,
     fold: { id: 'go-more', hint: `its type, turned off, spawn flags, exact rotation, the .tel line (${moreRows.length})` } };
 
-  const sections = [head, place, behaviour, questSection(detail, { field, row, set, edit }), more];
+  const questPart = quests === null || template === null ? [] : questSections({ links: detail.quests, linkOwner: QUESTS,
+    entry, typeName: 'game object type', name: template.name, edit, quests: quests.store, open: quests.open,
+    toggle: quests.toggle, ask: quests.ask });
+  const sections = [head, place, behaviour, ...questPart, more];
   if (template !== null) sections.push(templateSection(detail, { field, row, set, edit }));
   if (issues.length > 0) {
     sections.push({ title: 'Problems', rows: issues.map((found) => [found.kind, {
@@ -283,28 +287,6 @@ function dataRow(meaning, current, base, column, known, { tRow, reference, set, 
   }
 }
 
-// The quests the type starts and ends: lists edited by searching quest_template (cards come with step 5).
-function questSection(detail, { field, row, edit }) {
-  const entry = detail.entry;
-  const list = (column, links) => {
-    const base = links.map((link) => link.quest).sort((a, b) => a - b);
-    const current = field(QUESTS, entry, column, base).value;
-    const titles = new Map(links.map((link) => [link.quest, link.title === null ? '(not in quest_template)'
-      : `${link.title}${link.ignored ? ' (turned off)' : ''}`]));
-    const titleOf = (quest) => titles.get(quest) ?? (edit === null ? null : edit.label('quest', quest)) ?? '';
-    const label = (quest) => `${titleOf(quest)} (${quest})`.trim();
-    const text = current.length === 0 ? 'none' : current.map(label).join('\n');
-    return [current.length, row(text, QUESTS, entry, [{ name: column, base }], { kind: 'list',
-      placeholder: 'Quest title or id', items: current.map((quest) => ({ value: quest, label: label(quest) })),
-      search: (q) => edit.search('quest', q),
-      commit: (values) => edit.set(QUESTS, entry, { [column]: [...values].sort((a, b) => a - b) },
-        column === 'starts' ? 'quests started' : 'quests ended') }, { title: WHY.questTitle })];
-  };
-  const [started, starts] = list('starts', detail.quests.starts);
-  const [ended, ends] = list('ends', detail.quests.ends);
-  return { title: 'Quests', aside: `${started} started · ${ended} ended`, note: detail.template === null ? null
-    : 'Of the type: every spawn of it starts and ends these.', rows: [['Starts', starts], ['Ends', ends]] };
-}
 
 export function tileSections(spawn) {
   const [x, y, z] = spawn.position;

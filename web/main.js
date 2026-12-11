@@ -31,6 +31,11 @@ import { AddPanel } from './edits/add_panel.js';
 import { Carry, registerCarryCommands } from './edits/carry.js';
 import { PathDraft } from './paths/path_draft.js';
 import { PathEditor } from './paths/path_editor.js';
+import { NodePanel } from './paths/node_panel.js';
+import { PointScripts } from './paths/point_scripts.js';
+import { QuestStore } from './quests/quest_store.js';
+
+const QUEST_OWNERS = ['quest_template', 'creature_quests', 'gameobject_quests'];
 import { floorNear, registerMapEditing } from './minimap/map_editing.js';
 import { MOVED } from './edits/placement.js';
 import { Placement } from './edits/placement.js';
@@ -128,8 +133,24 @@ async function startWorld(settings, { changes, toolbar }) {
     window.alphaMapsPlacement = placement;
     // NPC waypoint paths as the draft has them (paths/path_draft.js): the path view, the minimap and the walkers.
     const pathDraft = new PathDraft({ changes, view });
+    // Quests as the panels' quest cards show them (quests/quest_store.js)
+    const questStore = new QuestStore();
+    window.alphaMapsQuests = questStore;
     view.pathsOf = (document) => pathDraft.paths(document);
-    view.pathsVersion = () => pathDraft.version;
+    // What path points do besides stopping: the emote they play (paths/point_scripts.js), for the labels beside
+    // the points, the node panel and the walkers' preview while playing.
+    const pointScripts = new PointScripts({ storeOf: () => view.movementStore });
+    window.alphaMapsPointScripts = pointScripts;
+    view.pathsVersion = () => `${pathDraft.version}|${pointScripts.version}`;
+    view.pointLabel = (script) => {
+      const emote = pointScripts.emoteOf(script);
+      return emote ? pointScripts.name(emote) : script && typeof script !== 'object' ? `script ${script}` : null;
+    };
+    view.pointEmote = (script) => {
+      const emote = pointScripts.emoteOf(script);
+      const animation = emote ? pointScripts.animation(emote) : null;
+      return animation === null ? null : { animation, pause: pointScripts.pauseSeconds };
+    };
     window.alphaMapsPaths = pathDraft;
     // Carrying spawns and path nodes (.pickup, .place, Ctrl+clicks): a stack in the draft, counted in the toolbar
     // (edits/carry.js).
@@ -148,7 +169,14 @@ async function startWorld(settings, { changes, toolbar }) {
     showCarried();
     view.minimapLayers.hides = (point) => carry.isCarried(point.kind === 'creature' ? 'c' : 'g', point.id);
     editing.sync = new EditSync({ changes, view, draft, inspector, seen: editing.version, entryCounts,
-      onSaved: (saved) => showSaved(toolbar, saved, patchUrl) });
+      onSaved: (saved) => {
+        showSaved(toolbar, saved, patchUrl);
+        // alpha-core reads quests and their starters and enders at start (app/quests/owner.py)
+        if (QUEST_OWNERS.some((owner) => saved.rows[owner] !== undefined) && output.box !== null) {
+          output.box.show([{ kind: 'info', text: 'Saved. Quest changes show after alpha-core restarts.' }]);
+        }
+      } });
+    editing.sync.quests = questStore;
     window.alphaMapsEditSync = editing.sync;
     editing.sync.paths = pathDraft;
     editing.sync.carry = carry;
@@ -156,6 +184,11 @@ async function startWorld(settings, { changes, toolbar }) {
     const pathEditor = new PathEditor({ changes, view, paths: pathDraft, placement, inspector, panels, entryCounts,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
     window.alphaMapsPathEditor = pathEditor;
+    pathEditor.floorNear = (x, y, z) => floorNear(view, x, y, z);
+    // a selected path point's own panel (paths/node_panel.js)
+    const nodePanel = new NodePanel({ panels, editor: pathEditor, paths: pathDraft, scripts: pointScripts, inspector,
+      changes });
+    window.alphaMapsNodePanel = nodePanel;
     // F: the camera in front of the selection, looking at it (camera/camera_focus.js)
     window.alphaMapsFocus = new CameraFocus({ view, inspector, paths: pathEditor,
       report: (lines) => { if (output.box !== null && lines.length > 0) output.box.show(lines); } });
@@ -224,10 +257,10 @@ async function startWorld(settings, { changes, toolbar }) {
       report });
     const menu = new ContextMenu({ panels });
     window.alphaMapsMenu = menu;
-    const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry,
+    const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry, nodePanel,
       focus: window.alphaMapsFocus, turning, adder, teleport: new GroundTeleport({ view, settings }), report });
     // the panels' action bar: the context menu's own items (one way in)
-    inspector.setTools({ placement, dialogs: inspector.dialogs, paths: pathDraft,
+    inspector.setTools({ placement, dialogs: inspector.dialogs, paths: pathDraft, quests: questStore,
       actionsFor: (target) => actions.menuFor(target, null).items });
     new Gestures({ view, settings, selection, placement, editor: pathEditor, carry, turning, menu, actions, changes,
       panels, report });

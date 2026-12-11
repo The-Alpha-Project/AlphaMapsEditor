@@ -112,6 +112,7 @@ export class SpawnInspector {
     this.dialogs = null;
     this.paths = null;
     this.actionsFor = null;
+    this.quests = null;   // the quest documents (quests/quest_store.js), from setTools
     this.ready = null;         // {key, field}: the field the spawn's panel opens with, ready to type (prepare)
     // Ctrl+D and Delete on the focused panel's game object: the keymap's bindings (input/keymap.js)
     keymap.on('spawn.copy', () => this.onKey('copy'));
@@ -235,8 +236,9 @@ export class SpawnInspector {
 
   // paths: the path draft (paths/path_draft.js), for an NPC's path as edited; actionsFor(target) -> the context
   // menu's items for a spawn (edits/context_actions.js), the panel's action bar.
-  setTools({ placement, dialogs, paths = null, actionsFor = null }) {
-    Object.assign(this, { placement, dialogs, paths, actionsFor });
+  setTools({ placement, dialogs, paths = null, actionsFor = null, quests = null }) {
+    Object.assign(this, { placement, dialogs, paths, actionsFor, quests });
+    if (quests !== null) quests.onChange(() => this.showAll());
   }
 
   // A new game object spawn (negative id) has no row yet: its template's detail, the draft holds its columns.
@@ -288,8 +290,11 @@ export class SpawnInspector {
     const locked = this.changes === null ? null : this.changes.locked;
     const edit = this.changes === null ? null : this.editorFor(item);
     // the action bar: the context menu's own items (edits/context_actions.js), the main ones
-    const actions = this.actionsFor === null ? null : this.actionsFor({ kind: item.kind, id: item.id, key: item.key })
-      .filter((action) => action !== 'separator' && BAR.has(action.label));
+    const menu = this.actionsFor === null ? null : this.actionsFor({ kind: item.kind, id: item.id, key: item.key })
+      .filter((action) => action !== 'separator');
+    const actions = menu === null ? null : menu.filter((action) => BAR.has(action.label));
+    // the Path row's own: Remove path (the context menu's item, one way in)
+    const pathActions = menu === null ? [] : menu.filter((action) => action.label === 'Remove path');
     const zone = this.zoneOf(item);
     // a field ready to type in, once (a new spawn's respawn time: prepare); kept until its editor has opened (a
     // redraw before the next frame would drop it)
@@ -303,11 +308,25 @@ export class SpawnInspector {
     }
     if (item.kind === 'c') {
       const path = this.paths === null ? null : this.paths.pathOf(item.id);
-      panel.show(npcSections(item.detail, { issues, edit, actions, zone, path, ready }), { locked });
+      panel.show(npcSections(item.detail, { issues, edit, actions, zone, path, ready, pathActions,
+        quests: this.questTools(item) }), { locked });
     } else {
-      panel.show(goSections(item.detail, { issues, edit, actions, zone, ready }), { locked });
+      panel.show(goSections(item.detail, { issues, edit, actions, zone, ready, quests: this.questTools(item) }),
+        { locked });
     }
     panel.body.scrollTop = scroll;
+  }
+
+  // The quest cards' tools for a panel (quests/quest_sections.js): the quest documents, the quests unfolded in it
+  // (kept while it is open), and the dialog that asks Starts here / Ends here / Both.
+  questTools(item) {
+    if (this.quests === null) return null;
+    if (item.openQuests === undefined) item.openQuests = new Set();
+    return { store: this.quests, open: item.openQuests, ask: (question) => this.dialogs.ask(question),
+      toggle: (quest) => {
+        if (item.openQuests.has(quest)) item.openQuests.delete(quest); else item.openQuests.add(quest);
+        this.show(item);
+      } };
   }
 
   // The spawn's panel opens with `field` ready to type in, the next time it is drawn ('respawn': a new spawn's
@@ -374,7 +393,10 @@ export class SpawnInspector {
 
   // The panel's way into the change set: values are the draft's, else the loaded detail's (loaded(owner, key,
   // column)). The same for both kinds; a game object's adds turn() and the entry search.
-  editorBase(name, loaded) {
+  editorBase(name, ownLoaded) {
+    // a quest's own settings come from the quest documents (quests/quest_store.js), whichever panel edits them
+    const loaded = (owner, key, column) => (owner === 'quest_template' && this.quests !== null
+      ? this.quests.valueOf(key, column) : ownLoaded(owner, key, column));
     const current = (owner, key, column, fallback) => {
       const found = this.changes.valueOf(owner, key, column);
       return found === undefined ? fallback : found.value;
@@ -394,7 +416,7 @@ export class SpawnInspector {
       current,
       search: async (kind, text) => (await searchReferences(kind, text)).map((hit) => {
         this.labels.set(`${kind}|${hit.id}`, hit.label);
-        return { value: hit.id, label: `${hit.id} ${hit.label}` };
+        return { value: hit.id, label: hit.label, id: hit.id };
       }),
       label: (kind, refId) => this.labels.get(`${kind}|${refId}`),
       // Live editing (panels/panel_sections.js): the commit run as a preview of the draft
@@ -461,7 +483,7 @@ export class SpawnInspector {
       },
       searchEntry: async (text) => (await searchTemplates(text)).map((hit) => {
         this.templates.set(hit.entry, hit);
-        return { value: hit.entry, label: `${hit.entry} ${hit.name} · ${hit.type_name}` };
+        return { value: hit.entry, label: `${hit.name} · ${hit.type_name}`, id: hit.entry };
       }),
       entryName: (entry) => (this.templates.has(entry) ? this.templates.get(entry).name : ''),
     };

@@ -58,8 +58,8 @@ const SWIM_DEPTH = 0.75;        // x the collision box height: deeper liquid mak
 
 export class NpcWalkers {
   constructor({ settings, store, spawns, floorAt, liquidOver, buildings, pathsOf = (document) => document.paths,
-    draftOf = () => ({}) }) {
-    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings, pathsOf, draftOf });
+    draftOf = () => ({}), emoteAt = () => null }) {
+    Object.assign(this, { settings, store, spawns, floorAt, liquidOver, buildings, pathsOf, draftOf, emoteAt });
     this.walkers = new Map();     // instance key 'c<spawn id>' -> {route, motion, speed}
     this.followers = new Map();   // member key -> its formation link, until its leader's route is known
     this.seenVersion = -1;
@@ -88,6 +88,11 @@ export class NpcWalkers {
       const shown = this.spawns.creatureDraft(id, stored);
       if (shown === null) continue;   // carried: not shown
       if (this.spawns.models.instances.has(key)) this.spawns.models.setMotion(key, null);
+      const walker = this.walkers.get(key);
+      if (walker.emoting !== undefined && this.spawns.models.instances.has(key)) {
+        walker.emoting = undefined;
+        this.spawns.models.setState(key, walker.ownState);
+      }
       this.spawns.placeCreature(id, shown.position, shown.orientation);
     }
   }
@@ -155,11 +160,26 @@ export class NpcWalkers {
         else if (near && at.moving) motion = walker.motion;
         if (motion !== null) this.rate(instance, walker, motion);
         models.setMotion(key, motion);
+        this.emote(instance, walker, near && !at.moving ? at.emote : undefined);
       }
     }
     this.spawns.flushMarkers();
     models.refreshBounds();
     this.stats = { walkers: this.walkers.size, placed, floorLookups: lookups, ms: performance.now() - started };
+  }
+
+  // A path point's emote while the walker stops there (npc_routes.js): its state for that while, then its own.
+  emote(instance, walker, animation) {
+    if (animation !== undefined) {
+      if (walker.emoting !== animation) {
+        if (walker.emoting === undefined) walker.ownState = instance.state;
+        walker.emoting = animation;
+        this.spawns.models.setState(instance.key, { name: animation, mode: 'loop' });
+      }
+    } else if (walker.emoting !== undefined) {
+      walker.emoting = undefined;
+      this.spawns.models.setState(instance.key, walker.ownState);
+    }
   }
 
   // The ground under a walker at `position` (three.js; the route's height): its floor, and the surface of a
@@ -204,8 +224,8 @@ export class NpcWalkers {
         if (path.script_only || path.points.length === 0) continue;
         if (!this.edited(path.spawn, 2).walks) continue;
         const speed = path.always_run ? RUN_SPEED : WALK_SPEED;
-        this.walkers.set(`c${path.spawn}`, { route: waypointRoute(path, speed), motion: path.always_run ? 'run' : 'walk',
-          speed });
+        this.walkers.set(`c${path.spawn}`, { route: waypointRoute(path, speed, this.emoteAt),
+          motion: path.always_run ? 'run' : 'walk', speed });
       }
       for (const wanderer of tile.document.wanderers) {
         const { edits, walks } = this.edited(wanderer.spawn, 1);

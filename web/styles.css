@@ -354,7 +354,7 @@ tr.invalid input { border-color: var(--error); }
 .inspector-actions button:disabled, .inspector-choice button:disabled { opacity: .5; cursor: default; }
 .inspector-actions button.danger { border-color: #8a3b35; }
 .inspector-actions .toolbar-key { margin-left: .35rem; }
-.inspector-choice { display: inline-flex; flex-wrap: nowrap; }
+.inspector-choice { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
 .inspector-choice button { font-size: .75rem; padding: .15rem .35rem; white-space: nowrap; }
 .inspector-choice button { border-radius: 0; margin-left: -1px; }
 .inspector-choice button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
@@ -470,3 +470,10 @@ button.inline-result.highlighted, .inspector-copy button.inline-result.highlight
 
 /* the stored number behind a named value (panels/panel_sections.js idMark) */
 .value-id { color: #7d8794; font-size: 0.85em; margin-left: 0.45em; font-variant-numeric: tabular-nums; }
+
+/* A quest's own settings under its card (quests/quest_sections.js): violet, as amber is a type's */
+.inspector-section.section-quest {
+  margin-top: .6rem; padding: 0 .5rem .5rem; border: 1px solid #5b4a86; border-radius: 6px;
+  background: rgba(170, 140, 255, .05);
+}
+.inspector-section.section-quest h3 { color: #b9a2ff; }

@@ -17,6 +17,7 @@
 //   streamer.readyVersion                grows whenever a variant becomes ready
 //   streamer.moveInstance(key, matrix)   a new world matrix for one instance, written in place if drawn
 //   streamer.setMotion(key, motion)      'walk', 'run' or null: the instance's rows in its bones texture (rowOf)
+//   streamer.setState(key, state)        its stand or emote state ({name, mode} | undefined) changed while playing
 //   instance.state                       {name, mode} or undefined: a unit's stand or emote state (step 3.8d), its
 //                                        own rows while it stands (rowOf; set by the feeder after addInstance)
 //   streamer.poseStates(seconds)         once per frame, playing or not: state rows new since the last frame at
@@ -302,6 +303,19 @@ export class ModelStreamer {
     const instance = this.instances.get(key);
     if (instance === undefined || instance.motion === motion) return;
     instance.motion = motion;
+    this.writeRow(instance);
+  }
+
+  // An instance's stand or emote state ({name, mode} or undefined), as setMotion: a walker playing the emote of
+  // a path point while it stops there (movement/npc_walkers.js).
+  setState(key, state) {
+    const instance = this.instances.get(key);
+    if (instance === undefined || instance.state === state) return;
+    instance.state = state;
+    this.writeRow(instance);
+  }
+
+  writeRow(instance) {
     const record = this.models.get(instance.variant.key);
     if (!instance.drawn || record === undefined || record.drawn[instance.slot] !== instance) return;
     const row = rowOf(instance, record.model, this.stillOf(instance));

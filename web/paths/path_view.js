@@ -46,8 +46,9 @@ const GOLDEN = 0.6180339887;
 
 export class PathView {
   constructor({ scene, settings, store, spawns, terrain, pathsOf = (document) => document.paths, version = () => 0,
-    flyCamera = null }) {
-    Object.assign(this, { scene, settings, store, spawns, terrain, pathsOf, version, flyCamera });
+    flyCamera = null, scriptLabel = () => null }) {
+    Object.assign(this, { scene, settings, store, spawns, terrain, pathsOf, version, flyCamera, scriptLabel });
+    this.only = null;   // an NPC whose path shows with the view off: the one being edited (setOnly)
     this.labelScale = 1;
     this.builtVersion = version();
     this.selected = null;
@@ -80,14 +81,27 @@ export class PathView {
     // render.paths_key, through the keymap (input/keymap.js); taken away again in dispose()
     this.offKey = keymap.on('view.paths', () => {
       this.shown = !this.shown;
-      this.group.visible = this.shown;
+      this.group.visible = this.active;
       this.lastCheck = 0;
       return true;
     });
   }
 
+  // The NPC being edited (its panel focused, or a point of its path selected): its path shows even with the view
+  // off (O), alone; null: none.
+  setOnly(spawnId) {
+    if (this.only === spawnId) return;
+    this.only = spawnId;
+    this.group.visible = this.shown || spawnId !== null;
+    this.lastCheck = 0;
+  }
+
+  get active() {
+    return this.shown || this.only !== null;
+  }
+
   update(eye) {
-    if (!this.shown) return;
+    if (!this.active) return;
     if (this.version() !== this.builtVersion) this.forget();
     const radius = this.settings.value('render.paths_radius');
     this.store.request(eye, radius + PATH_REACH);
@@ -100,7 +114,7 @@ export class PathView {
     const labelRadius = this.settings.value('render.paths_label_radius');
     const wantedLabels = new Set();
     for (const tile of this.tiles.values()) {
-      const shown = tile.npcs.filter((npc) => this.npcShown(npc, eye, radius));
+      const shown = tile.npcs.filter((npc) => (this.shown || npc.id === this.only) && this.npcShown(npc, eye, radius));
       const script = this.settings.value('render.paths_show_script') !== false;
       const signature = `${script}|${shown.map((npc) => npc.id).join(',')}`;
       if (signature !== tile.signature) {
@@ -157,7 +171,7 @@ export class PathView {
   }
 
   nodeAt(clientX, clientY, camera, canvas) {
-    if (!this.shown) return null;
+    if (!this.active) return null;
     const rect = canvas.getBoundingClientRect();
     const v = new Vector3();
     let best = null;
@@ -223,7 +237,7 @@ export class PathView {
     };
     for (const path of this.pathsOf(document)) {
       const npc = npcOf(path.spawn, path.position, path.ignored);
-      addPath(npc, path);
+      addPath(npc, path, this.scriptLabel);
     }
     for (const wanderer of document.wanderers) {
       npcOf(wanderer.spawn, wanderer.position, wanderer.ignored).circle = { radius: wanderer.radius, heights: null };
@@ -366,7 +380,7 @@ export class PathView {
 }
 
 // A path's segments, points, labels and the dashed link from the spawn to the point it starts at.
-function addPath(npc, path) {
+function addPath(npc, path, scriptLabel) {
   const dim = path.script_only;
   const points = path.points.map(([, x, y, z]) => toThree([x, y, z], LIFT));
   path.points.forEach(([point, x, y, z], index) => npc.nodes.push({ spawn: path.spawn, owner: path.owner ?? null,
@@ -377,11 +391,12 @@ function addPath(npc, path) {
   (dim ? npc.dimPoints : npc.points).push(...points);
   // One label per spot: a path that goes out and back passes its points twice ("5 / 15").
   const spots = new Map();
-  path.points.forEach(([, x, y, z, , wait], index) => {
+  path.points.forEach(([, x, y, z, , wait, , script], index) => {
     const number = index + 1;   // its place in the order (a node added on the page has no stored number yet)
     const spot = `${Math.round(x * 2)},${Math.round(y * 2)},${Math.round(z * 2)}`;
     if (!spots.has(spot)) spots.set(spot, { parts: [], position: points[index], world: [x, y, z], first: number });
-    spots.get(spot).parts.push(wait > 0 ? `${number} · ${formatWait(wait)}` : `${number}`);
+    const does = script ? scriptLabel(script) : null;
+    spots.get(spot).parts.push([number, wait > 0 ? `stop ${formatWait(wait)}` : null, does].filter(Boolean).join(' · '));
   });
   for (const { parts, position, world, first } of spots.values()) {
     npc.labels.push({ key: `${npc.id}|${dim ? 's' : 'w'}|${first}`, text: parts.join(' / '), position, world, dim,
@@ -400,7 +415,7 @@ function addPath(npc, path) {
 
 function formatWait(ms) {
   const seconds = ms / 1000;
-  return seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60}m` : `${Math.round(seconds * 10) / 10}s`;
+  return seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${Math.round(seconds * 10) / 10} s`;
 }
 
 function toThree([x, y, z], lift = 0) {

@@ -13,17 +13,27 @@
 //                                   point and its movement type waypoints (2), one undo step
 //   editor.drawing                  {owner, key, spawn, after (point), map} while a new node follows the pointer
 //   editor.moveGhost([x, y, z] | null)   the new node's place (thin lines from the node before and to the one after)
-//   editor.drop([x, y, z], keepGoing) -> lines   the new node in, after `after` (one undo step); it becomes the
-//                                   selected node; keepGoing (Shift+click): the next new node follows at once
-//   editor.cancel()                 Esc: no new node
+//   editor.drop([x, y, z]) -> lines  the new node in, after `after` (one undo step); it becomes the selected node
+//                                   and the next new node follows at once: every click drops one
+//   editor.cancel()                 Enter (path.end) or Esc: drawing ends
 //   editor.moveNode(node, [x, y, z]) -> lines   a node moved (dragged on the map): only its x, y, z change
+//   editor.updateNode(node, {wait, orientation, script, position}, label) -> lines   one node's columns, one undo step
+//   editor.setStop(node, ms) / setFacing(node, radians) / setEmote(node, emote | 0) -> lines
+//   editor.deleteNode(node) -> lines   gone at once, "Point deleted - Ctrl+Z undoes" (no question: undo is the way
+//                                   back); the path's last point takes the path (removePath)
+//   editor.duplicateNode(node) -> lines   a copy (stop, facing, script) half way to the next point, on the floor there
+//   editor.removePath(spawnId) -> lines   the NPC stands still and its own path goes, one undo step; a path its NPC
+//                                   type shares stays (other spawns walk it): only the NPC stops walking it
+//   editor.onSelect(listener)       listener(node | null) when the selected node changes (the node panel)
 //
-// In 3D: with the path view on (O), a left click on a node selects it (a ring; edits/selection.js, as a spawn);
-// N (path.new_node) starts drawing; while drawing the node follows the surface under the pointer (as the placement
-// mode's preview), a left click drops it, Shift+click drops it and goes on, Esc cancels (every key and click through
-// the keymap, input/keymap.js). A new node has wait 0,
-// orientation 0 (alpha-core: do not turn), wander distance 0 and no script. An entry's shared path (creature_
-// movement_template) says how many spawns walk it, and Save asks first (edits/edit_sync.js).
+// In 3D: a left click on a node selects it (a ring; edits/selection.js, as a spawn); nodes are drawn with the path
+// view on (O), and the path of the NPC being edited (its panel focused, or one of its nodes selected) also with it
+// off (path_view.js setOnly). N (path.new_node) starts drawing; while drawing the node follows the surface under
+// the pointer (as the placement mode's preview), every left click drops one and drawing goes on; Enter or Esc ends
+// it (every key and click through the keymap, input/keymap.js). Delete and Ctrl+D act on a selected node as on a
+// spawn. A new node has wait 0, orientation 0 (alpha-core: do not turn), wander distance 0 and no script. An
+// entry's shared path (creature_movement_template) says how many spawns walk it, and Save asks first
+// (edits/edit_sync.js).
 
 import { error, info } from '../commands/commands.js';
 import { keymap } from '../input/keymap.js';
@@ -31,12 +41,16 @@ import { PATH_OWNERS, POINTS, newPoint, sharedUsers } from './path_draft.js';
 
 const CLICK_TOLERANCE = 4;   // pixels a left click may move
 const WAYPOINTS = 2;
+const STANDS_STILL = 0;
+const round = (value) => Number(value.toFixed(4));
 
 export class PathEditor {
   constructor({ changes, view, paths, placement, inspector, panels, entryCounts = new Map(), report = () => {} }) {
     Object.assign(this, { changes, view, paths, placement, inspector, entryCounts, report });
     this.selected = null;
     this.drawing = null;
+    this.listeners = [];
+    this.floorNear = null;   // (x, y, z) -> the floor's height near there, or null (main.js: renderer floorNear)
     this.press = null;
     this.seenVersion = -1;
     const canvas = view.canvas;
@@ -57,9 +71,22 @@ export class PathEditor {
       this.press = null;
       if (moved > CLICK_TOLERANCE) return;
       const point = this.placement.pointUnder(event.clientX, event.clientY);
-      const more = keymap.mouse('path.drop_more', event, 'click');
-      this.report(point === null ? [error('No ground under the pointer for the new node.')] : this.drop(point, more));
+      this.report(point === null ? [error('No ground under the pointer for the new node.')] : this.drop(point));
     });
+    keymap.on('path.end', () => {
+      if (this.drawing === null) return false;
+      this.cancel();
+      return true;
+    });
+    // Delete and Ctrl+D: the spawn inspector's when a spawn is selected; a node's here (one gesture for both)
+    const onNode = (run) => () => {
+      if (this.selected === null || this.drawing !== null || this.inspector.selected !== null) return false;
+      if (document.querySelector('.dialog-backdrop') !== null) return false;
+      this.report(run(this.selected));
+      return true;
+    };
+    keymap.on('spawn.delete', onNode((node) => this.deleteNode(node)));
+    keymap.on('spawn.copy', onNode((node) => this.duplicateNode(node)));
     keymap.on('path.new_node', () => {
       if (this.mapOpen()) return false;   // the full-screen map's own (minimap/map_editing.js)
       this.report(this.startNew());
@@ -70,7 +97,14 @@ export class PathEditor {
       if (this.selected !== null && !this.mapOpen()) { this.select(null); return true; }
       return false;
     });
-    const tick = () => { this.follow(); requestAnimationFrame(tick); };
+    const tick = () => {
+      this.follow();
+      const focused = this.inspector.selected;
+      const only = this.selected !== null ? this.selected.spawn
+        : focused !== null && focused.kind === 'c' ? focused.id : null;
+      if (this.view.paths !== undefined) this.view.paths.setOnly(only);
+      requestAnimationFrame(tick);
+    };
     requestAnimationFrame(tick);
   }
 
@@ -87,6 +121,11 @@ export class PathEditor {
     this.selected = node;
     this.view.paths.setSelected(node);
     if (node === null && this.drawing !== null) this.cancel();
+    for (const listener of this.listeners) listener(node);
+  }
+
+  onSelect(listener) {
+    this.listeners.push(listener);
   }
 
   findNode(owner, key, spawn, point) {
@@ -101,6 +140,7 @@ export class PathEditor {
   select(node) {
     this.selected = node;
     this.view.paths.setSelected(node);
+    for (const listener of this.listeners) listener(node);
   }
 
   startNew() {
@@ -130,8 +170,7 @@ export class PathEditor {
     if (node.owner === null) return [error('A special path (creature_movement_special) is read only.')];
     const map = this.view.map.id;
     this.drawing = { owner: node.owner, key: node.key, spawn: node.spawn, after: node.point, map };
-    lines.push(info('New node: it follows the pointer; click drops it, Shift+click drops it and adds the next, Esc '
-      + 'cancels.'));
+    lines.push(info('New points: each click drops one after the other; Enter or Esc ends.'));
     return this.withShared(node.owner, node.key, lines);
   }
 
@@ -178,7 +217,7 @@ export class PathEditor {
     this.view.paths.setGhost(segments);
   }
 
-  drop([x, y, z], keepGoing) {
+  drop([x, y, z]) {
     const drawing = this.drawing;
     if (drawing === null) return [];
     if (!this.view.map.ids.includes(drawing.map)) {
@@ -188,7 +227,6 @@ export class PathEditor {
     const nodes = this.paths.allNodes(drawing.owner, drawing.key);
     const index = nodes.findIndex((node) => node[0] === drawing.after);
     if (index < 0) { this.cancel(); return [error('The node to add after is gone.')]; }
-    const round = (value) => Number(value.toFixed(4));
     const point = newPoint(nodes);
     const next = [...nodes.slice(0, index + 1), [point, round(x), round(y), round(z), 0, 0, 0, 0], ...nodes.slice(index + 1)];
     if (!this.changes.edit([{ owner: drawing.owner, key: drawing.key, field: POINTS, from: nodes, to: next }],
@@ -198,12 +236,8 @@ export class PathEditor {
     }
     this.follow();
     this.select(this.findNode(drawing.owner, drawing.key, drawing.spawn, point));
-    if (keepGoing) {
-      drawing.after = point;
-      this.moveGhost(null);
-    } else {
-      this.cancel();
-    }
+    drawing.after = point;
+    this.moveGhost(null);
     return [];
   }
 
@@ -216,12 +250,110 @@ export class PathEditor {
     if (this.changes.locked !== null) return [error(`${this.changes.locked}.`)];
     if (node.owner === null) return [error('A special path (creature_movement_special) is read only.')];
     const nodes = this.paths.allNodes(node.owner, node.key);
-    const round = (value) => Number(value.toFixed(4));
     const next = nodes.map((item) => (item[0] === node.point ? [item[0], round(x), round(y), round(z), ...item.slice(4)]
       : item));
     this.changes.edit([{ owner: node.owner, key: node.key, field: POINTS, from: nodes, to: next }],
       `move node ${node.index + 1} of NPC ${node.spawn}'s path`);
     return this.withShared(node.owner, node.key, []);
   }
-}
 
+  // --- One node's columns, and the node itself ------------------------------------------------------------
+
+  editable(node) {
+    if (this.changes.locked !== null) return `${this.changes.locked}.`;
+    if (node.owner === null) return 'A special path (creature_movement_special) is read only.';
+    return null;
+  }
+
+  // patch: {position: [x, y, z], orientation, wait (ms), script (a script id, {emote} or 0)}
+  updateNode(node, patch, label) {
+    const refused = this.editable(node);
+    if (refused !== null) return [error(refused)];
+    const nodes = this.paths.allNodes(node.owner, node.key);
+    const next = nodes.map((item) => {
+      if (item[0] !== node.point) return item;
+      const copy = [...item];
+      if (patch.position !== undefined) [copy[1], copy[2], copy[3]] = patch.position.map(round);
+      if (patch.orientation !== undefined) copy[4] = round(patch.orientation);
+      if (patch.wait !== undefined) copy[5] = Math.max(0, Math.round(patch.wait));
+      if (patch.script !== undefined) copy[7] = patch.script;
+      return copy;
+    });
+    if (!this.changes.edit([{ owner: node.owner, key: node.key, field: POINTS, from: nodes, to: next }],
+      `${label} (point ${node.index + 1} of NPC ${node.spawn}'s path)`)) return [error('The point could not be changed.')];
+    return this.withShared(node.owner, node.key, []);
+  }
+
+  setStop(node, ms) {
+    return this.updateNode(node, { wait: ms }, ms > 0 ? 'stop' : 'no stop');
+  }
+
+  setFacing(node, radians) {
+    return this.updateNode(node, { orientation: radians }, 'facing while stopped');
+  }
+
+  // emote: an Emotes.dbc id (the editor's emote script, written on save: app/spawns/creatures/paths.py), 0: none
+  setEmote(node, emote) {
+    return this.updateNode(node, { script: emote ? { emote } : 0 }, emote ? 'emote at the point' : 'no emote');
+  }
+
+  deleteNode(node) {
+    const refused = this.editable(node);
+    if (refused !== null) return [error(refused)];
+    const nodes = this.paths.allNodes(node.owner, node.key);
+    if (nodes.length <= 1) return this.removePath(node.spawn);
+    const next = nodes.filter((item) => item[0] !== node.point);
+    if (!this.changes.edit([{ owner: node.owner, key: node.key, field: POINTS, from: nodes, to: next }],
+      `delete point ${node.index + 1} of NPC ${node.spawn}'s path`)) return [error('The point could not be deleted.')];
+    this.select(null);
+    return this.withShared(node.owner, node.key, [info('Point deleted - Ctrl+Z undoes.')]);
+  }
+
+  duplicateNode(node) {
+    const refused = this.editable(node);
+    if (refused !== null) return [error(refused)];
+    const nodes = this.paths.allNodes(node.owner, node.key);
+    const index = nodes.findIndex((item) => item[0] === node.point);
+    if (index < 0) return [error('The point is gone.')];
+    const here = nodes[index];
+    const after = nodes.length > 1 ? nodes[(index + 1) % nodes.length] : null;
+    let [x, y, z] = here.slice(1, 4);
+    if (after !== null) [x, y, z] = [0, 1, 2].map((i) => (here[1 + i] + after[1 + i]) / 2);
+    else x += 2;
+    const floor = this.floorNear === null ? null : this.floorNear(x, y, z);
+    if (floor !== null && floor !== undefined) z = floor;
+    const point = newPoint(nodes);
+    const copy = [point, round(x), round(y), round(z), ...here.slice(4)];
+    const next = [...nodes.slice(0, index + 1), copy, ...nodes.slice(index + 1)];
+    if (!this.changes.edit([{ owner: node.owner, key: node.key, field: POINTS, from: nodes, to: next }],
+      `duplicate point ${node.index + 1} of NPC ${node.spawn}'s path`)) return [error('The point could not be copied.')];
+    this.follow();
+    this.select(this.findNode(node.owner, node.key, node.spawn, point));
+    return this.withShared(node.owner, node.key, []);
+  }
+
+  removePath(spawnId) {
+    if (this.changes.locked !== null) return [error(`${this.changes.locked}.`)];
+    const stored = this.view.spawnStore.creatures.get(spawnId);
+    const type = this.changes.valueOf('creature', spawnId, 'movement_type');
+    const before = type === undefined ? stored?.movement_type ?? WAYPOINTS : type.value;
+    const path = this.paths.pathOf(spawnId);
+    const edits = [];
+    const lines = [];
+    if (path !== null && path.owner === PATH_OWNERS.guid) {
+      const nodes = this.paths.allNodes(path.owner, path.key);
+      if (nodes.length > 0) edits.push({ owner: path.owner, key: path.key, field: POINTS, from: nodes, to: [] });
+    } else if (path !== null) {
+      lines.push(info(path.owner === null ? 'Its special path stays (read only); it no longer walks it.'
+        : `The path stays: it belongs to its NPC type (entry ${path.key}) and other spawns may walk it; this NPC no `
+          + 'longer walks it.'));
+    }
+    if (before !== STANDS_STILL) {
+      edits.push({ owner: 'creature', key: spawnId, field: 'movement_type', from: before, to: STANDS_STILL });
+    }
+    if (edits.length === 0) return [info(`NPC ${spawnId} has no path and stands still already.`)];
+    if (!this.changes.edit(edits, `remove the path of NPC ${spawnId}`)) return [error('The path could not be removed.')];
+    if (this.selected !== null && this.selected.spawn === spawnId) this.select(null);
+    return [info(`NPC ${spawnId} stands still; its path is removed - Ctrl+Z undoes.`), ...lines];
+  }
+}

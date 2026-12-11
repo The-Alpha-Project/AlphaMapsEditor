@@ -27,7 +27,7 @@ export class Selection {
 
   pick(clientX, clientY) {
     const paths = this.view.paths;
-    if (paths !== undefined && paths.shown) {
+    if (paths !== undefined && paths.active) {
       const node = paths.nodeAt(clientX, clientY, this.view.camera.camera, this.view.canvas);
       if (node !== null) return { kind: 'n', node };
     }

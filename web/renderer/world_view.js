@@ -96,6 +96,10 @@ export class WorldView {
     // for the path view, the minimap and the walkers of every map
     this.pathsOf = (document) => document.paths;
     this.pathsVersion = () => 0;
+    // what a path point's script plays (paths/point_scripts.js; set by main.js): {animation, pause} | null, and
+    // the label beside the point ("Wave") or null
+    this.pointEmote = () => null;
+    this.pointLabel = () => null;
     this.spawnEditsOf = () => ({});
     // No per-frame matrix walk: three.js 0.186's updateMatrixWorld always recurses into every
     // child (matrixWorldAutoUpdate only stops an object's own update), which cost 10-34 ms per
@@ -199,9 +203,10 @@ export class WorldView {
     const pathsShown = this.paths !== undefined && this.paths.shown;
     this.paths = new PathView({ scene: this.scene, settings: this.settings, store: this.movementStore,
       spawns: this.spawns, terrain: this.streamer, pathsOf: (document) => this.pathsOf(document),
-      version: () => this.pathsVersion(), flyCamera: this.camera });
+      version: () => this.pathsVersion(), flyCamera: this.camera, scriptLabel: (script) => this.pointLabel(script) });
     this.walkers = new NpcWalkers({ settings: this.settings, store: this.movementStore, spawns: this.spawns,
       pathsOf: (document) => this.pathsOf(document), draftOf: (id) => this.spawnEditsOf(id),
+      emoteAt: (script) => this.pointEmote(script),
       floorAt: (position, reach) => this.portalView.floorAt(position, this.wmos.instances.values(), this.streamer,
         reach),
       liquidOver: (position, reach) => this.cameraLiquid.surfaceOver(position, this.streamer, this.wmos, reach),

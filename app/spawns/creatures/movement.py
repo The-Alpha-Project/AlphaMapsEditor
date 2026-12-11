@@ -25,12 +25,13 @@ A spawn of type 0 or 1 can still have a creature_movement path of its own: only 
 alpha-core's schema is never changed; every query is per tile and by primary key.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.database.pool import ConnectionPool
 from app.database.queries import Row, fetch_all, quote_identifier
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
+from app.spawns.creatures.waypoint_scripts import summaries
 from app.spawns.tiles import tile_bounds
 
 IDLE, WANDER, WAYPOINTS = 0, 1, 2
@@ -143,6 +144,8 @@ class MovementTile:
     paths: tuple[Path, ...]
     wanderers: tuple[Wanderer, ...]
     formations: tuple[FormationLink, ...]
+    # what the points' scripts do: {script id: {"emote", "commands"}} (waypoint_scripts.py)
+    scripts: dict[int, dict[str, object]] = field(default_factory=dict)
 
 
 class CreatureMovement:
@@ -166,8 +169,15 @@ class CreatureMovement:
         entries = sorted({int(s["entry"]) for s in walkers if s["entry"]})
         by_entry = self._points(database, "creature_movement_template", "entry", entries)
         by_special = self._points(database, "creature_movement_special", "id", entries)
+        paths = tuple(_paths(spawns, by_guid, by_entry, by_special, groups))
+        script_ids = [p.script_id for path in paths for p in path.points if p.script_id]
+        scripts = summaries(
+            lambda sql, params: fetch_all(self._pool, sql, params),
+            str(self._settings.get_value(WORLD_DATABASE_SETTING)),
+            script_ids,
+        )
         return MovementTile(
-            paths=tuple(_paths(spawns, by_guid, by_entry, by_special, groups)),
+            paths=paths,
             wanderers=tuple(
                 Wanderer(
                     int(s["spawn_id"]),
@@ -183,6 +193,7 @@ class CreatureMovement:
                 and int(s["spawn_id"]) not in groups.members
             ),
             formations=tuple(self._formations(database, spawns, groups)),
+            scripts=scripts,
         )
 
     def for_spawn(self, spawn_id: int, entry: int) -> dict[str, object]:

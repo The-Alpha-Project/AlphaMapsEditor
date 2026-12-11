@@ -23,6 +23,7 @@
 // (its own step), pools (MyISAM), problems.
 
 import { fixed, live } from './go_sections.js';
+import { questSections } from '../quests/quest_sections.js';
 import {
   formatDuration, formatFacing, formatMoney, formatRespawn, facingDegrees, parseFacing, parseMoney, parseRespawn,
 } from '../panels/units.js';
@@ -30,7 +31,7 @@ import {
 const OWNERS = { spawn: 'creature', addon: 'creature_addon', equipment: 'creature_equipment', template: 'creature_template' };
 const WHY = {
   formation: 'creature_groups: editing formations comes in its own step',
-  path: 'Select a point of the path to edit it (paths show with O); N adds points after the selected one',
+  path: 'Click a point of the path to edit it (the path of the NPC being edited shows without O); N adds points',
   pools: 'pool_creature and pool_creature_template are MyISAM: shown, not editable',
   issues: 'Found by this page, not stored in the database',
   questTitle: 'Titles belong to quest_template (a quest panel later)',
@@ -108,7 +109,7 @@ function storedOf(field, value, labels) {
 
 // The row of one field: the draft's value shown by its meaning, editable by its widget. label: instead of the
 // field's own; plain: shown without the stored numbers.
-function fieldRow(field, values, labels, editing, { label = field.label, plain = false } = {}) {
+export function fieldRow(field, values, labels, editing, { label = field.label, plain = false } = {}) {
   const base = values === null ? null : values[field.column];
   if (editing === null || field.widget === 'key') {
     const cell = { text: show(field, base, labels, plain) };
@@ -191,7 +192,8 @@ const PLACEHOLDERS = { creature: 'NPC name or entry', creature_display: 'Model n
   emote: 'Emote name or id', creature_spells: 'Spell list name or id', creature_loot: 'An item it drops',
   pickpocketing_loot: 'An item it drops', skinning_loot: 'An item it drops' };
 
-export function npcSections(detail, { issues, edit = null, actions = null, zone = null, path = null, ready = null }) {
+export function npcSections(detail, { issues, edit = null, actions = null, zone = null, path = null, ready = null,
+  pathActions = [], quests = null }) {
   const { fields, values, labels } = detail;
   const template = values.template;
   const id = detail.id;
@@ -257,7 +259,8 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   const stored = detail.movement.path;   // the loaded summary, when the paths of its tiles are not loaded
   if (movement === 2 || path !== null || stored !== null) {
     behaviour.push(['Path', { text: path !== null ? pathText(path, movement) : storedPathText(stored, movement),
-      readOnly: WHY.path }]);
+      readOnly: WHY.path, actions: pathActions.filter((a) => !a.disabled).map(({ label, title, run }) => ({ label,
+        title, run })) }]);
   }
   const group = detail.movement.group;
   if (group !== null) behaviour.push(['Formation', { text: formationText(group, id), readOnly: WHY.formation }]);
@@ -268,7 +271,11 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   }
 
   // --- Quests -------------------------------------------------------------------------------------------
-  const quests = questSection(detail, edit);
+  // quests: {store, open, toggle, ask} (quests/quest_sections.js): cards, and a quest's own settings unfolded
+  const questPart = quests === null || detail.values.template === null ? [] : questSections({ links: detail.quests,
+    linkOwner: 'creature_quests', entry: detail.entry, typeName: 'NPC type', name: detail.values.template.name, edit,
+    quests: quests.store,
+    open: quests.open, toggle: quests.toggle, ask: quests.ask });
 
   // --- Looks --------------------------------------------------------------------------------------------
   const looks = { title: 'Looks', rows: looksRows(detail, { addonValue, addonFields, addonValues, addonEditing,
@@ -297,7 +304,7 @@ export function npcSections(detail, { issues, edit = null, actions = null, zone 
   rows: moreRows, note: values.addon === null && addonValues !== null
     ? 'No creature_addon row yet: alpha-core\'s defaults. The first edit of a "this spawn only" value makes it.' : null };
 
-  const sections = [head, place, { title: 'Behaviour', rows: behaviour }, quests, looks, more];
+  const sections = [head, place, { title: 'Behaviour', rows: behaviour }, ...questPart, looks, more];
   if (values.equipment !== null) {
     const users = detail.equipment_users;
     sections.push({ title: `Equipment set ${detail.equipment_entry}`, tone: 'template',
@@ -424,35 +431,6 @@ function formationText(group, id) {
   if (group.leader === id) return `Leads ${group.members.length - 1} other${group.members.length === 2 ? '' : 's'}`
     + `${group.moving ? ', who follow its path' : ''}`;
   return `Follows NPC ${group.leader}${group.moving ? ' on its path' : ''}`;
-}
-
-// The quests the NPC type starts and ends: lists edited by searching quest_template (cards come with step 5).
-function questSection(detail, edit) {
-  const entry = detail.entry;
-  const list = (column, links) => {
-    const base = links.map((link) => link.quest).sort((a, b) => a - b);
-    const titles = new Map(links.map((link) => [link.quest, link.title === null ? '(not in quest_template)'
-      : `${link.title}${link.ignored ? ' (turned off)' : ''}`]));
-    if (edit === null || detail.values.template === null) {
-      return [base.length, base.length === 0 ? 'none' : base.map((quest) => `${titles.get(quest)} (${quest})`).join('\n')];
-    }
-    const mark = edit.field('creature_quests', entry, column, base);
-    const titleOf = (quest) => titles.get(quest) ?? edit.label('quest', quest) ?? '';
-    const current = mark.value;
-    const label = (quest) => `${titleOf(quest)} (${quest})`.trim();
-    return [current.length, { text: current.length === 0 ? 'none' : current.map(label).join('\n'),
-      pending: mark.pending, was: mark.was, title: WHY.questTitle,
-      edit: live({ kind: 'list', placeholder: 'Quest title or id',
-        items: current.map((quest) => ({ value: quest, label: label(quest) })),
-        search: (text) => edit.search('quest', text),
-        commit: (next) => edit.set('creature_quests', entry, { [column]: [...next].sort((a, b) => a - b) },
-          column === 'starts' ? 'quests started' : 'quests ended') }, [column], edit) }];
-  };
-  const [started, starts] = list('starts', detail.quests.starts);
-  const [ended, ends] = list('ends', detail.quests.ends);
-  return { title: 'Quests', aside: `${started} started · ${ended} ended`,
-    note: 'Of the NPC type: every spawn of it starts and ends these; saving them asks first.',
-    rows: [['Starts', starts], ['Ends', ends]] };
 }
 
 export function npcTileSections(spawn) {

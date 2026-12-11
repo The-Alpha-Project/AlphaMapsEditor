@@ -29,6 +29,7 @@ from app.events.hub import EventHub
 from app.factions.owner import FactionOwner
 from app.locations.owner import LocationOwner
 from app.lookups.owner import LookupOwner
+from app.quests.owner import QuestTemplates
 from app.references.owner import ReferenceOwner
 from app.search.owner import SearchOwner
 from app.settings.owner import SettingsOwner
@@ -40,6 +41,7 @@ from app.spawns.creatures.owner import CreatureSpawns
 from app.spawns.creatures.paths import CreaturePaths, CreatureTemplatePaths
 from app.spawns.creatures.quest_links import CreatureQuestLinks
 from app.spawns.creatures.templates import CreatureTemplates
+from app.spawns.creatures.waypoint_scripts import WaypointScripts
 from app.spawns.gameobjects.owner import EDIT_OWNER, GameObjectSpawns
 from app.spawns.gameobjects.quest_links import GameObjectQuestLinks
 from app.spawns.gameobjects.templates import GameObjectTemplates
@@ -99,6 +101,8 @@ def bootstrap(config: AppConfig) -> Services:
         creature_quests=CreatureQuestLinks(alpha_pool, settings),
         creature_paths=CreaturePaths(settings),
         creature_template_paths=CreatureTemplatePaths(alpha_pool, settings),
+        waypoint_scripts=WaypointScripts(alpha_pool, settings),
+        quests=QuestTemplates(alpha_pool, settings, references),
     )
     locations = LocationOwner(alpha_pool, settings)
     areas = AreaOwner(alpha_pool, settings, config.cache_dir)
@@ -119,6 +123,8 @@ def bootstrap(config: AppConfig) -> Services:
         # waypoint paths (step 4, path nodes): a spawn's own, an entry's shared one
         spawns.creature_paths.EDIT_OWNER: spawns.creature_paths,
         spawns.creature_template_paths.EDIT_OWNER: spawns.creature_template_paths,
+        # quests (the edit UI pass, step 5): visibility and rewards only
+        spawns.quests.EDIT_OWNER: spawns.quests,
     }
     edits = EditService(edits_pool, config.database.settings_database, owners, hub)
 

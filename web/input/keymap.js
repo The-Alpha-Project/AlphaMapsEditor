@@ -38,7 +38,11 @@
 
 // the top view is the 3D view seen straight down: its scope meets the 3D view's and the held keys'
 const VIEW_3D = new Set(['3d', 'held', 'top']);
-const SCOPES_MEET = (a, b) => a === b || a === 'global' || b === 'global' || (VIEW_3D.has(a) && VIEW_3D.has(b));
+// A modal scope's key (while placing or drawing) is asked first and shadows a global key bound the same (Enter ends
+// drawing; otherwise it opens the command box): the two do not conflict.
+const MODAL = new Set(['placing', 'drawing']);
+const SCOPES_MEET = (a, b) => (a === b || a === 'global' || b === 'global' || (VIEW_3D.has(a) && VIEW_3D.has(b)))
+  && !(MODAL.has(a) && b === 'global') && !(MODAL.has(b) && a === 'global');
 const NAMED = new Set(['Enter', 'Escape', 'Delete', 'Backspace', 'Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft',
   'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Insert']);
 const BUTTONS = { Left: 0, Middle: 1, Right: 2 };
@@ -57,8 +61,8 @@ const ACTIONS = [
   ['edit.redo', 'Editing', 'Redo', 'global', 'Ctrl+Y', 'keys.edit_redo', 'key'],
   ['edit.redo_alt', 'Editing', 'Redo (alternative)', 'global', 'Ctrl+Shift+Z', 'keys.edit_redo_alt', 'key'],
   ['edit.save', 'Editing', 'Save', 'global', 'Ctrl+S', 'keys.edit_save', 'key'],
-  ['spawn.copy', 'Editing', 'Duplicate the selected NPC or game object (placement)', 'global', 'Ctrl+D', 'keys.spawn_copy', 'key'],
-  ['spawn.delete', 'Editing', 'Delete the selected NPC or game object (asks first)', 'global', 'Delete', 'keys.spawn_delete', 'key'],
+  ['spawn.copy', 'Editing', 'Duplicate the selection (an NPC or game object: placement; a path point: a copy after it)', 'global', 'Ctrl+D', 'keys.spawn_copy', 'key'],
+  ['spawn.delete', 'Editing', 'Delete the selection (an NPC or game object asks first; a path point: Ctrl+Z undoes)', 'global', 'Delete', 'keys.spawn_delete', 'key'],
   ['select', 'Editing', 'Select the NPC, game object or path node under the pointer (its panel opens); on nothing: none', '3d', 'LeftClick', 'keys.select', 'mouse'],
   ['context.menu', 'Editing', 'The menu of what is under the pointer (a spawn, a path node, the ground or the map)', 'global', 'RightClick', 'keys.context_menu', 'mouse'],
   ['drag.move', 'Editing', 'Drag the selected spawn or path node over the ground and floors', '3d', 'LeftDrag', 'keys.drag_move', 'mouse'],
@@ -76,8 +80,9 @@ const ACTIONS = [
   ['place.drop', 'Placing', 'Place (the placement mode, .place)', 'placing', 'LeftClick', 'keys.place_drop', 'mouse'],
   ['place.drop_more', 'Placing', 'Place and go on (the next one)', 'placing', 'Shift+LeftClick', 'keys.place_drop_more', 'mouse'],
   ['path.new_node', 'Paths', 'New node after the selected one (or start the focused NPC\'s path)', 'global', 'n', 'keys.path_new_node', 'key'],
-  ['path.drop', 'Paths', 'Drop the new node', 'drawing', 'LeftClick', 'keys.path_drop', 'mouse'],
-  ['path.drop_more', 'Paths', 'Drop the new node and draw the next', 'drawing', 'Shift+LeftClick', 'keys.path_drop_more', 'mouse'],
+  ['path.drop', 'Paths', 'Drop the new point (drawing goes on until Enter or Esc)', 'drawing', 'LeftClick', 'keys.path_drop', 'mouse'],
+  ['path.drop_more', 'Paths', 'Drop the new point (the same as a click: drawing goes on)', 'drawing', 'Shift+LeftClick', 'keys.path_drop_more', 'mouse'],
+  ['path.end', 'Paths', 'End drawing (every click drops a point until then)', 'drawing', 'Enter', 'keys.path_end', 'key'],
   ['view.paths', 'View', 'Show or hide NPC paths, wander circles and formations', 'global', 'o', 'render.paths_key', 'key'],
   ['view.play', 'View', 'Play or stop all motion (stopping resets to the data)', 'global', 'p', 'render.play_key', 'key'],
   ['view.stats', 'View', 'Stats box', 'global', 'i', 'render.stats_toggle_key', 'key'],
@@ -172,7 +177,7 @@ class Keymap {
   dispatch(event) {
     this.down.add(event.code);
     if (this.typing(event) || event.defaultPrevented) return;
-    for (const action of this.list) {
+    for (const action of this.ordered()) {
       if ((action.kind !== 'key' && action.kind !== 'step') || !this.handlers.has(action.id)
         || !this.matches(action.id, event)) continue;
       for (const handler of this.handlers.get(action.id)) {
@@ -182,6 +187,14 @@ class Keymap {
         }
       }
     }
+  }
+
+  // The actions in the order keys are matched: the modal scopes' first (MODAL).
+  ordered() {
+    if (this.order === undefined) {
+      this.order = [...this.list.filter((a) => MODAL.has(a.scope)), ...this.list.filter((a) => !MODAL.has(a.scope))];
+    }
+    return this.order;
   }
 
   matches(id, event) {

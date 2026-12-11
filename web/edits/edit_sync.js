@@ -22,6 +22,7 @@
 
 import { tileOf } from '../renderer/coordinates.js';
 import { checkChanges, fetchBatch, saveChanges } from './edit_api.js';
+import { LINK_KINDS, withDraftLink } from '../quests/quest_store.js';
 
 const MAX_BATCHES = 50;   // batches fetched at once after a gap (a reconnect)
 
@@ -88,12 +89,32 @@ export class EditSync {
       rows.get(id).fields.add(field.field);
     }
     if (rows.size === 0) return null;
-    const lines = [...rows.entries()].map(([id, { owner, key, fields }]) => {
+    const quests = [...rows.values()].filter((row) => row.owner === QUEST);
+    const others = [...rows.entries()].filter(([, row]) => row.owner !== QUEST);
+    const lines = others.map(([id, { owner, key, fields }]) => {
       const count = this.entryCounts.get(id);
       return `${SHARED[owner]} ${key} (${[...fields].join(', ')}): affects ${count === undefined
         ? 'an unknown number of' : count} spawn${count === 1 ? '' : 's'}.`;
     });
-    return `Save changes to shared rows?\n\n${lines.join('\n')}\n\nEvery spawn using them changes.`;
+    // a quest's settings are the quest's own: everywhere it is used (quests/quest_sections.js)
+    const links = this.changes.pending().filter((field) => LINK_KINDS[field.owner] !== undefined);
+    const questLines = quests.map(({ key, fields }) => {
+      const doc = this.quests ? this.quests.get(key) : null;
+      const givers = (list) => (list.length === 0 ? 'nothing' : list.map((g) => g.name || g.entry).join(', '));
+      // what starts and ends it once this save is done: the draft's links over the saved ones
+      const after = (list, column) => links.filter((field) => field.field === column).reduce((all, field) => {
+        const kind = LINK_KINDS[field.owner];
+        return withDraftLink(all, { kind, entry: Number(field.key), has: field.value.includes(key),
+          name: this.quests.typeNames.get(`${kind}|${field.key}`) });
+      }, list);
+      return `Quest "${doc?.title ?? key}" (${[...fields].join(', ')}): the quest's own settings, for everyone `
+        + `everywhere it is used${doc ? ` (started by ${givers(after(doc.starters, 'starts'))}; ended by `
+        + `${givers(after(doc.enders, 'ends'))})` : ''}.`;
+    });
+    const parts = [];
+    if (lines.length > 0) parts.push(`${lines.join('\n')}\n\nEvery spawn using them changes.`);
+    if (questLines.length > 0) parts.push(`${questLines.join('\n')}\n\nThey show after alpha-core restarts.`);
+    return `Save changes to shared rows?\n\n${parts.join('\n\n')}`;
   }
 
   async checkRestored() {
@@ -141,6 +162,7 @@ export class EditSync {
     this.inspector.reload([...keys], entries);
     if (affected.creature) await this.reloadCreatures(affected.creature);
     if (affected.creature_path) await this.reloadPaths(affected.creature_path);
+    if (affected.quest && this.quests) this.quests.refresh(affected.quest.entries || []);
   }
 
   // Waypoint paths a batch touched: the loaded movement tiles fetched again, then the held saved paths go.
@@ -198,7 +220,8 @@ const ROW = '__exists';
 // Owners of rows shared by many spawns, and what to call them in the save's confirmation.
 const SHARED = { gameobject_template: 'Template', gameobject_quests: 'Quests of entry',
   creature_template: 'NPC template', creature_quests: 'Quests of NPC entry', creature_equipment: 'Equipment set',
-  creature_movement_template: 'Shared path of NPC entry' };
+  creature_movement_template: 'Shared path of NPC entry', quest_template: 'Quest' };
+const QUEST = 'quest_template';
 const PATH_OWNERS = new Set(['creature_movement', 'creature_movement_template']);
 
 // Owners whose rows are added and deleted whole (a spawn); and the rows a spawn deleted takes along (its addon,

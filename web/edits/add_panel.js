@@ -53,12 +53,12 @@ export class AddPanel {
   async searchObjects(text) {
     return (await searchTemplates(text)).map((hit) => {
       this.hits.set(hit.entry, hit);
-      return { value: hit.entry, label: `${hit.entry} ${hit.name} · ${hit.type_name}` };
+      return { value: hit.entry, label: `${hit.name} · ${hit.type_name}`, id: hit.entry };
     });
   }
 
   async searchNpcs(text) {
-    return (await searchReferences('creature', text)).map((hit) => ({ value: hit.id, label: `${hit.id} ${hit.label}` }));
+    return (await searchReferences('creature', text)).map((hit) => ({ value: hit.id, label: hit.label, id: hit.id }));
   }
 
   async chooseNpc(item) {

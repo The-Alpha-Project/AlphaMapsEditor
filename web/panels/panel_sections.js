@@ -629,8 +629,9 @@ function searchInto(form, edit, pick, live = null) {
         items = found;
         highlighted = -1;
         list.replaceChildren(...(found.length === 0 ? [unit('nothing found')] : found.map((item, index) => {
-          const button = editorButton(item.label, item.label);
+          const button = editorButton(item.label, item.id === undefined ? item.label : `${item.label} (${item.id})`);
           button.className = 'inline-result';
+          if (item.id !== undefined) button.append(idMark(item.id));
           button.addEventListener('pointerenter', () => highlight(index));
           button.addEventListener('click', () => choose(item));
           return button;

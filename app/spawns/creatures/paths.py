@@ -8,7 +8,10 @@ EditOwner contract (app/edits/service.py): one field, "points", the whole path a
 walking order, each [point, x, y, z, orientation, waittime, wander_distance, script_id]. `point` is the
 node's identity on the page (its stored number, or a negative number for a node added on the page); a save
 replaces the key's rows with the listed nodes numbered 1..n, every other column kept as listed. An empty
-list removes the path.
+list removes the path. script_id may be {"emote": id} instead of a number: "play this emote at the point";
+the save writes the point with the editor's own one-row emote script for it (waypoint_scripts.py
+emote_script, made once in creature_movement_scripts, same transaction), so what is stored and logged is
+always a script id.
 
     paths = CreaturePaths(settings)              EDIT_OWNER "creature_movement"
     templates = CreatureTemplatePaths(settings)  EDIT_OWNER "creature_movement_template"
@@ -25,6 +28,8 @@ from app.database.queries import Row, Transaction, fetch_one, quote_identifier
 from app.edits.sql import sql_literal, table_name
 from app.settings.owner import SettingsOwner
 from app.spawns.creatures.owner import WORLD_DATABASE_SETTING
+from app.spawns.creatures.waypoint_scripts import MAX_EMOTE, emote_script
+from app.spawns.creatures.waypoint_scripts import TABLE as SCRIPTS_TABLE
 
 FIELD = "points"
 COLUMNS = (
@@ -68,7 +73,7 @@ class CreaturePaths:
         return f"{quote_identifier(self._database())}.{quote_identifier(self.TABLE)}"
 
     def edit_tables(self) -> list[tuple[str, str]]:
-        return [(self._database(), self.TABLE)]
+        return [(self._database(), self.TABLE), (self._database(), SCRIPTS_TABLE)]
 
     def log_table(self, column: str) -> tuple[str, str]:
         del column
@@ -108,10 +113,17 @@ class CreaturePaths:
         tx.execute(f"DELETE FROM {self._table()} WHERE {key_column} = %s", (key,))
         listed = ", ".join(quote_identifier(column) for column in COLUMNS)
         marks = ", ".join(["%s"] * (len(COLUMNS) + 2))
+        emotes: dict[int, int] = {}
         for number, node in enumerate(values[FIELD], start=1):
+            script = node[7]
+            if isinstance(script, dict):
+                emote = int(script["emote"])
+                if emote not in emotes:
+                    emotes[emote] = emote_script(tx, self._database(), emote)
+                script = emotes[emote]
             tx.execute(
                 f"INSERT INTO {self._table()} ({key_column}, point, {listed}) VALUES ({marks})",
-                (key, number, *node[1:]),
+                (key, number, *node[1:7], script),
             )
 
     def affects(self, key: int, row: Row) -> dict[str, dict[str, list[Any]]]:
@@ -175,8 +187,20 @@ def _node(item: object) -> list[Any]:
     wander = _finite("wander_distance", item[6])
     if wander < 0:
         raise PathRefused("wander_distance is not negative")
-    script = _whole("script_id", item[7], UINT24)
+    script = _script(item[7])
     return [point, x, y, z, orientation, wait, wander, script]
+
+
+def _script(value: object) -> int | dict[str, int]:
+    """A script id, or {"emote": id}: the editor's emote script for that emote (written by the save)."""
+    if isinstance(value, dict):
+        if set(value) != {"emote"}:
+            raise PathRefused('a point\'s script is a number or {"emote": id}')
+        emote = _whole("emote", value["emote"], MAX_EMOTE)
+        if emote == 0:
+            raise PathRefused("no emote: the script id is 0")
+        return {"emote": emote}
+    return _whole("script_id", value, UINT24)
 
 
 def _finite(name: str, value: object) -> float:

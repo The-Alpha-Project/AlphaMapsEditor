@@ -92,6 +92,10 @@ GET /api/gameobject-displays/<display id>
 
 GET /api/movement/<map>/<row>_<col>     (app/spawns/creatures/movement.py)
 GET /api/creature-paths/template/<entry>   {entry, users}: the spawns walking an entry's shared path
+GET /api/waypoint-scripts?ids=1,2       {"scripts": {id: {emote, commands}}}: what path points' scripts do
+    (app/spawns/creatures/waypoint_scripts.py; emote: the emote of a one-row EMOTE script, else null)
+GET /api/emotes                         {"states": [[id, name]], "one_off": [[id, name]], "animations":
+    {id: animation}, "pause_seconds"}: the emote dropdowns (app/spawns/creatures/emotes.py)
     {"map", "row", "col",
      "paths":      [{spawn, position, orientation, source ("guid" | "entry" | "special"), script_only,
                      ignored, always_run, points: [[point, x, y, z, orientation, wait_ms]]}],
@@ -108,11 +112,13 @@ from app.database.queries import Row
 from app.lookups.owner import CreatureDisplay, GameObjectDisplay, LookupOwner, WornModel
 from app.references.owner import KINDS, ReferenceOwner
 from app.spawns.creatures.detail import creature_detail_document, new_creature_document
+from app.spawns.creatures.emotes import emote_choices
 from app.spawns.creatures.equipment import Item, place_weapons, weapon_mode
 from app.spawns.creatures.movement import MovementTile
 from app.spawns.creatures.owner import CreatureSpawn, QuestLink
 from app.spawns.creatures.owner import _spawn as _creature_spawn
 from app.spawns.creatures.rows import blocking
+from app.spawns.creatures.waypoint_scripts import PAUSE_SECONDS
 from app.spawns.gameobjects.owner import GameObjectDetail, GameObjectSpawn
 from app.spawns.gameobjects.types import (
     TYPE_NAMES,
@@ -172,7 +178,36 @@ def build_spawns_blueprint(services: SpawnServices) -> Blueprint:
     blueprint.add_url_rule(
         "/api/creature-paths/template/<int:entry>", view_func=template_path_users, methods=["GET"]
     )
+
+    _add_path_routes(blueprint, services)
     return blueprint
+
+
+def _add_path_routes(blueprint: Blueprint, services: SpawnServices) -> None:
+    """What path points' scripts do, and the emote dropdowns."""
+
+    def waypoint_scripts() -> tuple[Response, int]:
+        text = request.args.get("ids", "")
+        try:
+            ids = [int(part) for part in text.split(",") if part.strip()]
+        except ValueError:
+            return jsonify({"error": "ids: script ids separated by commas"}), 400
+        found = services.waypoint_scripts.summaries(ids)
+        return jsonify({"scripts": {str(key): value for key, value in found.items()}}), 200
+
+    def emotes() -> tuple[Response, int]:
+        animations = {str(e.emote_id): e.animation for e in services.lookups.emotes() if e.animation}
+        return jsonify(
+            {
+                "states": emote_choices(services.lookups, as_state=True),
+                "one_off": emote_choices(services.lookups, as_state=False),
+                "animations": animations,
+                "pause_seconds": PAUSE_SECONDS,
+            }
+        ), 200
+
+    blueprint.add_url_rule("/api/waypoint-scripts", view_func=waypoint_scripts, methods=["GET"])
+    blueprint.add_url_rule("/api/emotes", view_func=emotes, methods=["GET"])
 
 
 def _add_creature_routes(blueprint: Blueprint, services: SpawnServices) -> None:
@@ -444,6 +479,8 @@ def movement_document(map_id: int, row: int, col: int, found: MovementTile) -> d
             }
             for path in found.paths
         ],
+        # {script id: {"emote": id | null, "commands": n}}: what a point's script does (waypoint_scripts.py)
+        "scripts": {str(key): value for key, value in found.scripts.items()},
         "wanderers": [
             {
                 "spawn": w.spawn_id,

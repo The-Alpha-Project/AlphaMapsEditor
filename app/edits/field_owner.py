@@ -51,6 +51,7 @@ REFERENCE_TABLES = {
     "spell": (DBC_SETTING, "Spell", "ID"),
     "creature_display": (DBC_SETTING, "CreatureDisplayInfo", "ID"),
     "emote": (DBC_SETTING, "Emotes", "ID"),
+    "quest": (WORLD_SETTING, "quest_template", "entry"),
 }
 
 

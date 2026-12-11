@@ -59,7 +59,8 @@ export class ContextMenu {
       row.disabled = item.disabled === true;
       if (item.title) row.title = item.title;
       const label = document.createElement('span');
-      label.textContent = item.label;
+      label.textContent = item.checked ? `✓ ${item.label}` : item.label;
+      if (item.checked) row.setAttribute('aria-checked', 'true');
       row.append(label);
       if (item.key) {
         const key = document.createElement('span');
