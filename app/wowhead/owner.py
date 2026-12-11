@@ -1,7 +1,8 @@
 #!/usr/bin/env python3.15
 # -*- coding: utf-8 -*-
 """The one owner of the Wowhead Classic reference (2026-12-11): where Wowhead says an NPC or object stands
-and walks, pasted by the user from its page (app/wowhead/parse.py; nothing is fetched), kept in our database
+and walks, handed over by the Wowhead bookmarklet from the user's own browser (app/wowhead/bookmarklet.py) or
+pasted by the user from its page (app/wowhead/parse.py); the editor fetches nothing. Kept in our database
 (wowhead_reference, wowhead_calibration: works offline; pasting again refreshes one), given in world yards.
 
 Coordinates: Wowhead's are % of a zone's map in the 1.12 client (Classic Era keeps them). A point's place:
@@ -14,8 +15,9 @@ same entry (within PAIR_YARDS); the fit replaces the bounds when it is better. H
 page puts each point on our floor (renderer/floor_near.js).
 
     wowhead = WowheadReferences(settings_pool, alpha_pool, settings)
-    wowhead.import_text(text, kind, entry, map_id) -> dict   the paste read, stored, converted; ValueError
-                                                             with a reason when nothing could be read
+    wowhead.import_text(text, kind, entry, map_id, source=None) -> dict   the paste (or the bookmarklet's page
+                                                             text) read, stored, converted; ValueError with a
+                                                             reason when nothing could be read
     wowhead.reference(kind, entry, map_id) -> dict | None    by entry, else by name (match "entry" or "name")
     wowhead.references(map_id) -> list[dict]                 every stored reference on a map (the overlay)
     wowhead.gaps(map_id) -> list[dict]                       NPCs with a Wowhead path that walk no path here
@@ -88,8 +90,9 @@ class WowheadReferences:
     # -------------------------------------------------------------------------------------
 
     def import_text(
-        self, text: str, kind: str | None, entry: int | None, map_id: int | None
+        self, text: str, kind: str | None, entry: int | None, map_id: int | None, source: str | None = None
     ) -> dict[str, Any]:
+        """source names where the text came from when not a paste ("bookmarklet"); stored as the format."""
         parsed = parse(text, self._names)
         kind = parsed.kind or kind
         entry = parsed.entry or entry
@@ -126,7 +129,7 @@ class WowheadReferences:
                VALUES (%s, %s, %s, %s, %s, %s)
                ON DUPLICATE KEY UPDATE name = VALUES(name), format = VALUES(format), data = VALUES(data),
                    source_sha1 = VALUES(source_sha1), pasted_at = CURRENT_TIMESTAMP""",
-            (kind, entry, name, parsed.format, json.dumps(stored), digest),
+            (kind, entry, name, source or parsed.format, json.dumps(stored), digest),
         )
         self.calibrate({zone.zone for zone in parsed.zones if zone.zone is not None})
         found = self.reference(kind, entry, None)

@@ -62,6 +62,7 @@ import { registerMovementLayers } from './minimap/layers/movement_layers.js';
 import { registerPlaceLayers } from './minimap/layers/place_layers.js';
 import { registerSpawnLayers } from './minimap/layers/spawn_layers.js';
 import { registerWorkLayers } from './minimap/layers/work_layers.js';
+import { fillBookmarkletSection } from './wowhead/bookmarklet.js';
 
 // Messages for the command box's output, once it exists (the edit controls report there); the edit sync, once the
 // view exists (Save waits for it).
@@ -76,6 +77,7 @@ function main() {
     mode: document.querySelector('#status-mode'),
     checked: document.querySelector('#status-checked'),
   });
+  fillBookmarkletSection(document.querySelector('#wowhead-bookmarklet'));
   new SettingsTable(settings, {
     groups: document.querySelector('#settings-groups'),
     version: document.querySelector('#settings-version'),
@@ -283,8 +285,9 @@ async function startWorld(settings, { changes, toolbar }) {
       report });
     const menu = new ContextMenu({ panels });
     window.alphaMapsMenu = menu;
+    const teleport = new GroundTeleport({ view, settings });
     const actions = new ContextActions({ view, selection, inspector, editor: pathEditor, carry, nodePanel,
-      focus: window.alphaMapsFocus, turning, adder, teleport: new GroundTeleport({ view, settings }), report });
+      focus: window.alphaMapsFocus, turning, adder, teleport, report });
     // the panels' action bar: the context menu's own items (one way in)
     inspector.setTools({ placement, dialogs: inspector.dialogs, paths: pathDraft, quests: questStore,
       actionsFor: (target) => actions.menuFor(target, null).items });
@@ -292,7 +295,7 @@ async function startWorld(settings, { changes, toolbar }) {
       actions, changes, panels, report });
     // the Wowhead Classic reference: the overlay, the NPC panel's section, the gap list (wowhead/wowhead_reference.js)
     const wowhead = new WowheadReference({ view, layers: view.minimapLayers, changes, inspector, editor: pathEditor,
-      checks: pathChecks, dialogs, selection, focus: window.alphaMapsFocus, report });
+      checks: pathChecks, dialogs, selection, focus: window.alphaMapsFocus, teleport, report });
     inspector.setReference(wowhead);
     window.alphaMapsWowhead = wowhead;
     // the selected wandering NPC's radius, dragged by its handle (paths/wander_handle.js)

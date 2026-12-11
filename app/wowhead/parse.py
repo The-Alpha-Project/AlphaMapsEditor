@@ -1,8 +1,9 @@
 #!/usr/bin/env python3.15
 # -*- coding: utf-8 -*-
-"""Reading what the user pastes from a Wowhead Classic NPC or object page (the Wowhead reference, 2026-12-11).
-Nothing is fetched: Wowhead's robots.txt shuts out the crawlers of AI companies and its terms could not be
-read, so automated fetching is not clearly allowed; the user opens the page in their browser and pastes it.
+"""Reading a Wowhead Classic NPC or object page's map data (the Wowhead reference, 2026-12-11): the text the
+bookmarklet's payload makes (app/wowhead/bookmarklet.py: the user's own browser was on the page) or what the
+user pastes. The editor fetches nothing: Wowhead's terms (ZAM's EULA) allow its pages only through ZAM's own
+software or a generally available web browser.
 
 Accepted, in this order:
   page source   the page's HTML (view-source, or "Save page"): its map data `g_mapperData = {...};` is JSON

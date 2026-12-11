@@ -1,7 +1,10 @@
 #!/usr/bin/env python3.15
 # -*- coding: utf-8 -*-
-"""Wowhead Classic reference routes (2026-12-11). Nothing here fetches from Wowhead: the page is pasted.
+"""Wowhead Classic reference routes (2026-12-11). Nothing here fetches from Wowhead: the user's browser
+hands the page's map data over (the bookmarklet), or the user pastes the page.
 
+POST /api/wowhead/bookmarklet       the bookmarklet's payload (app/wowhead/bookmarklet.py) -> the reference;
+                                    400 {error} when it could not be read
 POST /api/wowhead/import            {text, kind?, entry?, map?}: the pasted page read and stored -> the
                                     reference;
                                     400 {error} when nothing could be read
@@ -16,6 +19,7 @@ from typing import Any
 
 from flask import Blueprint, Response, jsonify, request
 
+from app.wowhead.bookmarklet import page_text
 from app.wowhead.owner import KINDS, WowheadReferences
 
 MAX_PASTE = 8_000_000  # characters: a saved page with its scripts is a few MB
@@ -42,6 +46,16 @@ def _import(wowhead: WowheadReferences) -> tuple[Response, int]:
         return jsonify({"error": str(error)}), 400
 
 
+def _bookmarklet(wowhead: WowheadReferences) -> tuple[Response, int]:
+    if (request.content_length or 0) > MAX_PASTE:
+        return jsonify({"error": "That is more than a page."}), 400
+    try:
+        text = page_text(request.get_json(silent=True))
+        return jsonify(wowhead.import_text(text, None, None, None, source="bookmarklet")), 200
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+
 def build_wowhead_blueprint(wowhead: WowheadReferences) -> Blueprint:
     blueprint = Blueprint("wowhead", __name__)
 
@@ -63,6 +77,9 @@ def build_wowhead_blueprint(wowhead: WowheadReferences) -> Blueprint:
 
     blueprint.add_url_rule(
         "/api/wowhead/import", "import", view_func=lambda: _import(wowhead), methods=["POST"]
+    )
+    blueprint.add_url_rule(
+        "/api/wowhead/bookmarklet", "bookmarklet", view_func=lambda: _bookmarklet(wowhead), methods=["POST"]
     )
     blueprint.add_url_rule("/api/wowhead/gaps", view_func=per_map(wowhead.gaps), methods=["GET"])
     blueprint.add_url_rule(

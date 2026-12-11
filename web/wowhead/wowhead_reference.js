@@ -1,5 +1,6 @@
-// The Wowhead Classic reference on the page (2026-12-11): where Wowhead says an NPC stands and walks, pasted by the
-// user from its page (nothing is fetched: app/wowhead/parse.py says why) and kept in our database
+// The Wowhead Classic reference on the page (2026-12-11): where Wowhead says an NPC or object stands and walks,
+// handed over by the Wowhead bookmarklet from the user's own browser (wowhead/bookmarklet.js) or pasted by the user
+// from its page (the fallback); the editor fetches nothing (app/wowhead/parse.py says why). Kept in our database
 // (app/wowhead/owner.py). Shown dimmed and dashed, labelled "Wowhead Classic", never mixed up with our data:
 //   the overlay      in 3D (its own group: dashed lines, small points, a label at each reference's first point)
 //                    and on both maps (the layer 'reference.wowhead', group Reference, in the Show menu); one
@@ -14,11 +15,15 @@
 //                    the browser, and the gap list
 //   the gap list     NPCs on this map with a Wowhead path that walk none here, in the command output; a click on
 //                    one selects it and puts the camera in front of it
+//   the bookmarklet  receive.html posts what it brought and passes the reference to every open editor tab (CHANNEL);
+//                    each says "From Wowhead: Stormwind Guard: 12 positions, 1 path" with "Show it" (the overlay
+//                    on, then our nearest spawn of it selected and in front of the camera, else the camera at
+//                    Wowhead's first position on this map), and answers so receive.html can close
 // Heights: Wowhead has none; each point stands on the floor nearest the height of our spawn of the same entry
 // (renderer/floor_near.js), else the camera's.
 //
 //   const wowhead = new WowheadReference({ view, layers, changes, inspector, editor, checks, dialogs, selection,
-//     focus, report })
+//     focus, teleport, report })
 //   wowhead.sections(item) -> [section]   the NPC panel's (inspector/spawn_inspector.js)
 //   wowhead.on / wowhead.setOn(boolean)
 
@@ -28,6 +33,7 @@ import { error, info } from '../commands/commands.js';
 import { worldToThree } from '../renderer/coordinates.js';
 import { floorNear } from '../renderer/floor_near.js';
 import { PATH_OWNERS, POINTS } from '../paths/path_draft.js';
+import { CHANNEL, summary } from './bookmarklet.js';
 
 export const LAYER = 'reference.wowhead';
 const LABEL = 'Wowhead Classic';
@@ -35,11 +41,13 @@ const COLOR = 0xb8c4d6;           // a pale grey-blue: a reference, not ours
 const NEAR_YARDS = 500;           // 3D: references with a point this near the camera are drawn
 const REDRAW_MOVE = 120;          // yards the camera moves before the 3D overlay is placed again
 const WAYPOINTS = 2;
+const SOURCES = { page: 'the page', bookmarklet: 'the bookmarklet', text: 'coordinates' };
 const round = (value) => Number(value.toFixed(4));
 
 export class WowheadReference {
-  constructor({ view, layers, changes, inspector, editor, checks, dialogs, selection, focus, report }) {
-    Object.assign(this, { view, layers, changes, inspector, editor, checks, dialogs, selection, focus, report });
+  constructor({ view, layers, changes, inspector, editor, checks, dialogs, selection, focus, teleport, report }) {
+    Object.assign(this, { view, layers, changes, inspector, editor, checks, dialogs, selection, focus, teleport,
+      report });
     this.maps = new Map();        // map id -> {state: 'loading' | 'loaded', list}
     this.entries = new Map();     // 'kind|entry|map' -> document | null (none) | 'loading'
     this.version = 0;
@@ -50,6 +58,51 @@ export class WowheadReference {
       draw: (frame) => this.drawMap(frame) });
     const tick = () => { this.draw3d(); requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
+    this.channel = new BroadcastChannel(CHANNEL);
+    this.channel.onmessage = (event) => {
+      if (event.data?.type === 'imported') this.received(event.data.doc);
+    };
+  }
+
+  // --- the bookmarklet -------------------------------------------------------------------------------------
+
+  received(doc) {
+    this.forget();
+    this.report([{ ...info(`From Wowhead: ${summary(doc)}. Click here to show it.`), action: () => this.show(doc) }]);
+    this.channel.postMessage({ type: 'shown', kind: doc.kind, entry: doc.entry });
+  }
+
+  async show(doc) {
+    this.setOn(true);
+    const mapId = this.view.map.ids[0];
+    const store = doc.kind === 'npc' ? this.view.spawnStore.creatures : this.view.spawnStore.gameobjects;
+    const response = await fetch(`/api/wowhead/${doc.kind}/${doc.entry}?map=${mapId}`).catch(() => null);
+    const local = response !== null && response.ok ? await response.json() : null;
+    const points = local === null ? [] : [...local.points, ...local.paths.flat()];
+    let best = null;
+    for (const [id, spawn] of store) {
+      if (spawn.entry !== doc.entry && !(spawn.entries || []).includes(doc.entry)) continue;
+      const here = { x: spawn.position[0], y: spawn.position[1] };
+      const near = nearest(points, here);
+      const distance = near === null ? 0 : near.distance;
+      if (best === null || distance < best.distance) best = { id, distance };
+    }
+    if (best !== null) {
+      const kind = doc.kind === 'npc' ? 'c' : 'g';
+      const key = `${kind}${best.id}`;
+      this.selection.select({ kind, id: best.id, key });
+      await this.inspector.loaded(key);
+      this.report(this.focus.go());
+      return;
+    }
+    if (points.length > 0) {
+      const [x, y] = points[0];
+      await this.teleport.go({ x, y });
+      this.report([info(`Wowhead's first position for ${doc.name || doc.entry} (none of ours is loaded near it).`)]);
+      return;
+    }
+    const zones = doc.zones.map((zone) => `${zone.name} (map ${zone.map})`).join(', ');
+    this.report([info(`${doc.name || doc.entry} is not on this map on Wowhead: ${zones || 'no zone'}.`)]);
   }
 
   get on() {
@@ -128,15 +181,17 @@ export class WowheadReference {
     const rows = [['Overlay', { toggle: { checked: this.on, label: 'Show the Wowhead overlay',
       change: (checked) => this.setOn(checked) }, title: `Dimmed and dashed, labelled "${LABEL}", in 3D and on the maps` }]];
     const actions = [
-      { label: 'Paste from Wowhead…', title: 'Open its Wowhead page in your browser, copy it, paste it here',
+      { label: 'Paste from Wowhead…', title: 'The fallback when the bookmarklet fails: open its Wowhead page in your '
+        + 'browser, copy it, paste it here',
         run: () => this.paste(entry, mapId) },
       { label: 'Gaps on this map', title: 'NPCs with a Wowhead path that walk none here', run: () => this.gaps(mapId) },
     ];
     const page = `https://www.wowhead.com/classic/npc=${entry}`;
     if (doc === 'loading') rows.push(['', { text: 'Looking…', muted: true }]);
     else if (doc === null) {
-      rows.push(['Wowhead', { text: 'nothing pasted for this NPC yet', muted: true,
-        title: `Open ${page} in your browser, select all of its source (Ctrl+U, Ctrl+A), copy, then Paste from Wowhead…` }]);
+      rows.push(['Wowhead', { text: 'nothing received for this NPC yet', muted: true,
+        title: `Open ${page} in your browser and click the Wowhead bookmarklet (Status and settings has it); `
+          + 'Paste from Wowhead… if that fails' }]);
     } else {
       const here = this.inspector.placeOf(item.key);
       const near = here === null ? null : nearest(doc.points, here);
@@ -160,8 +215,9 @@ export class WowheadReference {
           + `${zone.error === null ? '' : ` · our spawns ${zone.error} yd off (median)`}`
           + `${zone.redrawn && !zone.calibrated ? ' · redrawn after 1.12: may be off' : ''}`, muted: true }]);
       }
-      rows.push(['Pasted', { text: `${doc.pasted_at} (${doc.format === 'page' ? 'the page' : 'coordinates'})`,
-        muted: true, title: 'Paste again to refresh it' }]);
+      rows.push([doc.format === 'bookmarklet' ? 'Received' : 'Pasted', { text: `${doc.pasted_at} `
+        + `(${SOURCES[doc.format] ?? doc.format})`, muted: true,
+      title: 'Click the bookmarklet on its page again (or paste again) to refresh it' }]);
     }
     rows.push(['Page', { text: page, muted: true, title: 'Open it in your browser (nothing is fetched here)',
       actions: [{ label: 'Open', run: () => window.open(page, '_blank', 'noopener') }] }]);
@@ -183,9 +239,7 @@ export class WowheadReference {
       const doc = await response.json();
       if (!response.ok) { this.report([error(doc.error || 'It could not be read.')]); return; }
       this.forget();
-      this.report([info(`Read ${doc.name || `entry ${doc.entry}`} from Wowhead (${doc.format === 'page' ? 'the page'
-        : 'coordinates'}): ${doc.points.length} position${doc.points.length === 1 ? '' : 's'}, ${doc.paths.length} `
-        + `path${doc.paths.length === 1 ? '' : 's'}.`)]);
+      this.report([info(`Read from Wowhead (${SOURCES[doc.format] ?? doc.format}): ${summary(doc)}.`)]);
     } catch (failure) {
       this.report([error(`It could not be sent: ${failure.message}`)]);
     }
